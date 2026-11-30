@@ -145,6 +145,26 @@ Re-run the disarmed acceptance (checklist §4) once, after the deploy.
       `hover_thrust_estimate` and record both. The outdoor configuration
       carries the payload.
 
+- [ ] **Exercise the whole GUI.** Work through every page and control the
+      `opti_track` profile offers, disarmed first and then in flight, and fix
+      what comes up:
+  - Dashboard;
+  - Runtime (boot, start, stop, restart, service actions);
+  - Flight (arm, take-off, Hold, land, calibration);
+  - Mission (select, start, Proceed, stop);
+  - Custom operations (every operation and both frames);
+  - Map;
+  - Configuration (read, edit, write gating while armed);
+  - Rosbags (list, export, delete);
+  - Logs;
+  - Payload and Perception (their empty and unavailable states without the
+    payload).
+
+  Record each defect with its page, the steps, and the expected and observed
+  results. Fix it, and check the fix in SIM before the next lab session.
+  Re-check the fixed controls in the lab. The power-line pages that need the
+  cable wait for D.
+
 Things the outdoor flights depend on that the lab can prove more cheaply:
 
 - [ ] **Pilot takeover:**
