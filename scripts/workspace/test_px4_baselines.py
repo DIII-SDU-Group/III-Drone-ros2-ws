@@ -62,8 +62,11 @@ def test_px4_baseline_targets_the_provisioned_pi_endpoints(profile, dds_port, ma
     assert parameters["MAV_2_UDP_PRT"] == mavlink_port
     assert parameters["MAV_2_REMOTE_PRT"] == mavlink_port
     assert parameters["MAV_2_BROADCAST"] == 1
-    # The telemetry radio's MAVLink instances are never reconfigured.
-    assert not any(key.startswith(("MAV_0_", "MAV_1_")) for key in parameters)
+    # The aircraft baselines hold the telemetry radio on TELEM 1 at 57600 baud;
+    # nothing else of MAVLink instances 0 and 1 is configured.
+    radio = {key: value for key, value in parameters.items() if key.startswith(("MAV_0_", "MAV_1_"))}
+    assert radio == ({} if profile == "hil" else {"MAV_0_CONFIG": 101})
+    assert parameters.get("SER_TEL1_BAUD") == (None if profile == "hil" else 57600)
 
 
 @pytest.mark.parametrize("profile", ["opti_track", "real"])
@@ -88,16 +91,18 @@ def test_opti_track_baseline_is_vision_only():
     assert parameters["SYS_HAS_MAG"] == 0
     assert parameters["EKF2_NOAID_TOUT"] == 1_000_000
     assert parameters["EKF2_EVA_NOISE"] >= 0.05
-    # EKF2_EV_DELAY is a float32 on PX4.
+    # EKF2_EV_DELAY is a float32 on PX4, measured from the 2026-11-02 flight.
     assert isinstance(parameters["EKF2_EV_DELAY"], float)
+    assert parameters["EKF2_EV_DELAY"] == 15.0
+    # The airframe's measured hover thrust, held by both baselines.
+    assert parameters["MPC_THR_HOVER"] == pytest.approx(0.70)
+    assert _parameters("real")["MPC_THR_HOVER"] == parameters["MPC_THR_HOVER"]
 
 
 @pytest.mark.parametrize("profile", ["opti_track", "real"])
 def test_site_measured_values_are_never_baselined(profile):
     parameters = _parameters(profile)
-    # Hover thrust is measured per payload configuration; the geofence is set
-    # from the measured cage or the flight site.
-    assert "MPC_THR_HOVER" not in parameters
+    # The geofence is set from the measured cage or the flight site.
     assert not any(key.startswith("GF_") for key in parameters)
     # Sensor calibration belongs to the individual flight controller.
     assert not any(key.startswith("CAL_") for key in parameters)
@@ -110,11 +115,15 @@ def test_real_baseline_is_a_dual_rtk_gnss_aircraft():
     assert (parameters["GPS_1_PROTOCOL"], parameters["GPS_2_PROTOCOL"]) == (1, 1)
     assert parameters["GPS_UBX_MODE"] == 1
     assert parameters["SENS_GPS_MASK"] == 7
-    # GNSS position, altitude and velocity; the magnetometer gives the heading.
+    # GNSS position, altitude, velocity and dual-antenna heading; the
+    # magnetometer is present but not fused near the conductors.
     assert parameters["SYS_HAS_GPS"] == 1 and parameters["SYS_HAS_MAG"] == 1
-    assert parameters["EKF2_GPS_CTRL"] == 7
+    assert parameters["EKF2_GPS_CTRL"] == 15
     assert parameters["EKF2_HGT_REF"] == 1
-    assert parameters["EKF2_MAG_TYPE"] == 0
+    assert parameters["EKF2_MAG_TYPE"] == 5
+    # A critical battery lands; arming needs passing GNSS checks.
+    assert parameters["COM_LOW_BAT_ACT"] == 2
+    assert parameters["COM_ARM_WO_GPS"] == 0
     # No external vision outdoors.
     assert parameters["EKF2_EV_CTRL"] == 0
 
@@ -127,11 +136,22 @@ def test_real_baseline_undoes_everything_the_opti_track_baseline_changes():
     }
     changed = {name for name, value in estimator_and_failsafes.items() if real[name] != value}
     # The lab's estimator sources and failsafes all differ from the outdoor ones.
-    assert {"EKF2_EV_CTRL", "EKF2_GPS_CTRL", "EKF2_HGT_REF", "EKF2_MAG_TYPE", "SYS_HAS_GPS",
-            "SYS_HAS_MAG", "EKF2_NOAID_TOUT", "NAV_RCL_ACT", "COM_LOW_BAT_ACT"} <= changed
+    assert {"EKF2_EV_CTRL", "EKF2_GPS_CTRL", "EKF2_HGT_REF", "SYS_HAS_GPS", "SYS_HAS_MAG",
+            "EKF2_NOAID_TOUT", "NAV_RCL_ACT", "COM_ARM_WO_GPS", "MPC_XY_VEL_MAX"} <= changed
 
 
 SNAPSHOT = ROOT / "deployment/px4/snapshots/real-commissioned-2026-09-04.params"
+ASSEMBLY_SNAPSHOT = ROOT / "deployment/px4/snapshots/assembly-2026-10-09.params"
+# Set on 2026-10-09: the GNSS heading, the motor outputs, the RC transmitter,
+# no failure injection, and the outdoor review (no magnetometer fusion, Land on
+# a critical battery, GNSS checks before arming, lower speed limits).
+SET_DURING_ASSEMBLY = {
+    "EKF2_MAG_TYPE", "COM_LOW_BAT_ACT", "COM_ARM_WO_GPS", "MPC_XY_VEL_MAX", "MPC_VEL_MANUAL",
+    "MPC_Z_VEL_MAX_UP", "MPC_Z_V_AUTO_UP",
+    "EKF2_GPS_CTRL", "COM_RC_IN_MODE", "SYS_FAILURE_EN", "RC_MAP_ROLL", "RC_MAP_PITCH",
+    "RC_MAP_THROTTLE", "RC_MAP_YAW", "RC_MAP_KILL_SW", "RC_MAP_FLTMODE", "COM_FLTMODE1",
+    "COM_FLTMODE4", "COM_FLTMODE6",
+} | {f"PWM_MAIN_{kind}{output}" for kind in ("FUNC", "MIN", "MAX") for output in range(1, 5)}
 
 
 def test_the_commissioned_flight_controller_is_tracked_in_full():
@@ -149,9 +169,62 @@ def test_real_baseline_takes_its_values_from_the_commissioned_snapshot():
 
     snapshot = parse_baseline(SNAPSHOT.read_text(encoding="utf-8"))
     for name, value in _parameters("real").items():
-        if name.startswith(TRANSPORT_PREFIXES):
+        if (name.startswith(TRANSPORT_PREFIXES) or name in SET_DURING_ASSEMBLY
+                or name in MEASURED_AFTER_ASSEMBLY):
             # The transport moved to Ethernet after the snapshot.
             continue
         assert name in snapshot, name
         assert snapshot[name] == pytest.approx(value, rel=1e-6), name
         assert type(snapshot[name]) is type(value), name
+
+
+# The transmitter calibration of 2026-10-29 put throttle on channel 2 and pitch
+# on channel 3 (the assembly snapshot has them the other way round).
+RECALIBRATED_AFTER_ASSEMBLY = {"RC_MAP_PITCH": 3, "RC_MAP_THROTTLE": 2}
+# Measured in the steady hover of 2026-11-02.
+MEASURED_AFTER_ASSEMBLY = {"MPC_THR_HOVER": 0.70}
+
+
+def test_the_rc_transmitter_mapping_follows_the_latest_calibration():
+    for profile in ("real", "opti_track"):
+        parameters = _parameters(profile)
+        for name, value in RECALIBRATED_AFTER_ASSEMBLY.items():
+            assert parameters[name] == value, (profile, name)
+
+
+def test_the_assembled_flight_controller_is_tracked_in_full_with_the_real_baseline():
+    from iii_drone_contracts.px4_parameters import parse_baseline
+
+    snapshot = parse_baseline(ASSEMBLY_SNAPSHOT.read_text(encoding="utf-8"))
+    assert len(snapshot) == 1152
+    for name, value in _parameters("real").items():
+        if name in RECALIBRATED_AFTER_ASSEMBLY or name in MEASURED_AFTER_ASSEMBLY:
+            continue
+        assert snapshot[name] == pytest.approx(value, rel=1e-6), name
+        assert type(snapshot[name]) is type(value), name
+    # The motor outputs and the RC transmitter set up during assembly.
+    assert [snapshot[f"PWM_MAIN_FUNC{n}"] for n in range(1, 5)] == [102, 103, 104, 101]
+    assert snapshot["COM_RC_IN_MODE"] == 0
+
+
+def test_opti_track_speed_limits_are_above_the_commanded_speed():
+    configuration = yaml.safe_load(
+        (ROOT / "src/III-Drone-Configuration/config/parameter_sets/real/tracked/default.yaml")
+        .read_text(encoding="utf-8")
+    )
+    text = yaml.safe_dump(configuration)
+    commanded = float(
+        text.split("/control/trajectory_interpolator/interpolation_max_velocity_m_s:")[1].split()[0]
+    )
+    opti_track, real = _parameters("opti_track"), _parameters("real")
+    limits = ("MPC_XY_VEL_MAX", "MPC_Z_VEL_MAX_UP", "MPC_Z_VEL_MAX_DN")
+    for name in limits:
+        # Looser than the stack's fastest reference, tighter than outdoors.
+        assert 2 * commanded <= opti_track[name] <= real[name], name
+    for name in ("MPC_TILTMAX_AIR", "MPC_MAN_TILT_MAX"):
+        assert opti_track[name] < real[name], name
+    # PX4 lowers these to the maxima by itself; the baseline must already agree.
+    assert opti_track["MPC_XY_CRUISE"] <= opti_track["MPC_XY_VEL_MAX"]
+    assert opti_track["MPC_VEL_MANUAL"] <= opti_track["MPC_XY_VEL_MAX"]
+    assert opti_track["MPC_Z_V_AUTO_UP"] <= opti_track["MPC_Z_VEL_MAX_UP"]
+    assert opti_track["MPC_Z_V_AUTO_DN"] <= opti_track["MPC_Z_VEL_MAX_DN"]

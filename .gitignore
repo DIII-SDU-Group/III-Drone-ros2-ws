@@ -47,3 +47,6 @@ node_modules/.package-lock.json
 
 # Lab reference document, kept out of Git
 docs/references/OptiTrack_setup.pdf
+
+# PX4 flight logs downloaded to the workspace
+px4-log/

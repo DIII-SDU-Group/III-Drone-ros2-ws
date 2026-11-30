@@ -9,7 +9,7 @@ values of its own.
 | --- | --- | --- |
 | `hil` | [`hil.params`](../deployment/px4/parameters/hil.params) | Ethernet transport to the Pi on the HIL ports (DDS UDP 8889, MAVLink UDP 14542). The physical flight controller does not fly in HIL. |
 | `opti_track` | [`opti_track.params`](../deployment/px4/parameters/opti_track.params) | Ethernet transport on the aircraft ports (DDS UDP 8888, MAVLink UDP 14540, stack DDS domain), the vision-only estimator and the lab failsafes. |
-| `real` | [`real.params`](../deployment/px4/parameters/real.params) | The same transport, the two RTK GNSS receivers, the GNSS/magnetometer/barometer estimator and the outdoor failsafes. |
+| `real` | [`real.params`](../deployment/px4/parameters/real.params) | The same transport, the two RTK GNSS receivers, the GNSS/barometer estimator with GNSS heading, and the outdoor failsafes. |
 
 The files are QGroundControl parameter files: tab-separated `MAV ID`,
 `COMPONENT ID`, `PARAM NAME`, `VALUE`, `TYPE` rows (type 6 is INT32, 9 is
@@ -19,12 +19,17 @@ flight controller.
 
 The `real` baseline holds every parameter the `opti_track` baseline changes,
 so applying it after a lab session restores the outdoor estimator and
-failsafes. Its values other than the transport are the commissioned flight
-controller's own: the parameter snapshot of 2026-09-04, which the flight
-controller still held unchanged on 2026-10-07. In that configuration the two
+failsafes. Its values other than the transport and `EKF2_GPS_CTRL` are the
+commissioned flight controller's own: the parameter snapshot of 2026-09-04,
+which the flight controller still held unchanged on 2026-10-07. The two
 receivers work as moving base and rover (`GPS_UBX_MODE 1`) and are blended for
-position, while the heading comes from the magnetometer: `EKF2_GPS_CTRL` is 7,
-so the GNSS heading is not fused.
+position. `EKF2_GPS_CTRL` is 15, set during assembly on 2026-10-09, so the
+GNSS heading is fused as well; the commissioned value was 7, with the heading
+from the magnetometer alone. The outdoor review of the same day turned
+magnetometer fusion off (`EKF2_MAG_TYPE 5`, because of the field near
+energised conductors), made a critical battery land (`COM_LOW_BAT_ACT 2`),
+denied arming on a failing GNSS check (`COM_ARM_WO_GPS 0`) and lowered the
+speed limits to 5 m/s horizontally and 2 m/s upwards.
 
 The complete commissioned parameter set, all 1155 parameters including this
 airframe's calibration and tuning, is tracked as a reference in
@@ -34,8 +39,28 @@ Nothing applies it and nothing is checked against it: it is the record the
 value. It predates the Ethernet transport, so its transport parameters hold
 the earlier values.
 
-Deliberately outside every baseline: sensor calibration, tuning,
-`MPC_THR_HOVER`, the geofence and the RC input source. A parameter in a
+The parameter set after assembly, with the motor outputs, the RC transmitter
+and the `real` baseline's values, is tracked the same way in
+[`deployment/px4/snapshots/assembly-2026-10-09.params`](../deployment/px4/snapshots/assembly-2026-10-09.params).
+
+Both aircraft baselines also hold the configuration that is the same indoors
+and outdoors: the airframe and rotor geometry, the motor outputs and their PWM
+range, the RC stick, kill-switch and flight-mode mapping with
+`COM_RC_IN_MODE 0` (RC transmitter only), arming and auto-disarm, the battery
+levels, the Pi links, and the telemetry radio's port and baud rate
+(`MAV_0_CONFIG`, `SER_TEL1_BAUD`). They differ in the estimator, the
+failsafes and the speed limits: `opti_track` caps PX4 at 1.5 m/s horizontally
+and 1.0 m/s vertically for the cage, above the 0.45 m/s the stack commands at
+most (`interpolation_max_velocity_m_s`), and `real` allows 5 m/s
+horizontally, 2 m/s up and 1.5 m/s down. `opti_track` also limits the tilt to
+25 degrees in position-controlled modes and 20 degrees on the pilot's sticks
+in Altitude mode, where `real` holds the commissioned 45 and 35 degrees.
+
+Deliberately outside every baseline: sensor and RC calibration, tuning and the
+geofence. Both baselines hold the airframe's measured `MPC_THR_HOVER` (0.70,
+from a steady hover on 2026-11-02), and `opti_track` holds the measured
+`EKF2_EV_DELAY` (15 ms); after a payload or battery change, re-measure and
+update both baselines and QGroundControl. A parameter in a
 baseline is held to its exact value at boot, so a baseline holds configuration,
 not values tuned in the field. To track more parameters, add rows to the file.
 

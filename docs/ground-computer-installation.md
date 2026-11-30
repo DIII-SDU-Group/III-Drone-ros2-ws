@@ -79,8 +79,11 @@ this checkout.
 
 The installed GUI launcher uses its own content snapshot, so it does not need
 the source checkout to remain at the same path. Put local GUI settings in
-`~/.config/iii-ground-control.env`, then run the installed launcher with
-`start`, `status`, `logs`, or `stop`. An aircraft GUI profile (`real` or
+`~/.config/iii-ground-control.env`, then start it with `iii gc start`, which
+runs the installed launcher and prints the GUI address
+(`http://127.0.0.1:5173` unless `III_GC_FRONTEND_PORT` is set). `iii gc
+status`, `iii gc logs`, `iii gc restart`, and `iii gc stop` do the rest; the
+launcher itself accepts the same actions. An aircraft GUI profile (`real` or
 `opti_track`) needs the expected runtime and system identity configured before
 start; the launcher and the GUI proxy refuse an unpinned one. QGroundControl
 is a separate native application managed with `iii qgc start|status|stop` and

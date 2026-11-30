@@ -18,7 +18,8 @@ stack domain, deployed runtime, PX4 OptiTrack baseline, link inspection).
   rigid body; Motive stays on its default configuration; only the lab
   maintainer calibrates. Never restart services on the lab gateway.
 
-Session ladder: lab health → rigid body → runtime → disarmed acceptance →
+Session ladder: lab health → rigid body → runtime → body-alignment
+calibration → disarmed acceptance →
 pilot-flown hover → `MPC_THR_HOVER` → GUI custom operations → M1 → M2 → M3 →
 M4. Do not skip a rung; stop at the first failed check.
 
@@ -46,6 +47,9 @@ stack domain (42); prefix lab-topic commands with `ROS_DOMAIN_ID=0`.
 - [ ] The marker layout is asymmetric, so Motive cannot confuse orientations.
 - [ ] Place the aircraft in the volume with its nose along Motive +x, select
       its markers, and create the rigid body.
+      The rigid body's axes need not match the airframe exactly: the
+      body-alignment calibration (section 3a) measures and corrects the
+      rotation between them.
 - [ ] Translate the rigid-body pivot to the flight controller.
 - [ ] Name the rigid body with its numeric Motive ID (lab convention) and
       confirm `ROS_DOMAIN_ID=0 ros2 topic list | grep body_<id>` on the Pi.
@@ -104,6 +108,38 @@ stack domain (42); prefix lab-topic commands with `ROS_DOMAIN_ID=0`.
       reads about 50 Hz (the relay output rate).
 - [ ] The GUI shows the external-vision state fresh.
 
+## 3a. Body-alignment calibration (first session, or after the rigid body or the markers change)
+
+The pose relay measures the rotation between the rigid body and the flight
+controller by comparing the OptiTrack orientation with the flight
+controller's gyro while you move the aircraft by hand, then applies it to the
+pose it sends to PX4. A wrong rotation makes PX4's heading wrong, and the
+aircraft flies sideways.
+
+- [ ] The aircraft is disarmed, propellers off or held clear, and the GUI
+      shows the external-vision state fresh.
+- [ ] Start it: GUI Flight page → *Body Alignment Calibration* → hold
+      *Start calibration*, or from the ground computer:
+
+      ```bash
+      iii opti-track calibrate --host <pi>
+      ```
+
+- [ ] Pick the aircraft up and move it inside the volume, keeping the markers
+      visible: turn it left and right, tilt the nose up and down, and roll it
+      left and right, each by 30–60°, at a steady pace. Follow the hint shown
+      (for example "roll it left and right") until the progress bar fills.
+- [ ] A tone (GUI) or the terminal bell (CLI) ends it. Success shows the
+      applied roll, pitch, and yaw, a residual and uncertainty within limits,
+      and "saved to the opti_track parameters". It times out after 180 s; a
+      failure keeps the previous alignment, so start again.
+- [ ] The relay applies the new alignment at once and resets PX4's heading;
+      the saved values (`/opti_track/pose_relay/body_alignment_*_deg`) are used
+      from the next start. `iii opti-track calibrate --status --host <pi>`
+      shows the applied values.
+- [ ] Record the result in the
+      [readiness worksheet](opti-track-lab-readiness.md#still-to-capture-at-the-lab).
+
 ## 4. Disarmed acceptance: PX4 local position against Motive
 
 - [ ] QGroundControl shows a valid local position and heading, without GPS or
@@ -129,9 +165,10 @@ stack domain (42); prefix lab-topic commands with `ROS_DOMAIN_ID=0`.
 ## 6. `MPC_THR_HOVER` for the mounted payload configuration
 
 - [ ] Set PX4's `MPC_THR_HOVER` (QGroundControl) to the measured hover thrust
-      of this configuration. Measure with and without the payload separately
-      and re-measure after any payload change: PX4 restores it on every disarm,
-      so every takeoff starts from it. Deployment never writes PX4 parameters.
+      of this configuration, and the same value in the `opti_track` and `real`
+      baselines (0.70, 2026-11-02). Measure with and without
+      the payload separately and re-measure after any payload change: every
+      takeoff starts from it. Deployment never writes PX4 parameters.
 - [ ] Before the first autonomous flight, review the `real` parameter set that
       `opti_track` uses (maneuver and trajectory limits) against the lab and
       the cage. It has not been reviewed against what SIM/HIL qualify.
@@ -141,20 +178,21 @@ stack domain (42); prefix lab-topic commands with `ROS_DOMAIN_ID=0`.
 - [ ] From a pilot hover, run the GUI custom operations (for example a hold
       and a small position step). The pilot takes over at any doubt.
 - [ ] Missions, one rung at a time, each from the profile's mission catalog.
-      Their geometry is in lab (Motive) coordinates and is a placeholder:
-      confirm it against the cage before each first flight.
+      Their geometry is in lab (Motive) coordinates, origin at the cage centre
+      on the floor, sized for the 3.4 m (x) by 3.9 m (y) by 2.6 m cage:
+      confirm the origin and axes before each first flight.
   - [ ] M1 "OT Hover" (`opti-track-hover`, profile default): take over from a
-        pilot hover at 1.1 m or higher; hold 10 s, +0.3 m, hold, -0.3 m, hold,
-        then PX4 Hold.
+        pilot hover; hold 10 s, cage centre at 1.2 m, hold, 1.5 m, hold,
+        1.2 m, hold, then PX4 Hold.
   - [ ] M2 "OT Maneuvers" (`opti-track-maneuvers`): airborne start; box
         (half-size 0.5 m at 1.2 m) stop-and-go and blended, yaw in place ±90°
         and 180°, height step to 1.5 m, waypoint path at 0.3 m/s, then Hold.
   - [ ] M3 `opti-track-cycle`: "OT Takeoff" (may arm when started on the
         ground; takes off to 1.2 m; waits up to 60 s for the Proceed intent
-        from the GUI and lands without it), "OT Shuttle" (±0.6 m with a 180°
-        turn), "OT Land" (PX4 land, disarm on touchdown).
+        from the GUI and lands without it), "OT Shuttle" (±0.6 m along y with a
+        180° turn), "OT Land" (PX4 land, disarm on touchdown).
   - [ ] M4 `opti-track-mode-loop`: "OT Loop Takeoff", then the endless loop
-        "OT Lower Stop-and-Go" (1.2 m × 0.8 m rectangle at 1.2 m, stopping at
+        "OT Lower Stop-and-Go" (0.8 m (x) × 1.2 m (y) rectangle at 1.2 m, stopping at
         each corner), "OT Upper Stop-and-Go" (at 1.6 m), "OT Lower Blended",
         "OT Upper Blended", and back. End it from the GUI or by the pilot's
         stick or RC mode switch.

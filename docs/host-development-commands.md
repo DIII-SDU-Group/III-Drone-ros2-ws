@@ -130,10 +130,14 @@ iii --runtime-target sim rosbag stop --id inspection
 The installed web UI remains host-side:
 
 ```bash
-~/.local/share/iii/gc/workspace/scripts/workspace/iii_ground_control.sh start
-~/.local/share/iii/gc/workspace/scripts/workspace/iii_ground_control.sh status
-~/.local/share/iii/gc/workspace/scripts/workspace/iii_ground_control.sh stop
+iii gc start
+iii gc status
+iii gc stop
 ```
+
+`iii gc` runs the installed launcher
+(`~/.local/share/iii/gc/workspace/scripts/workspace/iii_ground_control.sh`),
+which accepts the same actions.
 
 `iii-dev system`, `api`, `gui`, and `rosbag` now print migration guidance and
 exit without acting on the runtime. `iii-dev stack` composes the native CLI

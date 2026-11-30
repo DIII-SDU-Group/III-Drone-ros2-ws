@@ -56,14 +56,15 @@ output, or log name).
 
 | Required fact | Observed value | Evidence retained |
 | --- | --- | --- |
-| Aircraft rigid-body ID (sets `/opti_track/pose_relay/rigid_body_id`) |  |  |
+| Aircraft rigid-body ID (sets `/opti_track/pose_relay/rigid_body_id`) | 10 (tracked default of the real parameter family) | 2026-10-09 |
 | Motive up axis and world axes/origin as published on `/body_splitter/body_<id>/pose` |  |  |
 | Rigid-body axes relative to the aircraft body (created with the nose along Motive +x) |  |  |
+| Body-alignment calibration result (roll, pitch, yaw; residual, uncertainty, delay) |  |  |
 | Clock of the pose header stamps (Motive frame time or gateway receive time) |  |  |
 | Pose rate on the drone Pi over `OptiTrack_5G`, and Wi-Fi round-trip time to `192.168.10.1` |  |  |
-| Cage dimensions for the geofence (distance from the takeoff point to the nearest net, ceiling height) |  |  |
-| `MPC_THR_HOVER` per payload configuration (with and without the payload) |  |  |
-| Tuned `EKF2_EV_DELAY` from the first flight logs |  |  |
+| Cage dimensions (distance from the takeoff point to the nearest net, ceiling height), for choosing mission waypoints |  |  |
+| `MPC_THR_HOVER` per payload configuration (with and without the payload) | 0.70 (lab configuration) | flight log 2026-11-02, `hover_thrust_estimate` |
+| Tuned `EKF2_EV_DELAY` from the first flight logs | 15 ms (vision yaw rate lags the gyro by about 10 ms) | flight log 2026-11-02 |
 
 Stop if a value is unavailable, ambiguous, or inconsistent with the Motive
 display. Do not select a rigid body by a guessed ID and do not infer the axis
@@ -106,11 +107,29 @@ QGroundControl <--telemetry radio--> PX4
   never ready and reports `rigid_body_id not configured`.
 - **Relay parameters** (`/opti_track/pose_relay/...`, boot-time constants):
   `rigid_body_id` (default -1), `lab_ros_domain_id` (0), `output_rate_hz` (50),
-  `stale_timeout_s` (0.15), `send_origin` (true) and the origin latitude,
-  longitude, and altitude.
+  `stale_timeout_s` (0.15), `send_origin` (true) and the origin latitude and
+  longitude. The origin altitude is always 0 m: PX4 fuses vision height as an
+  absolute altitude, so any other origin altitude would offset every PX4
+  height (an earlier 20 m origin put PX4's local z 20 m below the lab's).
+- **Body-alignment calibration** (opti_track profile only). The relay rotates
+  each orientation by the fixed rotation between the rigid body and the
+  flight controller, stored in `body_alignment_roll_deg`, `_pitch_deg`, and
+  `_yaw_deg` (default 0). It measures that rotation itself: started from the
+  GUI Flight page or `iii opti-track calibrate`, it compares the OptiTrack
+  orientation with the flight controller's gyro
+  (`/fmu/out/vehicle_angular_velocity`) while the operator moves the disarmed
+  aircraft by hand, estimates the OptiTrack delay, and ends with a tone once
+  it has collected at least 720° of rotation about several axes with a
+  residual within 6° and an uncertainty within 0.5°. The relay applies the
+  result at once (bumping the odometry reset counter so PX4 resets its
+  heading), and the Runtime API saves it to the opti_track parameters. The
+  relay refuses to start while armed or without a pose, and aborts when the
+  vehicle arms or the pose is lost for 2 s. Its status is on
+  `/opti_track/pose_relay/calibration` (latched).
 - **EKF origin.** With `send_origin`, the relay sets PX4's EKF global origin
-  once per flight-controller boot, so PX4 has the global position that Hold,
-  takeoff, landing, and the geofence need without GPS.
+  (at 0 m) once per flight-controller boot, and again while disarmed if PX4
+  reports an origin at another altitude, so PX4 has the global position that Hold,
+  takeoff, and landing need without GPS.
 - **Estimator.** EKF2 fuses vision horizontal position, vertical position, and
   yaw; vision is the height reference and the barometer is the backup. There is
   no GPS and no magnetometer. Without vision the EKF dead-reckons for at most
@@ -121,21 +140,22 @@ QGroundControl <--telemetry radio--> PX4
   relay. There is no payload, perception, overview provider, cable camera, or
   mmWave node; see [the node graph](runtime-launch-and-node-graph.md).
 - **Missions** (installed `iii_drone_mission` catalog, profile `opti_track`).
-  All geometry is in lab (Motive) coordinates and is a placeholder to confirm
-  against the cage at the lab:
+  All geometry is in lab (Motive) coordinates, with the origin at the cage
+  centre on the floor, and is sized for the 3.4 m (x) by 3.9 m (y) by 2.6 m
+  cage: the long legs run along y.
   - M1 `opti-track-hover`, "OT Hover" (profile default): takes over from a
-    pilot hover at 1.1 m or higher, holds 10 s, climbs 0.3 m, holds, descends
-    0.3 m, holds, then hands over to PX4 Hold.
+    pilot hover, holds 10 s, flies to the cage centre at 1.2 m, holds, climbs
+    to 1.5 m, holds, returns to 1.2 m, holds, then hands over to PX4 Hold.
   - M2 `opti-track-maneuvers`, "OT Maneuvers": airborne start; a box
     (half-size 0.5 m at 1.2 m) flown stop-and-go and blended, yaw in place
     ±90° and 180°, a height step to 1.5 m, a waypoint path at 0.3 m/s, then
     Hold.
   - M3 `opti-track-cycle`: "OT Takeoff" (may arm when started on the ground;
     takes off to 1.2 m; waits up to 60 s for the operator's Proceed intent from
-    the GUI and lands if none arrives), then "OT Shuttle" (±0.6 m with a 180°
-    turn), then "OT Land" (PX4 land, disarm on touchdown).
+    the GUI and lands if none arrives), then "OT Shuttle" (±0.6 m along y with a
+    180° turn), then "OT Land" (PX4 land, disarm on touchdown).
   - M4 `opti-track-mode-loop`: "OT Loop Takeoff", then an endless mode loop
-    "OT Lower Stop-and-Go" (1.2 m × 0.8 m rectangle at 1.2 m, stopping at each
+    "OT Lower Stop-and-Go" (0.8 m (x) × 1.2 m (y) rectangle at 1.2 m, stopping at each
     corner), "OT Upper Stop-and-Go" (the same at 1.6 m), "OT Lower Blended",
     "OT Upper Blended", and back to the lower stop-and-go. The pilot (stick or
     RC mode switch) or the GUI ends it. It exercises many mode transitions.
@@ -177,8 +197,11 @@ line). Preview first; the preview never reads or prints the secret:
 ```bash
 iii host provision --host 10.42.0.15 --profile opti_track \
   --wifi-ssid OptiTrack_5G --wifi-psk-file ~/.config/iii/optitrack-wifi.psk \
-  --wifi-country DK --dry-run
+  --wifi-country DK --wifi-hidden --dry-run
 ```
+
+The lab network does not broadcast its SSID, so `--wifi-hidden` is required:
+without it the Pi never finds the network.
 
 Then run the same command without `--dry-run`. It writes `/etc/iii/runtime.env`
 with `III_SYSTEM_PROFILE=opti_track` and `ROS_DOMAIN_ID=42`, installs the Fast
@@ -222,13 +245,16 @@ runs go through the Pi. See [PX4 parameter baselines](px4-parameter-baselines.md
 
 The baseline is [`deployment/px4/parameters/opti_track.params`](../deployment/px4/parameters/opti_track.params).
 It sets the uXRCE-DDS client to Ethernet (agent `10.41.10.1`, UDP 8888, the
-Pi's stack domain, no time sync), MAVLink instance 2 to Ethernet UDP 14540 (the
-telemetry radio's instance stays untouched), vision-only EKF2 with the
-barometer as backup, and the lab failsafes (RC loss: Land; position loss in
-Position mode: Altitude; low battery: Land; 6S battery; takeoff altitude
-1.2 m). The geofence lines stay commented until the cage is measured, and
-`MPC_THR_HOVER` is set per payload configuration from a measured hover, never
-by the baseline. QGroundControl can also load the file by hand (Parameters,
+Pi's stack domain, no time sync), MAVLink instance 2 to Ethernet UDP 14540,
+vision-only EKF2 with the barometer as backup, and the lab failsafes (RC loss:
+Land; position loss in Position mode: Altitude; low battery: Land; 6S battery;
+takeoff altitude 1.2 m). It caps PX4 at 1.5 m/s horizontally, 1.0 m/s
+vertically and 25 degrees of tilt (20 on the pilot's sticks in Altitude mode),
+and holds the airframe, motor outputs, RC mapping, arming and the
+telemetry radio's port as the `real` baseline does. No geofence is set in the lab: a breach would make PX4 take control
+from the stack's mode, and the safety pilot is the backstop. It holds the lab
+configuration's measured `MPC_THR_HOVER` (0.70) and `EKF2_EV_DELAY` (15 ms),
+both from the 2026-11-02 flight; re-measure them after a payload change. QGroundControl can also load the file by hand (Parameters,
 Tools, Load from file), followed by a reboot of the flight controller.
 
 From now on the Pi compares the flight controller with this baseline before
@@ -254,8 +280,8 @@ sample with healthy UDP traffic means `UXRCE_DDS_DOM_ID` differs from
 ### 5. Accept at the lab
 
 Follow the [session checklist](opti-track-lab-session-checklist.md): rigid
-body, relay readiness, then the disarmed acceptance that PX4's local position
-and heading follow Motive. Record the captured facts above.
+body, relay readiness, the body-alignment calibration, then the disarmed
+acceptance that PX4's local position and heading follow Motive. Record the captured facts above.
 
 ## Recovery and stop conditions
 

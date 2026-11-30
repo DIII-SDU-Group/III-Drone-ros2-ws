@@ -56,8 +56,8 @@ sample in it.
    (developer access); the ground-control proxy refuses a runtime whose identity
    or profile does not match the pinned values.
 2. On the operator laptop, [install the `deploy` ground-computer profile](ground-computer-installation.md),
-   provision `~/.config/iii-ground-control.env`, and run
-   `~/.local/share/iii/gc/workspace/scripts/workspace/iii_ground_control.sh start`.
+   provision `~/.config/iii-ground-control.env`, and run `iii gc start` (the
+   GUI is then at `http://127.0.0.1:5173`).
    Confirm the pinned aircraft, runtime, and profile before connecting.
 3. From Mission, use **Start aircraft system** for the canonical supervised
    boot/start path and confirm every readiness stage. The flight controller must

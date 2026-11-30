@@ -15,6 +15,7 @@ cache, or special deployment account. The normal development loop is:
 python3 scripts/install_gc.py --profile deploy
 source setup/setup_field.bash
 iii deploy dev --host iii.local --build --restart
+iii gc start   # GUI at http://127.0.0.1:5173
 iii host inspect --host iii.local
 iii px4 inspect --host iii.local
 ```
