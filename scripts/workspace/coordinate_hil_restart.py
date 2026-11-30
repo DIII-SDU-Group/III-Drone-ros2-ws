@@ -138,10 +138,17 @@ def _failure_reason(output: str) -> str:
 
 
 def _failure_reason_text(output: str) -> str:
-    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    lines = [
+        line.strip()
+        for line in output.splitlines()
+        # The closing status line states the outcome, not its reason.
+        if line.strip() and not line.strip().startswith("Result:")
+    ]
     if "Next:" in lines:
         lines = lines[:lines.index("Next:")]
-    while lines and lines[-1].startswith(("Findings:", "usage:", "options:")):
+    while lines and lines[-1].startswith(
+        ("Findings:", "Problems:", "Warnings:", "Notes:", "usage:", "options:")
+    ):
         lines.pop()
     return next(
         (line for line in reversed(lines) if re.search(
