@@ -97,13 +97,20 @@ RC safety pilot.
 - [ ] **GUI Map axes.** Without a power line, the Map draws the top-down x/y
       position under the labels "Lateral/Vertical offset". It should switch to
       a top-down view labelled x and y (`src/III-Drone-GC/frontend/src/components/MapView.tsx`).
-- [ ] **Actionable CLI errors.** A routed command that fails prints only
-      `III_RUNTIME_ROUTE_FAILED: … status 30`. Seen on 2026-10-09, 2026-10-29
-      and 2026-11-02; each time the system was not booted. To fix:
-  - show the Pi's own finding;
-  - keep the Pi's stdout and stderr in the operation record;
-  - name the next command, for example `iii system boot`;
-  - check the other routed commands for the same gap.
+- [x] **Actionable CLI errors.** Fixed on 2026-11-30 (CLI `cf7e698`). A routed
+      command that failed showed only `III_RUNTIME_ROUTE_FAILED: … status 30`
+      (seen on 2026-10-09, 2026-10-29 and 2026-11-02, each time because the
+      system was not booted). The cause was that the Pi's output was
+      discarded on the ground computer; it is now shown. A failure without
+      output names the Pi's stderr and suggests `iii system status` on that
+      target, and every command ends with one `Result:` line. Lifecycle
+      commands report progress while they run.
+- [ ] **Roll out the CLI output changes.** Update the Pi with
+      `iii deploy dev --host iii.local --path tools/III-Drone-CLI`, then
+      reinstall the laptop with `python3 scripts/install_gc.py --profile
+      deploy`. Do both together: routed commands require the same CLI on both
+      sides. The deploy restarts the Pi's system daemon, so do it landed and
+      disarmed, then boot and start again.
 - [ ] **`iii.local` resolution.** On 2026-11-02 mDNS did not resolve `iii.local`
       on the lab network until retried; nmap found the Pi at `192.168.10.71`.
       Document the fallback (the IP address, or `iii host inspect`), or make the
