@@ -10,7 +10,8 @@ consolidated 2026-11-30.
 
 Order of work: **A** before lab round 2, **B** in lab round 2, **C** before the
 first outdoor flight (including the outdoor test plan, its tooling, the bench
-tests of the sensors and the charger/gripper, and a manual shake-down flight),
+tests of the sensors and the charger/gripper, a manual shake-down flight, and
+the separate two-radar data acquisition),
 **D** in the outdoor acceptance stages. **E** holds non-blocking items.
 
 Nothing here authorizes a flight. Flights follow the
@@ -388,6 +389,24 @@ mounts, gripper geometry, RC and battery values).
 - [ ] Fix any remaining mechanical issue (motors, mounts, propellers, ESCs,
       vibration damping), then fly again until the logs are clean. The
       automated outdoor tests start only after this.
+
+### C8. Two-radar data acquisition
+
+A separate data-acquisition test, not part of the mission tests in C5 and D.
+
+- [ ] Prepare data acquisition for the two-radar system:
+  - both radars mounted, connected and running on the aircraft. The stack
+    drives one mmWave sensor today: one `/tf/drone_to_mmwave` transform and
+    one driver;
+  - the second radar's transform measured on the airframe;
+  - a recording of both radars' raw data with the pose, the transforms and
+    the time sync;
+  - the acquisition flights planned: profile, geometry, passes;
+  - a way to start and stop a recording, ideally from a transmitter switch
+    (C5);
+  - a check after each flight that both streams are complete.
+- [ ] Rehearse the acquisition on the bench, then in the OptiTrack lab where
+      the cage allows, before the outdoor session.
 
 ## D. Outdoor acceptance stages
 
