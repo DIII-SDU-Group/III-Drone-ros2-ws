@@ -40,6 +40,9 @@ if args and args[0] == "ps":
     if value:
         print(value)
     raise SystemExit(0)
+if args and args[0] == "inspect":
+    print(os.environ.get("FAKE_DOCKER_INSPECT_STDOUT", ""))
+    raise SystemExit(0)
 if args and args[0] == "stop":
     rc = int(os.environ.get("FAKE_DOCKER_STOP_RC", "0"))
     if rc == 0:
@@ -311,6 +314,54 @@ class IiiDevTests(unittest.TestCase):
             self.assertIn('"--device", "/dev/dri"', config)
         override_path = Path(command[command.index("--override-config") + 1])
         self.assertFalse(override_path.exists())
+
+    def stopped_container_environment(
+        self, recorded_xauthority: Path, session_xauthority: Path | None
+    ) -> dict[str, str]:
+        environment = self.fake_devcontainer_environment('{"Runtimes":{"nvidia":{}}}')
+        environment["FAKE_DOCKER_ALL"] = "container-123\tiii-dev-test\tExited (255) 5 weeks ago"
+        environment["FAKE_DOCKER_INSPECT_STDOUT"] = (
+            f"env XAUTHORITY={recorded_xauthority}\n"
+            "env DISPLAY=:0\n"
+            f"bind {self.root}/ws\n"
+            f"bind {recorded_xauthority}\n"
+        )
+        if session_xauthority is None:
+            environment.pop("XAUTHORITY", None)
+        else:
+            environment["XAUTHORITY"] = str(session_xauthority)
+        return environment
+
+    def test_container_up_restores_a_vanished_x_authority_mount(self) -> None:
+        recorded = self.root / ".mutter-Xwaylandauth.OLD"
+        session = self.root / ".mutter-Xwaylandauth.NEW"
+        session.write_bytes(b"cookie")
+        environment = self.stopped_container_environment(recorded, session)
+        result = self.run_cli("container", "up", env=environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(recorded.read_bytes(), b"cookie")
+        self.assertEqual(recorded.stat().st_mode & 0o777, 0o600)
+        self.assertIn(f"Restored the X authority mount {recorded}", result.stdout)
+        self.assertEqual(len(self.devcontainer_commands()), 1)
+
+    def test_container_up_creates_an_empty_x_authority_without_a_session_one(self) -> None:
+        recorded = self.root / ".mutter-Xwaylandauth.OLD"
+        environment = self.stopped_container_environment(recorded, None)
+        result = self.run_cli("container", "up", env=environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(recorded.read_bytes(), b"")
+        self.assertIn("Created an empty X authority file", result.stdout)
+
+    def test_container_up_leaves_an_existing_x_authority_mount_alone(self) -> None:
+        recorded = self.root / ".mutter-Xwaylandauth.OLD"
+        recorded.write_bytes(b"still-valid")
+        session = self.root / ".mutter-Xwaylandauth.NEW"
+        session.write_bytes(b"cookie")
+        environment = self.stopped_container_environment(recorded, session)
+        result = self.run_cli("container", "up", env=environment)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(recorded.read_bytes(), b"still-valid")
+        self.assertNotIn("X authority", result.stdout)
 
     def test_container_down_stops_only_this_workspace_container(self) -> None:
         running_file = self.root / "running"

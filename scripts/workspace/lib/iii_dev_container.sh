@@ -164,6 +164,47 @@ iii_dev_write_mesa_devcontainer_config() {
     fi
 }
 
+# A stopped devcontainer keeps the bind mount of the X authority file it was
+# created with. Wayland sessions name that file per login
+# (/run/user/<uid>/.mutter-Xwaylandauth.<random>), so after a re-login or reboot
+# the source is gone and Docker refuses to start the container. Put the current
+# session's X authority at the recorded path; the container's XAUTHORITY
+# points there, so X clients inside it authenticate against the current
+# display. Recreating the container instead would lose its post-create setup.
+iii_dev_restore_x_authority_mounts() {
+    local rows container_id _name _status details line xauthority
+    local -A bind_sources=()
+
+    rows="$(iii_dev_all_containers)" || return
+    while IFS=$'\t' read -r container_id _name _status; do
+        [[ -n "${container_id}" ]] || continue
+        details="$("${III_DEV_DOCKER_BIN}" inspect --format \
+            '{{range .Config.Env}}env {{.}}{{"\n"}}{{end}}{{range .Mounts}}{{if eq .Type "bind"}}bind {{.Source}}{{"\n"}}{{end}}{{end}}' \
+            "${container_id}")" || continue
+        xauthority=""
+        bind_sources=()
+        while IFS= read -r line; do
+            case "${line}" in
+                "env XAUTHORITY="*) xauthority="${line#env XAUTHORITY=}" ;;
+                "bind "*) bind_sources["${line#bind }"]=1 ;;
+            esac
+        done <<< "${details}"
+        [[ -n "${xauthority}" && -n "${bind_sources[${xauthority}]:-}" ]] || continue
+        [[ ! -e "${xauthority}" ]] || continue
+        if [[ ! -d "$(dirname -- "${xauthority}")" ]]; then
+            iii_dev_error "Devcontainer ${container_id} mounts ${xauthority}, whose directory no longer exists; Docker will refuse to start it."
+            continue
+        fi
+        if [[ -n "${XAUTHORITY:-}" && -r "${XAUTHORITY}" ]]; then
+            install -m 600 -- "${XAUTHORITY}" "${xauthority}" || return
+            printf 'Restored the X authority mount %s from this session (%s).\n' "${xauthority}" "${XAUTHORITY}"
+        else
+            install -m 600 /dev/null "${xauthority}" || return
+            printf 'Created an empty X authority file at %s so the devcontainer can start (no X authority in this session).\n' "${xauthority}"
+        fi
+    done <<< "${rows}"
+}
+
 iii_dev_container_up() {
     local command_name="${III_DEV_DEVCONTAINER_BIN:-devcontainer}"
     local -a devcontainer_command=()
@@ -196,6 +237,8 @@ iii_dev_container_up() {
         iii_dev_error "Install @devcontainers/cli, or start this workspace through VS Code once."
         return 1
     fi
+
+    iii_dev_restore_x_authority_mounts || return
 
     devcontainer_args=(up --workspace-folder "${III_DEV_WORKSPACE_ROOT}")
     if ! iii_dev_host_has_nvidia_container_support; then
