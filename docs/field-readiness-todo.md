@@ -321,7 +321,7 @@ mounts, gripper geometry, RC and battery values).
 - [ ] **Clock without internet.** Set up chrony on the laptop as the Pi's time
       source (`iii host clock sync`), and test it with the internet off.
 - [ ] **Commands from the root `todo`:**
-  - pull rosbags from the Pi (part of the recording tooling, C5);
+  - pull rosbags from the Pi: done 2026-12-01, `iii rosbag list|info|pull`;
   - pull the source back from the Pi, for fixes made in the field;
   - make the PX4 log transfer fast enough for long flights: done 2026-12-01,
     `iii px4 log pull` copies logs through the Pi at about 850 kB/s.

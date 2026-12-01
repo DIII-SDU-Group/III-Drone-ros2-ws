@@ -60,6 +60,36 @@ iii px4 log pull --host iii.local
   the Pi therefore sets PX4's clock from the Pi (see below). `list` adds a note
   when PX4's clock is still off.
 
+## Rosbags
+
+The aircraft's recordings stay on the Pi under
+`/home/iii/ws/runtime_logs/rosbags`, one directory per run, named after the
+mission and its start time (for example `opti_track_hover_20261201_132302`).
+
+```bash
+iii --runtime-target opti_track --host iii.local rosbag list
+```
+```bash
+iii --runtime-target opti_track --host iii.local rosbag pull --latest
+```
+
+- `list` shows every recording with its start (UTC), length, size, state
+  (`finished`, `recording`, or `incomplete` when it was cut off), and whether
+  it is already on this computer.
+- `info <name>` shows one recording's length, size, and messages and rate per
+  topic.
+- `pull` copies every finished recording not on this computer yet into
+  `rosbags/` in the workspace (untracked); `--latest`, `--name NAME`
+  (repeatable) and `--since YYYY-MM-DD` narrow it, `--repull` and `--dest DIR`
+  as for PX4 logs. It shows progress, keeps a copy only when every file matches
+  the Pi's, and never deletes anything on the Pi. A recording still in
+  progress is not pulled.
+- `status`, `start`, `stop`, `delete` and `clear` act on the Pi's recorder.
+
+The Pi's recorder deletes the oldest finished recordings once they exceed
+10 GB (`/mission/rosbag_recorder/retention_max_bytes`), always keeping the
+newest one, so pull after each session.
+
 ### PX4 clock without GPS
 
 On the `real` and `opti_track` profiles the Runtime API keeps PX4's real-time
