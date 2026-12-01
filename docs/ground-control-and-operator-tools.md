@@ -53,6 +53,26 @@ iii px4 log pull --host iii.local
   QGroundControl are recognised too.
 - `pull` refuses unless the aircraft is disarmed and landed. It shares the
   Runtime API's MAVSDK connection, so the runtime keeps running.
+- Log dates and names are PX4's clock, in UTC (PX4 has no time zone;
+  `SDLOG_UTC_OFFSET` is 0), and `list` shows them in UTC. With a GPS fix PX4
+  takes the time from GPS. Without one, PX4 restores the time saved at its last
+  power-off, so its clock falls behind by every power-off; the Runtime API on
+  the Pi therefore sets PX4's clock from the Pi (see below). `list` adds a note
+  when PX4's clock is still off.
+
+### PX4 clock without GPS
+
+On the `real` and `opti_track` profiles the Runtime API keeps PX4's real-time
+clock on UTC when PX4 has no GPS time. Every 30 s (5 s after connecting) it
+reads PX4's clock with `date -u` in the PX4 shell, and sets it with
+`date -u -s` only when all of these hold: PX4 reports no GPS fix (with a fix
+GPS owns the clock), the Pi's clock is synchronized (chrony settled), the
+aircraft is disarmed, and PX4 is off by at least 5 s, the threshold PX4's own
+GPS driver uses. Both sources are UTC, so a GPS fix arriving at the same moment
+agrees within a second and neither undoes the other. It never touches PX4's
+monotonic timestamps or the uXRCE-DDS time synchronization. The state is in the
+vehicle status (`command_transport.px4_clock`), and each correction is an
+operator event (`px4_clock`).
 
 No command here arms the vehicle or controls motors. Validate the selected
 simulation, OptiTrack, HIL, or field setup separately before flight.

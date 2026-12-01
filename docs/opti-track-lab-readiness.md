@@ -130,6 +130,11 @@ QGroundControl <--telemetry radio--> PX4
   (at 0 m) once per flight-controller boot, and again while disarmed if PX4
   reports an origin at another altitude, so PX4 has the global position that Hold,
   takeoff, and landing need without GPS.
+- **PX4 clock.** There is no GPS in the lab, so PX4 restores the time saved at
+  its last power-off and falls behind; the Runtime API sets PX4's clock from
+  the Pi while disarmed (see
+  [PX4 clock without GPS](ground-control-and-operator-tools.md#px4-clock-without-gps)).
+  Log dates are therefore right from about 5 s after the Runtime API connects.
 - **Estimator.** EKF2 fuses vision horizontal position, vertical position, and
   yaw; vision is the height reference and the barometer is the backup. There is
   no GPS and no magnetometer. Without vision the EKF dead-reckons for at most
