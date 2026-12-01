@@ -64,21 +64,6 @@ MUTATING_WORKFLOW_COMMANDS = [
     ("perception-pl-mapper-resume-after-pause", "perception.pl_mapper.start", {}),
     ("perception-pl-mapper-freeze", "perception.pl_mapper.freeze", {}),
     ("perception-pl-mapper-resume-after-freeze", "perception.pl_mapper.start", {}),
-    (
-        "rosbag-smoke-start",
-        "rosbag.start",
-        {
-            "all_topics": False,
-            "topics": [
-                "/clock",
-                "/fmu/out/vehicle_status_v1",
-                "/perception/pl_mapper/powerline",
-                "/perception/pl_mapper/state",
-                "/supervision/system_health",
-            ],
-        },
-    ),
-    ("rosbag-smoke-stop", "rosbag.stop", {}),
     ("powerline-overview-update", "powerline.overview.update", {"timeout_s": 5}),
     ("perception-pl-mapper-stop", "perception.pl_mapper.stop", {}),
     (
@@ -359,7 +344,11 @@ class SmokeRunner:
             self.write_summary()
 
     def run_mutating_workflows(self, headers: dict[str, str]) -> None:
-        recording_id: str | None = None
+        # Recording is automatic: the recorder records every flight by itself,
+        # so the bench (grounded) check is only that it reports no error.
+        recorder = self.get_state("/proxy/rosbag/status", headers)
+        if recorder.get("recording_error"):
+            raise SmokeFailure(f"rosbag recorder reports an error: {recorder['recording_error']}")
         for name, command_id, parameters in MUTATING_WORKFLOW_COMMANDS:
             parameters = dict(parameters)
             if command_id == "runtime.boot":
@@ -372,35 +361,6 @@ class SmokeRunner:
                 headers,
                 require_accepted=expected_degraded_message is None,
             )
-            if command_id == "rosbag.start":
-                rosbag = (result.get("result") or {}).get("rosbag") or {}
-                recording_id = rosbag.get("recording_id")
-                if not recording_id:
-                    raise SmokeFailure("rosbag.start did not return a recording ID")
-                self.wait_for_state(
-                    "rosbag-smoke-active",
-                    "/proxy/rosbag/status",
-                    headers,
-                    lambda state: state.get("recording") is True
-                    and state.get("recording_id") == recording_id,
-                    timeout_s=10.0,
-                    interval_s=0.5,
-                )
-                # MCAP output is buffered and can legitimately remain zero bytes
-                # until SIGINT closes the writer. Give live topics time to arrive,
-                # then prove non-empty persistence after the stop below.
-                time.sleep(self.args.rosbag_observation_s)
-            elif command_id == "rosbag.stop" and recording_id:
-                state = self.get_state("/proxy/rosbag/status", headers)
-                recordings = (state.get("latest") or {}).get("recordings") or []
-                saved = next(
-                    (item for item in recordings if item.get("recording_id") == recording_id),
-                    None,
-                )
-                if saved is None or int(saved.get("size_bytes") or 0) <= 0:
-                    raise SmokeFailure(
-                        f"rosbag recording {recording_id} was not retained with data after stop"
-                    )
             if expected_degraded_message is not None and not result.get("accepted"):
                 rejection = result.get("rejection") or result
                 if rejection.get("code") != "degraded_state" or expected_degraded_message not in str(
@@ -673,6 +633,7 @@ class SmokeRunner:
             timeout_s=15.0,
         )
         before = self.get_state("/proxy/vehicle/status", headers)
+        mission_started_at = datetime.now(timezone.utc)
         self.dispatch_command(
             "inspection-activate",
             "mission.activate",
@@ -752,11 +713,14 @@ class SmokeRunner:
             timeout_s=15.0,
             consecutive_samples=3,
         )
-        self.dispatch_command(
-            "inspection-recording-stop",
-            "rosbag.stop",
-            {"hold_confirmed": True},
+        # The recorder records the mission by itself, in its own segment (the
+        # mission catalog id); manual segments neighbour it before and after.
+        self.wait_for_state(
+            "inspection-mission-recording-retained",
+            "/proxy/rosbag/status",
             headers,
+            lambda state: bool(mission_rosbag_recordings(state, since=mission_started_at)),
+            timeout_s=30.0,
         )
         self.capture_operator_state("inspection-final", headers)
         self.capture_frontend_screenshot("inspection-final")
@@ -1253,18 +1217,10 @@ class SmokeRunner:
             except Exception as exc:
                 recovery["commands"].append({"command_id": command_id, "error": str(exc)})
         try:
-            recording = self.get_state("/proxy/rosbag/status", headers)
-            if recording.get("recording") is True:
-                result = self.dispatch_command(
-                    "failure-recording-stop",
-                    "rosbag.stop",
-                    {"hold_confirmed": True},
-                    headers,
-                    require_accepted=False,
-                )
-                recovery["commands"].append(result)
+            # Recording is automatic and ends with the flight; keep its state.
+            recovery["final_rosbag"] = self.get_state("/proxy/rosbag/status", headers)
         except Exception as exc:
-            recovery["commands"].append({"command_id": "rosbag.stop", "error": str(exc)})
+            recovery["final_rosbag_error"] = str(exc)
         try:
             recovery["final_vehicle"] = self.get_state("/proxy/vehicle/status", headers)
         except Exception as exc:
@@ -1604,13 +1560,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--keep-compose", action="store_true", help="Leave compose services running after the smoke.")
     parser.add_argument("--compose-file", default="src/III-Drone-GC/docker-compose.prod.yml")
     parser.add_argument("--compose-project", default=os.environ.get("III_GUI_V2_E2E_COMPOSE_PROJECT", "iii-gc-e2e-smoke"))
-    parser.add_argument("--run-mutating-workflows", action="store_true", help="Run bench-safe runtime, payload, perception, configuration, rosbag, and operation commands.")
-    parser.add_argument(
-        "--rosbag-observation-s",
-        type=float,
-        default=5.0,
-        help="Seconds to capture live messages before stopping the bench-safe rosbag smoke.",
-    )
+    parser.add_argument("--run-mutating-workflows", action="store_true", help="Run bench-safe runtime, payload, perception, configuration, rosbag listing, and operation commands.")
     parser.add_argument("--run-flight-commands", action="store_true", help="Run simulated arm, takeoff, hold, and land commands. Requires --run-mutating-workflows.")
     parser.add_argument("--run-inspection-cycle", action="store_true", help="Run the complete simulated inspection/recharge/resume/Hold/land acceptance cycle.")
     parser.add_argument("--capture-frontend", action="store_true", help="Capture an authenticated final GUI screenshot without running a flight cycle.")
@@ -1842,6 +1792,51 @@ def select_chromium_page(pages: list[dict[str, Any]], frontend_url: str) -> dict
         if (actual.scheme, actual.hostname, actual.port) == (expected.scheme, expected.hostname, expected.port):
             return page
     return None
+
+
+ROSBAG_NON_MISSION_SEGMENTS = frozenset({"manual", "custom-operation"})
+
+
+def rosbag_recording_segment(row: dict[str, Any]) -> tuple[str | None, datetime | None]:
+    """The segment and start time of one recorder bag.
+
+    Bags are <YYYY-MM-DD>/<segment>/<YYYY-MM-DD_HH-MM-SSZ> under the artifact
+    root; explicit ``segment`` and ``started_at`` fields take precedence.
+    """
+    parts = Path(str(row.get("recording_id") or "")).parts
+    segment = row.get("segment") or (parts[1] if len(parts) == 3 else None)
+    started_at = None
+    if row.get("started_at"):
+        try:
+            started_at = datetime.fromisoformat(str(row["started_at"]).replace("Z", "+00:00"))
+        except ValueError:
+            started_at = None
+    if started_at is None and len(parts) == 3:
+        try:
+            started_at = datetime.strptime(parts[2], "%Y-%m-%d_%H-%M-%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            started_at = None
+    if started_at is not None and started_at.tzinfo is None:
+        started_at = started_at.replace(tzinfo=timezone.utc)
+    return segment, started_at
+
+
+def mission_rosbag_recordings(state: dict[str, Any], *, since: datetime) -> list[dict[str, Any]]:
+    """Retained mission-segment bags that started at or after ``since``."""
+    # Bag directories are named to the second.
+    since = since.replace(microsecond=0)
+    found = []
+    for row in state.get("recordings") or []:
+        segment, started_at = rosbag_recording_segment(row)
+        if (
+            segment
+            and segment not in ROSBAG_NON_MISSION_SEGMENTS
+            and started_at is not None
+            and started_at >= since
+            and int(row.get("size_bytes") or 0) > 0
+        ):
+            found.append(row)
+    return found
 
 
 def mission_active(state: dict[str, Any]) -> bool:

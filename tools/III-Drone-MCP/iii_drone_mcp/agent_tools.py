@@ -48,6 +48,7 @@ from iii_drone_interfaces.srv import (
     GetPylonOverview,
     GripperCommand,
     GetMissionCatalog,
+    GetRosbagRecordingStatus,
     LoadParameters,
     PLMapperCommand,
     SaveParameters,
@@ -57,6 +58,7 @@ from iii_drone_interfaces.srv import (
     UpdatePowerlineOverview,
 )
 from iii_drone_mission.operations_client import OperationsClient, OperationResult
+from iii_drone_mcp import rosbag_layout
 from iii_drone_mcp.px4_command_client import Px4CommandClient
 from iii_drone_mcp.simulation_observation import (
     compact_conductors,
@@ -84,6 +86,7 @@ from std_srvs.srv import SetBool
 
 
 DEFAULT_GEOMETRY_PATH = Path(__file__).resolve().parents[1] / "config" / "hca_full_pylon_setup_geometry.json"
+ROSBAG_RECORDING_STATUS_SERVICE = "/mission/rosbag_recorder/recording_status"
 
 
 @dataclass(frozen=True)
@@ -230,6 +233,8 @@ class DroneAgentTools:
             SelectMissionCatalogEntry,
             "/mission/mission_executor/select_mission_catalog_entry",
         )
+        # Created on first use: the automatic recorder's status service.
+        self._rosbag_status_client: Any = None
 
     def close(self) -> None:
         if rclpy.ok():
@@ -4321,14 +4326,24 @@ class DroneAgentTools:
             return self._record_topic_messages(**kwargs)
         raise ValueError(f"unknown topic command: {command}")
 
-    def rosbag_record(self, command: str, **kwargs: Any) -> ToolResult:
-        if command == "start":
-            return self._start_rosbag_recording(**kwargs)
-        if command == "stop":
-            return self._stop_rosbag_recording(**kwargs)
+    def rosbag(self, command: str, **kwargs: Any) -> ToolResult:
+        """The automatic recorder's status and its bags.
+
+        Recording is automatic: the rosbag_recorder node records every flight
+        by itself while III runs, so there is no start or stop.
+        """
         if command == "status":
-            return self._rosbag_recording_status(**kwargs)
-        raise ValueError(f"unknown rosbag_record command: {command}")
+            return self._rosbag_recorder_status(**kwargs)
+        if command == "list":
+            return self._rosbag_list(**kwargs)
+        if command in {"start", "stop"}:
+            return ToolResult(
+                False,
+                {"command": command},
+                "rosbag recording is automatic: the rosbag_recorder node records every flight by itself "
+                "while III runs; use command=status or command=list",
+            )
+        raise ValueError(f"unknown rosbag command: {command}")
 
     def gazebo(self, command: str, **kwargs: Any) -> ToolResult:
         if command == "topics":
@@ -6709,218 +6724,48 @@ class DroneAgentTools:
             "recorded topic data",
         )
 
-    def _start_rosbag_recording(self, **kwargs: Any) -> ToolResult:
-        recording_id = str(kwargs.get("recording_id") or f"rosbag_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
-        recording_id = self._safe_name(recording_id)
-        registry = self._load_rosbag_registry()
-        existing = registry.get(recording_id)
-        if existing and self._rosbag_process_running(existing):
-            return ToolResult(False, existing, f"rosbag recording already running: {recording_id}")
-
-        output_dir_arg = kwargs.get("output_dir")
-        if output_dir_arg:
-            output_dir = Path(str(output_dir_arg)).expanduser()
-        else:
-            output_dir = Path("/home/iii/ws/runtime_logs/rosbags") / recording_id
-        output_dir.parent.mkdir(parents=True, exist_ok=True)
-        if output_dir.exists():
-            return ToolResult(False, {"recording_id": recording_id, "output_dir": str(output_dir)}, "rosbag output directory already exists")
-
-        all_topics = bool(kwargs.get("all_topics", True))
-        topics = [str(topic) for topic in kwargs.get("topics", [])]
-        command = ["ros2", "bag", "record"]
-        if all_topics:
-            command.append("--all")
-            if bool(kwargs.get("include_hidden_topics", True)):
-                command.append("--include-hidden-topics")
-        else:
-            if not topics:
-                raise ValueError("topics must be provided when all_topics is false")
-            command.extend(topics)
-        command.extend(["-o", str(output_dir)])
-
-        log_dir = Path("/tmp/iii_drone/rosbag_recordings/logs") / recording_id
-        log_dir.mkdir(parents=True, exist_ok=True)
-        stdout_path = log_dir / "rosbag_stdout.log"
-        stderr_path = log_dir / "rosbag_stderr.log"
-        stdout = stdout_path.open("ab")
-        stderr = stderr_path.open("ab")
-        try:
-            process = subprocess.Popen(
-                command,
-                stdout=stdout,
-                stderr=stderr,
-                text=False,
-                start_new_session=True,
+    def _rosbag_recorder_status(self, **kwargs: Any) -> ToolResult:
+        timeout_sec = float(kwargs.get("timeout_sec", 5.0))
+        if self._rosbag_status_client is None:
+            self._rosbag_status_client = self.node.create_client(
+                GetRosbagRecordingStatus,
+                ROSBAG_RECORDING_STATUS_SERVICE,
             )
-        finally:
-            stdout.close()
-            stderr.close()
+        response = self._call_service(self._rosbag_status_client, GetRosbagRecordingStatus.Request(), timeout_sec)
+        data = self._message_to_nested_dict(response)
+        error = str(data.get("error") or "")
+        if error:
+            return ToolResult(False, data, f"rosbag recorder error: {error}")
+        if data.get("recording"):
+            return ToolResult(True, data, f"recording {data.get('segment')} segment: {data.get('recording_id')}")
+        return ToolResult(True, data, "rosbag recorder idle")
 
-        record = {
-            "recording_id": recording_id,
-            "state": "running",
-            "pid": process.pid,
-            "pgid": process.pid,
-            "command": command,
-            "output_dir": str(output_dir),
-            "stdout_path": str(stdout_path),
-            "stderr_path": str(stderr_path),
-            "started_at": datetime.now(timezone.utc).isoformat(),
-            "stopped_at": None,
-            "all_topics": all_topics,
-            "topics": topics,
-            "include_hidden_topics": bool(kwargs.get("include_hidden_topics", True)),
-        }
-        time.sleep(float(kwargs.get("startup_grace_sec", 0.5)))
-        if process.poll() is not None:
-            record["state"] = "exited"
-            record["returncode"] = process.returncode
-            registry[recording_id] = record
-            self._save_rosbag_registry(registry)
-            return ToolResult(False, self._rosbag_recording_view(record), f"rosbag recording exited immediately: {recording_id}")
-
-        registry[recording_id] = record
-        self._save_rosbag_registry(registry)
-        return ToolResult(True, self._rosbag_recording_view(record), f"rosbag recording started: {recording_id}")
-
-    def _stop_rosbag_recording(self, **kwargs: Any) -> ToolResult:
-        registry = self._load_rosbag_registry()
-        record = self._select_rosbag_recording(registry, kwargs.get("recording_id"))
-        if record is None:
-            return ToolResult(False, {"recordings": list(registry.values())}, "no rosbag recording found")
-
-        recording_id = str(record["recording_id"])
-        timeout_sec = float(kwargs.get("timeout_sec", 10.0))
-        if self._rosbag_process_running(record):
-            pgid = int(record.get("pgid") or record["pid"])
+    def _rosbag_list(self, **kwargs: Any) -> ToolResult:
+        artifact_root = str(kwargs.get("artifact_root") or "")
+        if not artifact_root:
+            # The recorder reports where it writes; without it, the same
+            # derivation from this host's runtime profile.
             try:
-                os.killpg(pgid, signal.SIGINT)
-            except ProcessLookupError:
-                pass
-            deadline = time.monotonic() + timeout_sec
-            while time.monotonic() < deadline and self._rosbag_process_running(record):
-                time.sleep(0.2)
-            if self._rosbag_process_running(record):
-                try:
-                    os.killpg(pgid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                deadline = time.monotonic() + 3.0
-                while time.monotonic() < deadline and self._rosbag_process_running(record):
-                    time.sleep(0.2)
-            if self._rosbag_process_running(record):
-                try:
-                    os.killpg(pgid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-
-        record["state"] = "stopped" if not self._rosbag_process_running(record) else "stopping_failed"
-        record["stopped_at"] = datetime.now(timezone.utc).isoformat()
-        registry[recording_id] = record
-        self._save_rosbag_registry(registry)
-        return ToolResult(record["state"] == "stopped", self._rosbag_recording_view(record), f"rosbag recording {record['state']}: {recording_id}")
-
-    def _rosbag_recording_status(self, **kwargs: Any) -> ToolResult:
-        registry = self._load_rosbag_registry()
-        recording_id = kwargs.get("recording_id")
-        if recording_id:
-            record = registry.get(str(recording_id))
-            if record is None:
-                return ToolResult(False, {"recording_id": recording_id}, "rosbag recording not found")
-            self._refresh_rosbag_record(record)
-            registry[str(record["recording_id"])] = record
-            self._save_rosbag_registry(registry)
-            return ToolResult(True, self._rosbag_recording_view(record), f"rosbag recording status: {record['state']}")
-
-        for record in registry.values():
-            self._refresh_rosbag_record(record)
-        self._save_rosbag_registry(registry)
-        views = [self._rosbag_recording_view(record) for record in registry.values()]
-        active = [record for record in views if record.get("state") == "running"]
-        return ToolResult(True, {"active_recordings": active, "recordings": views}, f"{len(active)} active rosbag recording(s)")
-
-    @staticmethod
-    def _rosbag_registry_path() -> Path:
-        path = Path("/tmp/iii_drone/rosbag_recordings")
-        path.mkdir(parents=True, exist_ok=True)
-        return path / "registry.json"
-
-    def _load_rosbag_registry(self) -> dict[str, dict[str, Any]]:
-        path = self._rosbag_registry_path()
-        if not path.exists():
-            return {}
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            backup = path.with_suffix(f".corrupt_{int(time.time())}.json")
-            path.rename(backup)
-            return {}
-        if not isinstance(raw, dict):
-            return {}
-        return {str(key): value for key, value in raw.items() if isinstance(value, dict)}
-
-    def _save_rosbag_registry(self, registry: dict[str, dict[str, Any]]) -> None:
-        path = self._rosbag_registry_path()
-        tmp_path = path.with_suffix(".tmp")
-        tmp_path.write_text(json.dumps(registry, indent=2, sort_keys=True), encoding="utf-8")
-        tmp_path.replace(path)
-
-    def _select_rosbag_recording(
-        self,
-        registry: dict[str, dict[str, Any]],
-        recording_id: Any,
-    ) -> dict[str, Any] | None:
-        if recording_id:
-            return registry.get(str(recording_id))
-        running = [record for record in registry.values() if self._rosbag_process_running(record)]
-        if running:
-            return sorted(running, key=lambda item: str(item.get("started_at", "")))[-1]
-        if not registry:
-            return None
-        return sorted(registry.values(), key=lambda item: str(item.get("started_at", "")))[-1]
-
-    def _refresh_rosbag_record(self, record: dict[str, Any]) -> None:
-        if record.get("state") in {"running", "starting"} and not self._rosbag_process_running(record):
-            record["state"] = "exited"
-            record.setdefault("stopped_at", datetime.now(timezone.utc).isoformat())
-
-    def _rosbag_process_running(self, record: dict[str, Any]) -> bool:
-        pid = record.get("pid")
-        if pid is None:
-            return False
-        try:
-            pid_int = int(pid)
-        except (TypeError, ValueError):
-            return False
-        stat_path = Path(f"/proc/{pid_int}/stat")
-        try:
-            state = stat_path.read_text(encoding="utf-8").split()[2]
-            if state == "Z":
-                return False
-        except (FileNotFoundError, IndexError, OSError):
-            return False
-        try:
-            os.kill(pid_int, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        return True
-
-    def _rosbag_recording_view(self, record: dict[str, Any]) -> dict[str, Any]:
-        view = dict(record)
-        output_dir = Path(str(record.get("output_dir", "")))
-        if output_dir.exists():
-            files = [path for path in output_dir.rglob("*") if path.is_file()]
-            view["file_count"] = len(files)
-            view["size_bytes"] = sum(path.stat().st_size for path in files)
-            view["files"] = [str(path) for path in sorted(files)[:50]]
-        else:
-            view["file_count"] = 0
-            view["size_bytes"] = 0
-            view["files"] = []
-        return view
+                status = self._rosbag_recorder_status(timeout_sec=float(kwargs.get("timeout_sec", 3.0)))
+                artifact_root = str((status.data or {}).get("artifact_root") or "")
+            except Exception:
+                artifact_root = ""
+            artifact_root = artifact_root or rosbag_layout.default_artifact_root()
+        segment = kwargs.get("segment")
+        rows = rosbag_layout.select_bags(
+            rosbag_layout.list_bags(artifact_root),
+            since=kwargs.get("since"),
+            until=kwargs.get("until"),
+            segments=[str(segment)] if segment else None,
+            missions_only=bool(kwargs.get("missions_only", False)),
+        )
+        limit = int(kwargs.get("limit", 50))
+        shown = rows[-limit:] if limit > 0 else rows
+        return ToolResult(
+            True,
+            {"artifact_root": artifact_root, "count": len(rows), "recordings": shown},
+            f"{len(rows)} rosbag recording(s) on this host",
+        )
 
     def _target_from_dict(self, data: dict[str, Any]) -> Target:
         target = Target()

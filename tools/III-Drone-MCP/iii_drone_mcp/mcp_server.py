@@ -1131,22 +1131,26 @@ class DroneMcpServer:
                 lambda args: self.tools.topic(**args),
             ),
             ToolSpec(
-                "rosbag_record",
-                "Start, stop, or query a nonblocking rosbag recording. Defaults to recording all ROS topics under /tmp/iii_drone/rosbags.",
+                "rosbag",
+                "Query the automatic rosbag recorder. Recording is automatic: the rosbag_recorder node records every "
+                "flight by itself while III runs, one bag per segment (manual, custom-operation, or the mission "
+                "catalog id) under <artifact_root>/<YYYY-MM-DD>/<segment>/<YYYY-MM-DD_HH-MM-SSZ>/. "
+                "status reads /mission/rosbag_recorder/recording_status; list scans this host's artifact root, "
+                "optionally by segment, mission segments only, and a UTC start window (since/until).",
                 _object_schema(
                     {
-                        "command": {"type": "string", "enum": ["start", "stop", "status"]},
-                        "recording_id": {"type": "string"},
-                        "output_dir": {"type": "string"},
-                        "all_topics": {"type": "boolean"},
-                        "topics": {"type": "array", "items": {"type": "string"}},
-                        "include_hidden_topics": {"type": "boolean"},
-                        "startup_grace_sec": {"type": "number"},
+                        "command": {"type": "string", "enum": ["status", "list"]},
+                        "artifact_root": {"type": "string"},
+                        "segment": {"type": "string"},
+                        "missions_only": {"type": "boolean"},
+                        "since": {"type": "string"},
+                        "until": {"type": "string"},
+                        "limit": {"type": "integer"},
                         "timeout_sec": {"type": "number"},
                     },
                     ["command"],
                 ),
-                lambda args: self.tools.rosbag_record(**args),
+                lambda args: self.tools.rosbag(**args),
             ),
             ToolSpec(
                 "gazebo",

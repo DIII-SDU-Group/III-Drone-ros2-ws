@@ -28,10 +28,23 @@ and calibration work. The CLI's PX4 commands inspect the Pi's link to PX4
 
 ## PX4 flight logs
 
-`iii px4 log` copies PX4's flight logs through the aircraft's Pi, with no USB
-cable: PX4 sends them to the Pi over the Ethernet link (about 850 kB/s, a 30 MB
-log in about 35 s; the telemetry radio manages a few kB/s), and the Pi passes
-them on over Wi-Fi.
+PX4 closes its flight log at disarm (`SDLOG_MODE` 1). The Runtime API on the
+Pi stages PX4's logs by itself, over the Pi's Ethernet link to PX4 (about
+850 kB/s, a 30 MB log in about 35 s; the telemetry radio manages a few kB/s),
+into the Pi's flight data tree,
+`flight-data/<profile>/px4-logs/<UTC date>/<UTC start>Z.ulg` (see
+[Flight data](#flight-data)):
+
+- the log PX4 has just closed, a few seconds after each disarm;
+- then, newest first, every older closed log PX4 still holds that is not
+  staged yet (back sync), for example from flights while the runtime was down.
+
+A log recorded while this runtime was connected goes under the runtime's
+profile. An older one goes under the profile whose flight recordings started
+during the log, or under `unknown` when there are none or they disagree;
+undated logs go to `unknown/px4-logs/undated/`. Staging only runs while
+disarmed: arming cancels the download in progress, which resumes after the
+next disarm. The GUI's Flight data page shows what it is doing.
 
 ```bash
 iii px4 log list --host iii.local
@@ -40,19 +53,12 @@ iii px4 log list --host iii.local
 iii px4 log pull --host iii.local
 ```
 
-- `list` shows every log on PX4 by date, with its size and the matching file
-  if it is already on this computer.
-- `pull` copies every log that is not here yet into `px4-logs/` in the
-  workspace (untracked). `--latest`, `--id N` (repeatable) and
-  `--since YYYY-MM-DD` narrow the selection, `--repull` fetches a log again and
-  `--dest DIR` writes elsewhere. Each log shows its progress from PX4 to the Pi
-  and from the Pi to this computer, and is verified by size and SHA-256 before
-  it is kept.
-- A log counts as already pulled when a `.ulg` file in `px4-logs/` has exactly
-  its size and a date within a day, so logs downloaded earlier with
-  QGroundControl are recognised too.
-- `pull` refuses unless the aircraft is disarmed and landed. It shares the
-  Runtime API's MAVSDK connection, so the runtime keeps running.
+- `list` shows the staged logs by date, with their size and whether they are
+  already on this computer; a log still being staged shows as such.
+- `pull` copies every staged log not here yet to the same path under
+  `flight-data/` in the workspace. `--latest` and `--since YYYY-MM-DD` narrow
+  the selection, `--repull` copies a log again, `--dest DIR` mirrors into
+  `DIR`. It never talks to PX4, so it works while the runtime flies.
 - Log dates and names are PX4's clock, in UTC (PX4 has no time zone;
   `SDLOG_UTC_OFFSET` is 0), and `list` shows them in UTC. With a GPS fix PX4
   takes the time from GPS. Without one, PX4 restores the time saved at its last
@@ -62,10 +68,34 @@ iii px4 log pull --host iii.local
 
 ## Rosbags
 
-The aircraft's recordings stay on the Pi under
-`/home/iii/ws/runtime_logs/rosbags`, one directory per run, named after the
-mission and its start time (for example `opti_track_hover_20261201_132302`).
+Recording is automatic, like a flight log: while III runs, the flight recorder
+(the `rosbag_recorder` node) records every flight by itself. There is nothing
+to start or stop, from the GUI, the CLI or a behaviour tree.
 
+- It starts when the aircraft becomes airborne, or at once when the runtime
+  starts with the aircraft already in flight. Arming alone does not start it.
+- Each flight is split into segments, one recording each: `manual` flight, a
+  mission (named by its catalog id, for example `opti-track-hover`, recorded
+  from mission start to mission end even on the ground), and
+  `custom-operation`. At each change the new recording opens before the old
+  one closes, so there is no gap (about a second of overlap).
+- It stops once the aircraft has been landed for 2 s with no mission or custom
+  operation active.
+- The topics come from the profile's manifest in the Mission package
+  (`config/recording/<profile>.yaml`: all topics without images on `real`,
+  `hil` and `sim`, a curated list on `opti_track`), plus the mission's
+  `recording_topics:` during a mission segment.
+
+The recorder writes straight into the Pi's flight data tree,
+`flight-data/<profile>/rosbags/<UTC date>/<segment>/<UTC start>Z/`. A
+recording is named by that path below `rosbags/`, for example
+`2026-12-01/opti-track-hover/2026-12-01_14-15-02Z`, or by its last part
+alone. Next to the bag, `segment.yaml` records the segment, the mission,
+the flight it belongs to, and why the recording started and ended.
+
+```bash
+iii --runtime-target opti_track --host iii.local rosbag status
+```
 ```bash
 iii --runtime-target opti_track --host iii.local rosbag list
 ```
@@ -73,22 +103,105 @@ iii --runtime-target opti_track --host iii.local rosbag list
 iii --runtime-target opti_track --host iii.local rosbag pull --latest
 ```
 
-- `list` shows every recording with its start (UTC), length, size, state
-  (`finished`, `recording`, or `incomplete` when it was cut off), and whether
-  it is already on this computer.
-- `info <name>` shows one recording's length, size, and messages and rate per
-  topic.
-- `pull` copies every finished recording not on this computer yet into
-  `rosbags/` in the workspace (untracked); `--latest`, `--name NAME`
-  (repeatable) and `--since YYYY-MM-DD` narrow it, `--repull` and `--dest DIR`
-  as for PX4 logs. It shows progress, keeps a copy only when every file matches
-  the Pi's, and never deletes anything on the Pi. A recording still in
-  progress is not pulled.
-- `status`, `start`, `stop`, `delete` and `clear` act on the Pi's recorder.
+- `status` shows whether the recorder is recording, which segment, since when
+  and why, the flight, whether the aircraft is airborne or in a mission or
+  custom operation, the topic count, size, free space, and any recorder error.
+  The Runtime API preflight has a matching advisory item, "Flight recorder".
+- `list` shows the recordings flight by flight (a blank line between flights):
+  segment, length, size, state (`finished`, `recording`, or `incomplete` when
+  it was cut off), why it ended, and whether it is already on this computer.
+  `--segment manual|custom-operation|<mission id>` (repeatable) and
+  `--since YYYY-MM-DD` narrow it.
+- `info <name>` shows one recording: segment, flight, why it started and ended,
+  length, size, and messages and rate per topic.
+- `pull` copies every finished recording not on this computer yet to the same
+  path under `flight-data/` in the workspace. `--latest` takes
+  every segment of the newest flight; `--name NAME` (repeatable), `--segment`
+  and `--since` narrow it, `--repull` and `--dest DIR` as for PX4 logs. It
+  shows progress, keeps a copy only when every file matches the Pi's, and
+  never deletes anything on the Pi. A recording still in progress is not
+  pulled.
+- `delete <name>...` and `clear` (every finished recording, or those matching
+  `--segment`, `--since` and `--before`) delete recordings on the Pi. They
+  first list what they would delete and warn by name about every recording not
+  on this computer yet, then ask; `--yes` skips the question. The active
+  recording is never deleted.
 
 The Pi's recorder deletes the oldest finished recordings once they exceed
 10 GB (`/mission/rosbag_recorder/retention_max_bytes`), always keeping the
 newest one, so pull after each session.
+
+## Flight data
+
+Everything a flight leaves behind is kept in one tree, the same on the
+runtime host and on the ground computer: `flight-data/` in the workspace
+(`/home/iii/ws/flight-data` on the Pi). Git ignores it apart from its own
+`.gitignore`, and `iii deploy dev` never touches it. The first level is the
+runtime profile (`sim`, `hil`, `opti_track`, `real`), taken from the runtime
+itself, so data from different profiles never mixes:
+
+- `flight-data/<profile>/rosbags/<UTC date>/<segment>/<UTC start>Z/`: the
+  flight recorder writes here;
+- `flight-data/<profile>/px4-logs/<UTC date>/<UTC start>Z.ulg`: the Runtime
+  API stages PX4's logs here (see [PX4 flight logs](#px4-flight-logs));
+  logs it cannot attribute go to `flight-data/unknown/px4-logs/`;
+- `flight-data/<profile>/logs/<UTC date>/<UTC start>Z/`: one folder per III
+  system run (a session, from system start to stop), see
+  [Session logs](#session-logs);
+- `flight-data/<profile>/logs/ground/<UTC date>/<UTC start>Z/`: on the ground
+  computer only, its own GUI and ground-control logs.
+
+`iii rosbag pull`, `iii px4 log pull` and `iii logs pull` copy files to the
+same path here, so the ground computer holds a mirror of the Pi's tree.
+`iii flight-data` handles all three together:
+
+```bash
+iii --runtime-target opti_track --host iii.local flight-data list
+```
+```bash
+iii --runtime-target opti_track --host iii.local flight-data pull --latest
+```
+
+- `list` counts the recordings, staged PX4 logs and sessions on the Pi per
+  profile, what is not here yet, and names the newest flight with its
+  recordings, its PX4 log and its session.
+- `pull` mirrors all of it; `--latest` only the newest flight: its recordings
+  (every segment), its PX4 log and the session that flew it. `--since`,
+  `--repull` and `--dest` as for the single commands.
+- `clear` deletes the Pi's flight data (or `--since`/`--before` a date) after
+  one confirmation that names everything not on this computer yet; the active
+  recording and session are never deleted. In SIM the devcontainer's
+workspace is the checkout itself, so SIM data lands directly in
+`flight-data/sim/`.
+
+## Session logs
+
+Each III system run logs into its own session folder on the Pi,
+`flight-data/<profile>/logs/<UTC date>/<UTC start>Z/`:
+
+- `session.yaml`: profile, start, end and why (an operator stop, or the
+  automatic stop after disarm); a session without an end was cut off, for
+  example by a power loss;
+- one folder per node with `process.log` (every run of the node in the
+  session), `current.log` (the current run) and `ros/` (ROS's own log files);
+- `journal/`: the Runtime API's and the system daemon's journal, copied about
+  every 30 s while the session runs, so a power cut loses at most that much;
+- `flights.txt`: the flights recorded in the session; every recording's
+  `segment.yaml` names its session in turn.
+
+The Pi keeps the newest sessions up to 2 GB in all and deletes the oldest
+beyond that, never the active one.
+
+```bash
+iii --runtime-target opti_track --host iii.local logs list
+```
+```bash
+iii --runtime-target opti_track --host iii.local logs pull --latest
+```
+
+`list`, `info <session>`, `pull`, `delete` and `clear` work like their
+`iii rosbag` counterparts. The active session can be pulled too, as a snapshot;
+a later pull brings the rest.
 
 ### PX4 clock without GPS
 

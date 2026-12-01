@@ -89,7 +89,8 @@ unset -f _strip_humble_prefixes
 
 export CYCLONEDDS_URI=
 
-export ROS_LOG_DIR_BASE=$WORKSPACE_DIR/runtime_logs
+# Node logs go to the runtime session folder Supervision opens at boot:
+# $WORKSPACE_DIR/flight-data/<profile>/logs/<UTC date>/<session id>/.
 
 DEBUGGABLE_NODES="$(tr '\n' ' ' < "$SCRIPT_DIR/debuggable_nodes.txt")"
 export DEBUGGABLE_NODES

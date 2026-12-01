@@ -15,14 +15,14 @@ ensure_workspace_runtime_ownership() {
     sudo mkdir -p \
         /home/iii/ws/.config \
         /home/iii/ws/runtime \
-        /home/iii/ws/runtime_logs \
+        /home/iii/ws/flight-data \
         /home/iii/ws/build \
         /home/iii/ws/install \
         /home/iii/ws/log
     sudo chown -R "${target_user}:${target_group}" \
         /home/iii/ws/.config \
         /home/iii/ws/runtime \
-        /home/iii/ws/runtime_logs \
+        /home/iii/ws/flight-data \
         /home/iii/ws/build \
         /home/iii/ws/install \
         /home/iii/ws/log

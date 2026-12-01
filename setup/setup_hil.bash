@@ -36,7 +36,8 @@ if [[ -r "${III_HIL_ONBOARD_RUNTIME_ENV}" ]] &&
     while IFS='=' read -r key value; do
         case "${key}" in
             III_SYSTEM_RUNTIME_DIR|III_SYSTEM_DAEMON_SOCKET|III_SYSTEM_DAEMON_LOG|CONFIG_BASE_DIR)
-                [[ "${value}" == /* ]] || continue
+                # "-": the daemon logs to the journal.
+                [[ "${value}" == /* || "${value}" == "-" ]] || continue
                 export "${key}=${value}"
                 ;;
             ROS_DOMAIN_ID)

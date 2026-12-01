@@ -692,7 +692,7 @@ def profile_status(
         "diagnostics": {key: value for key, value in diagnostics.items() if value},
         "gc_url": ground_control["url"],
         "log_path": os.environ.get(
-            "III_HIL_LOG_PATH", str(WORKSPACE / "runtime_logs" / "hil" / "latest.log")
+            "III_HIL_LOG_PATH", str(WORKSPACE / "flight-data" / "hil" / "logs" / "ground" / "latest.log")
         ),
     }
 

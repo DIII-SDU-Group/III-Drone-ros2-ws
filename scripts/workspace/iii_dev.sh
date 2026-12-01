@@ -22,7 +22,10 @@ QGC_CLI="${III_DEV_QGC_CLI:-${HOME}/.local/bin/iii}"
 HOST_III_CLI="${III_DEV_NATIVE_CLI:-${HOME}/.local/bin/iii}"
 BROWSER_WINDOW_SCRIPT="${III_DEV_BROWSER_WINDOW_SCRIPT:-${III_DEV_WORKSPACE_ROOT}/scripts/workspace/open_default_browser_window.py}"
 HIL_GC_BIND_SCRIPT="${III_DEV_HIL_GC_BIND_SCRIPT:-${III_DEV_WORKSPACE_ROOT}/scripts/workspace/bind_hil_gc_target.py}"
-HIL_LOG_DIR="${III_DEV_HIL_LOG_DIR:-${III_DEV_WORKSPACE_ROOT}/runtime_logs/hil}"
+# The ground computer's HIL command and ground-control logs, one folder per
+# start: <workspace>/flight-data/hil/logs/ground/<UTC date>/<UTC start>Z/, with
+# `latest` (that folder) and `latest.log` (its newest command log) pointers.
+HIL_LOG_DIR="${III_DEV_HIL_LOG_DIR:-${III_DEV_WORKSPACE_ROOT}/flight-data/hil/logs/ground}"
 RUNTIME_API_HEALTH_URL="${III_DEV_RUNTIME_API_HEALTH_URL:-http://127.0.0.1:8765/health}"
 RUNTIME_API_VEHICLE_STATUS_URL="${III_DEV_RUNTIME_API_VEHICLE_STATUS_URL:-${RUNTIME_API_HEALTH_URL%/health}/vehicle/status}"
 
@@ -303,13 +306,28 @@ sim_start_qgc() {
 
 hil_prepare_log() {
     local action="$1"
-    local timestamp
-    timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    local now run_relative
+    now="$(date -u +%Y-%m-%d_%H-%M-%S)"
     mkdir -p "${HIL_LOG_DIR}"
-    HIL_LOG_FILE="${HIL_LOG_DIR}/hil-${action}-${timestamp}-$$.log"
+    if [[ "${action}" == "stop" && -d "${HIL_LOG_DIR}/latest" ]]; then
+        # A stop belongs to the run it ends.
+        run_relative="$(readlink "${HIL_LOG_DIR}/latest")"
+    else
+        # Every start and restart is a new run: <UTC date>/<UTC start>Z.
+        run_relative="${now%%_*}/${now}Z"
+        mkdir -p "${HIL_LOG_DIR}/${run_relative}"
+        ln -sfn "${run_relative}" "${HIL_LOG_DIR}/latest"
+    fi
+    case "${run_relative}" in
+        /*) HIL_RUN_LOG_DIR="${run_relative}" ;;
+        *) HIL_RUN_LOG_DIR="${HIL_LOG_DIR}/${run_relative}" ;;
+    esac
+    HIL_LOG_FILE="${HIL_RUN_LOG_DIR}/hil-${action}-${now#*_}Z-$$.log"
     : >"${HIL_LOG_FILE}"
-    ln -sfn "$(basename "${HIL_LOG_FILE}")" "${HIL_LOG_DIR}/latest.log"
+    ln -sfn "${run_relative}/$(basename "${HIL_LOG_FILE}")" "${HIL_LOG_DIR}/latest.log"
     export III_HIL_LOG_PATH="${HIL_LOG_DIR}/latest.log"
+    # Ground control captures its container logs into the same run folder.
+    export III_GC_LOG_RUN_DIR="${HIL_RUN_LOG_DIR}"
 }
 
 hil_run_logged() {
@@ -1051,7 +1069,7 @@ run_hil() {
                 hil_pin_resolved_peer || return
                 [[ -z "${III_HIL_RESOLVED_PI_ADDRESS:-}" ]] || host_override="${III_HIL_RESOLVED_PI_ADDRESS}"
                 export III_GC_ENV_FILE="${III_HIL_GC_ENV_FILE:-${III_DEV_WORKSPACE_ROOT}/setup/ground-control.hil.env}"
-                export III_GC_LOG_DIR="${III_HIL_GC_LOG_DIR:-${III_DEV_WORKSPACE_ROOT}/runtime_logs/ground-control-hil}"
+                export III_GC_LOG_DIR="${III_HIL_GC_LOG_DIR:-${HIL_LOG_DIR}}"
                 hil_export_ground_control_endpoints
                 hil_prepare_log "${action}"
                 printf 'HIL · %s (%s)\n\n' "${action}ing" "$([[ "${headless}" == "1" ]] && echo headless || echo rendered)"
@@ -1071,7 +1089,7 @@ run_hil() {
                 if hil_ground_control_owned; then
                     gc_preexisting=1
                 fi
-                transaction_dir="$(mktemp -d "${HIL_LOG_DIR}/.hil-${action}.XXXXXX")"
+                transaction_dir="$(mktemp -d "${HIL_RUN_LOG_DIR}/.hil-${action}.XXXXXX")"
                 coordinator_output="${transaction_dir}/coordinator.log"
                 gc_output="${transaction_dir}/ground-control.log"
                 rollback_output="${transaction_dir}/rollback.log"
@@ -1263,7 +1281,7 @@ run_hil() {
                 hil_pin_resolved_peer || return
                 [[ -z "${III_HIL_RESOLVED_PI_ADDRESS:-}" ]] || host_override="${III_HIL_RESOLVED_PI_ADDRESS}"
                 export III_GC_ENV_FILE="${III_HIL_GC_ENV_FILE:-${III_DEV_WORKSPACE_ROOT}/setup/ground-control.hil.env}"
-                export III_GC_LOG_DIR="${III_HIL_GC_LOG_DIR:-${III_DEV_WORKSPACE_ROOT}/runtime_logs/ground-control-hil}"
+                export III_GC_LOG_DIR="${III_HIL_GC_LOG_DIR:-${HIL_LOG_DIR}}"
                 hil_export_ground_control_endpoints
                 hil_prepare_log stop
                 printf 'HIL · stopping\n\n'

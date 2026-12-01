@@ -12,7 +12,37 @@ if [[ -f "$ENV_FILE" ]]; then
   set +a
 fi
 PROJECT_NAME="${III_GC_COMPOSE_PROJECT:-iii-ground-control}"
-LOG_DIR="${III_GC_LOG_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/iii/ground-control}"
+
+# The checkout this launcher belongs to: the GC install's source checkout
+# (install.json beside the install's workspace snapshot), else this workspace.
+checkout_root() {
+  local install_json="$WORKSPACE_DIR/../install.json" checkout=""
+  if [[ -f "$install_json" ]]; then
+    checkout="$(python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); print(data.get("checkout",{}).get("checkout",""))' "$install_json" 2>/dev/null)" || checkout=""
+  fi
+  if [[ -n "$checkout" && -d "$checkout" ]]; then
+    printf '%s\n' "$checkout"
+  else
+    printf '%s\n' "$WORKSPACE_DIR"
+  fi
+}
+
+# The runtime target this ground control serves; 'sim' on a dev workstation.
+ground_profile() {
+  local profile="${III_RUNTIME_TARGET:-${III_GC_EXPECTED_PROFILE:-}}"
+  if [[ -z "$profile" && "${III_GC_INSTALL_PROFILE:-unknown}" != "unknown" ]]; then
+    profile="$III_GC_INSTALL_PROFILE"
+  fi
+  case "${profile:-sim}" in
+    sim|hil|real|opti_track) printf '%s\n' "${profile:-sim}" ;;
+    *) printf 'unknown\n' ;;
+  esac
+}
+
+# The ground computer's own logs, one folder per ground-control start:
+# <checkout>/flight-data/<profile>/logs/ground/<UTC date>/<UTC start>Z/, with
+# a `latest` pointer to the current one.
+LOG_DIR="${III_GC_LOG_DIR:-$(checkout_root)/flight-data/$(ground_profile)/logs/ground}"
 COMMAND="${1:-help}"
 DRY_RUN=0
 GC_LOCK_DIR="${III_GC_LOCK_DIR:-${XDG_RUNTIME_DIR:-/tmp}/iii-ground-control}"
@@ -49,11 +79,42 @@ validate_field_identity() {
   fi
 }
 
+# A new run folder for this start (or the one III_GC_LOG_RUN_DIR names, as
+# `iii-dev hil` passes), made the `latest` one; prints its path.
+new_log_run() {
+  local now run
+  if [[ -n "${III_GC_LOG_RUN_DIR:-}" ]]; then
+    run="$III_GC_LOG_RUN_DIR"
+  else
+    now="$(date -u +%Y-%m-%d_%H-%M-%S)"
+    run="$LOG_DIR/${now%%_*}/${now}Z"
+  fi
+  mkdir -p "$run" "$LOG_DIR"
+  if [[ "$run" == "$LOG_DIR/"* ]]; then
+    ln -sfn "${run#"$LOG_DIR"/}" "$LOG_DIR/latest"
+  else
+    ln -sfn "$run" "$LOG_DIR/latest"
+  fi
+  printf '%s\n' "$run"
+}
+
+# The current run folder: the latest start's, else a new one.
+current_log_run() {
+  if [[ -n "${III_GC_LOG_RUN_DIR:-}" ]]; then
+    mkdir -p "$III_GC_LOG_RUN_DIR"
+    printf '%s\n' "$III_GC_LOG_RUN_DIR"
+  elif [[ -d "$LOG_DIR/latest" ]]; then
+    (cd -P "$LOG_DIR/latest" && pwd)
+  else
+    new_log_run
+  fi
+}
+
 capture_logs() {
-  mkdir -p "$LOG_DIR"
-  local stamp output
-  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-  output="$LOG_DIR/ground-control-$stamp.log"
+  local run stamp output
+  run="$(current_log_run)"
+  stamp="$(date -u +%Y-%m-%d_%H-%M-%SZ)"
+  output="$run/ground-control-$stamp.log"
   compose logs --no-color >"$output" 2>&1 || true
   echo "Ground-control logs: $output"
 }
@@ -162,6 +223,9 @@ start_unlocked() {
     echo "Ground control already ready: http://127.0.0.1:$frontend_port"
     return 0
   fi
+  local log_run
+  log_run="$(new_log_run)"
+  echo "Ground-control logs: $log_run"
   if compose up -d --build --remove-orphans; then
     :
   else

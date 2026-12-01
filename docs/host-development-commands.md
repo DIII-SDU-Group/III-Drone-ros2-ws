@@ -118,13 +118,13 @@ iii --runtime-target sim api restart
 iii --runtime-target sim api stop
 ```
 
-Manual recorder controls also use `iii`:
+The flight recorder records every flight by itself (see
+[Rosbags](ground-control-and-operator-tools.md#rosbags)); `iii` shows it and its
+recordings:
 
 ```bash
 iii --runtime-target sim rosbag status
 iii --runtime-target sim rosbag list
-iii --runtime-target sim rosbag start --id inspection
-iii --runtime-target sim rosbag stop --id inspection
 ```
 
 The installed web UI remains host-side:

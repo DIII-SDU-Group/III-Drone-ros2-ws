@@ -119,6 +119,44 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual("live_ros_world", mapped["ground_truth"]["powerlines"]["coordinate_space"])
 
 
+class ExactTopicBagRecorderTest(unittest.TestCase):
+    def test_command_records_exactly_the_dataset_topics(self) -> None:
+        command = suite.exact_topic_record_command(Path("/data/B01/bag"))
+        self.assertEqual(["ros2", "bag", "record"], command[:3])
+        self.assertEqual(list(suite.RECORD_TOPICS), command[3:-2])
+        self.assertEqual(["-o", "/data/B01/bag"], command[-2:])
+        self.assertNotIn("--all", command)
+        self.assertNotIn("-a", command)
+
+    def test_refuses_existing_output_and_stops_its_process_group(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            existing = root / "existing"
+            existing.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "already exists"):
+                suite.ExactTopicBagRecorder(existing, root / "log").start(startup_grace_sec=0)
+
+            recorder = suite.ExactTopicBagRecorder(root / "bag", root / "logs" / "r.log")
+            recorder.command = [sys.executable, "-c", "import time; time.sleep(30)"]
+            recorder.start(startup_grace_sec=0.1)
+            process = recorder.process
+            recorder.stop(timeout_sec=5)
+            self.assertIsNone(recorder.process)
+            self.assertIsNotNone(process.poll())
+            recorder.stop()
+
+    def test_a_recorder_that_exits_at_startup_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            recorder = suite.ExactTopicBagRecorder(root / "bag", root / "r.log")
+            recorder.command = [sys.executable, "-c", "raise SystemExit(3)"]
+            with self.assertRaisesRegex(RuntimeError, "returncode 3"):
+                recorder.start(startup_grace_sec=0.5)
+
+    def test_dataset_flights_do_not_use_the_removed_mcp_recording_tool(self) -> None:
+        self.assertNotIn("tools.rosbag_record(", SCRIPT.read_text(encoding="utf-8"))
+
+
 class BagMetadataTest(unittest.TestCase):
     def write_metadata(self, directory: Path, topics: list[str], *, zero_topic: str | None = None) -> Path:
         entries = [

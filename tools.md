@@ -35,8 +35,9 @@ Use these MCP tools instead of shelling into the container:
   - use this to identify the workspace devcontainer instead of inlining `docker ps --filter label=devcontainer.local_folder=...`
 - ROS topics: `mcp__iii_drone__.topic`
   - list topics, list endpoints, record seconds, or record message counts
-- Rosbag recording: `mcp__iii_drone__.rosbag_record`
-  - one recording at a time; use for mission/debug capture
+- Rosbag recordings: `mcp__iii_drone__.rosbag`
+  - recording is automatic: the `rosbag_recorder` node records every flight by itself while III runs, one bag per segment (`manual`, `custom-operation`, or the mission catalog id) under `<artifact_root>/<YYYY-MM-DD>/<segment>/<YYYY-MM-DD_HH-MM-SSZ>/` (`artifact_root` = `/home/iii/ws/flight-data/<runtime profile>/rosbags`, as the recorder status reports); there is no start or stop
+  - `status` reads the recorder's status service; `list` finds this host's bags by segment, mission segments only, and UTC start window
 - Gazebo observation: `mcp__iii_drone__.gazebo` and `sim_observation_timeline`
   - set external camera pose, save rendered snapshots, inspect observation timelines
 - Configuration state: `mcp__iii_drone__.configuration`
@@ -59,7 +60,7 @@ The following command patterns were used during the previous debugging sweep. Th
 - `ros2 topic list/info/echo` and short topic captures
   - use `mcp__iii_drone__.topic`
 - `ros2 bag record ...`
-  - use `mcp__iii_drone__.rosbag_record`
+  - not needed for flights: the recorder records them automatically; use `mcp__iii_drone__.rosbag` to find the bags
 - PX4 arming, takeoff, land, mode changes, safety state checks through ad hoc MAVSDK/Python snippets
   - use `mcp__iii_drone__.px4`, `px4_safety`, and `px4_health`
 - Gazebo camera/snapshot snippets

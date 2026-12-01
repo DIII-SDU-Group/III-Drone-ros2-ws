@@ -38,7 +38,8 @@ CONTAINER_WS = "/home/iii/ws"
 API = "http://127.0.0.1:8765"
 ENVIRONMENT = f"{CONTAINER_WS}/tools/simulation/opti_track_rehearsal.sh"
 HIL_ENVIRONMENT = ROOT / "tools" / "simulation" / "opti_track_hil_rehearsal.sh"
-PI_LOG_ROOT = "/home/iii/ws/runtime_logs/opti_track"
+# The runtime sessions' node logs: <root>/<UTC date>/<session id>/<node>/.
+SESSION_LOG_ROOT = "/home/iii/ws/flight-data/opti_track/logs"
 # Designed warnings: selecting a mission that is not field-qualified yet, and
 # the relay reporting the pose outage this rehearsal injects. While the relay
 # is still discovering the gateway in the lab domain at boot, it may also say
@@ -292,12 +293,15 @@ def mode_loop(loops: int) -> dict[str, Any]:
 # --- judging -------------------------------------------------------------------
 
 def log_findings(container: str, since_epoch: float, pi_host: str | None) -> tuple[list[dict[str, Any]], int]:
-    log_root = PI_LOG_ROOT if pi_host else f"{CONTAINER_WS}/runtime_logs/opti_track"
+    # Every session written during the run (a restart opens a new one); the
+    # node is the folder below the session, its ROS logs are in <node>/ros/.
     script = (
         "import json,os,re,sys\n"
-        f"root='{log_root}'; since={since_epoch}\n"
+        f"root='{SESSION_LOG_ROOT}'; since={since_epoch}\n"
         "level=re.compile(r'\\[(WARN|ERROR|FATAL)\\] \\[(\\d+\\.\\d+)\\]'); out=[]; seen=set()\n"
         "for d,_,fs in os.walk(root):\n"
+        "  parts=os.path.relpath(d,root).split(os.sep)\n"
+        "  if len(parts)<3 or parts[0]=='ground' or parts[2]=='journal': continue\n"
         "  for f in fs:\n"
         "    p=os.path.join(d,f)\n"
         "    if os.path.getmtime(p)<since: continue\n"
@@ -305,7 +309,7 @@ def log_findings(container: str, since_epoch: float, pi_host: str | None) -> tup
         "      m=level.search(line)\n"
         "      if not m or float(m.group(2))<since or line in seen: continue\n"
         "      seen.add(line)\n"
-        "      out.append({'node':os.path.basename(d),'level':m.group(1),'line':line.strip()[:400]})\n"
+        "      out.append({'node':parts[2],'level':m.group(1),'line':line.strip()[:400]})\n"
         "print(json.dumps(out))\n"
     )
     if pi_host:

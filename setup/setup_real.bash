@@ -55,7 +55,8 @@ if [[ -r "${_iii_runtime_env}" ]] &&
   while IFS='=' read -r _iii_key _iii_value; do
     case "${_iii_key}" in
       III_SYSTEM_RUNTIME_DIR|III_SYSTEM_DAEMON_SOCKET|III_SYSTEM_DAEMON_LOG|CONFIG_BASE_DIR)
-        if [[ "${_iii_value}" == /* ]]; then
+        # "-": the daemon logs to the journal.
+        if [[ "${_iii_value}" == /* || "${_iii_value}" == "-" ]]; then
           export "${_iii_key}=${_iii_value}"
         fi
         ;;

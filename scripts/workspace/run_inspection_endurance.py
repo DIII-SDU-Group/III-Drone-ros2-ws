@@ -460,7 +460,10 @@ def collect_log_lines(target: Target, run_dir: Path) -> list[str]:
     """ERROR/WARN/FATAL lines from ROS node logs written during the run."""
     rel = run_dir.relative_to(ROOT)
     base = PI_WS if target.name == "hil" else CONTAINER_WS
-    script = (f"find {base}/runtime_logs/{target.name} -name '*.log' -newer {base}/{rel}/.run_started"
+    # The node logs of every runtime session written during the run:
+    # flight-data/<profile>/logs/<UTC date>/<session id>/<node>/ (not journal/).
+    script = (f"find {base}/flight-data/{target.name}/logs -path '*/journal' -prune -o -name '*.log'"
+              f" -newer {base}/{rel}/.run_started"
               f" -print0 2>/dev/null | xargs -0 -r grep -h -E '^\\[(ERROR|WARN|FATAL)\\]' | head -n 200000 || true")
     result = run(target.observer_shell(script), check=False, timeout=300)
     return result.stdout.splitlines()

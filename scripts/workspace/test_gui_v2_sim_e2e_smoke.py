@@ -497,7 +497,7 @@ def test_configuration_retry_refreshes_revision_after_compare_and_swap_race():
 
 def test_mutating_smoke_accepts_expected_missing_sensor_degradation():
     runner = object.__new__(smoke.SmokeRunner)
-    runner.args = SimpleNamespace(expected_profile="hil", rosbag_observation_s=0.0)
+    runner.args = SimpleNamespace(expected_profile="hil")
     calls = []
 
     def dispatch(name, command_id, parameters, headers, require_accepted=True):
@@ -510,26 +510,10 @@ def test_mutating_smoke_accepts_expected_missing_sensor_degradation():
                     "message": "at least 4 live powerline lines are required; mapper has no overview",
                 },
             }
-        if command_id == "rosbag.start":
-            return {
-                "accepted": True,
-                "result": {"rosbag": {"recording_id": "smoke-recording"}},
-            }
         return {"accepted": True}
 
     runner.dispatch_command = dispatch
-    runner.wait_for_state = lambda *_args, **_kwargs: {
-        "recording": True,
-        "recording_id": "smoke-recording",
-        "size_bytes": 1024,
-    }
-    runner.get_state = lambda *_args, **_kwargs: {
-        "latest": {
-            "recordings": [
-                {"recording_id": "smoke-recording", "size_bytes": 1024}
-            ]
-        }
-    }
+    runner.get_state = lambda *_args, **_kwargs: {"recording": False, "recording_error": None}
     runner.round_trip_safe_configuration_parameter = lambda _headers: None
     runner.run_mutating_workflows({})
 
@@ -543,26 +527,58 @@ def test_mutating_smoke_accepts_expected_missing_sensor_degradation():
     )
 
 
-def test_mutating_smoke_proves_manual_recording_then_runs_guarded_overview_capture():
+def test_mutating_smoke_refuses_a_recorder_error():
+    runner = object.__new__(smoke.SmokeRunner)
+    runner.args = SimpleNamespace(expected_profile="hil")
+    runner.dispatch_command = lambda *_args, **_kwargs: pytest.fail("no command after a recorder error")
+    runner.get_state = lambda *_args, **_kwargs: {"recording": False, "recording_error": "disk full"}
+
+    with pytest.raises(smoke.SmokeFailure, match="disk full"):
+        runner.run_mutating_workflows({})
+
+
+def test_mutating_smoke_never_starts_or_stops_a_recording():
     command_ids = [command_id for _, command_id, _ in smoke.MUTATING_WORKFLOW_COMMANDS]
 
-    start_recording = command_ids.index("rosbag.start")
-    update_overview = command_ids.index("powerline.overview.update")
-    stop_recording = command_ids.index("rosbag.stop")
-    stop_mapper = command_ids.index("perception.pl_mapper.stop")
+    assert "rosbag.start" not in command_ids
+    assert "rosbag.stop" not in command_ids
+    assert "rosbag.list" in command_ids
+    assert command_ids.index("powerline.overview.update") < command_ids.index("perception.pl_mapper.stop")
 
-    assert start_recording < stop_recording < update_overview < stop_mapper
-    start_parameters = smoke.MUTATING_WORKFLOW_COMMANDS[start_recording][2]
-    assert start_parameters == {
-        "all_topics": False,
-        "topics": [
-            "/clock",
-            "/fmu/out/vehicle_status_v1",
-            "/perception/pl_mapper/powerline",
-            "/perception/pl_mapper/state",
-            "/supervision/system_health",
-        ],
+
+def test_mission_rosbag_recordings_select_the_mission_segment_in_the_run_window():
+    since = smoke.datetime(2026, 12, 1, 10, 0, 0, 400000, tzinfo=smoke.timezone.utc)
+    # The Runtime's rosbag domain state lists the recordings at its top level.
+    state = {
+        "recordings": [
+            {"recording_id": "2026-12-01/manual/2026-12-01_09-58-00Z", "size_bytes": 10},
+            {"recording_id": "2026-12-01/inspection-production/2026-12-01_09-30-00Z", "size_bytes": 10},
+            {"recording_id": "2026-12-01/manual/2026-12-01_10-00-00Z", "size_bytes": 10},
+            {"recording_id": "2026-12-01/custom-operation/2026-12-01_10-00-05Z", "size_bytes": 10},
+            {"recording_id": "2026-12-01/inspection-production/2026-12-01_10-00-00Z", "size_bytes": 10},
+            {"recording_id": "2026-12-01/inspection-production/2026-12-01_10-05-00Z", "size_bytes": 0},
+            {"recording_id": "inspection_20261201_100100", "size_bytes": 10},
+            {
+                "recording_id": "custom",
+                "segment": "reach-cable",
+                "started_at": "2026-12-01T10:02:00Z",
+                "size_bytes": 10,
+            },
+        ]
     }
+
+    assert [row["recording_id"] for row in smoke.mission_rosbag_recordings(state, since=since)] == [
+        "2026-12-01/inspection-production/2026-12-01_10-00-00Z",
+        "custom",
+    ]
+
+
+def test_inspection_cycle_locates_the_mission_recording_instead_of_stopping_one():
+    source = SCRIPT.read_text(encoding="utf-8")
+
+    assert '"rosbag.stop"' not in source
+    assert '"rosbag.start"' not in source
+    assert "inspection-mission-recording-retained" in source
 
 
 def test_custom_operation_smoke_start_carries_hold_confirmation():

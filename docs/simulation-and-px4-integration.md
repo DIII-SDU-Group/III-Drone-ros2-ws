@@ -107,7 +107,7 @@ it; closing its window is an independent operator action. `hil stop` closes
 the owned simulation session, including its viewer.
 
 Normal lifecycle output reports named stages and a stable
-`runtime_logs/hil/latest.log` pointer. Raw coordinator, launcher, and ground
+`flight-data/hil/logs/ground/latest.log` pointer. Raw coordinator, launcher, and ground
 control output is captured in a timestamped file; add `--verbose` to a
 start/restart/stop command to mirror it to the terminal. On failure, inspect
 `./iii-dev hil status` before retrying because a failed transition may leave

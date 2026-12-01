@@ -59,7 +59,7 @@ The default paths are:
 | GUI launcher | `~/.local/share/iii/gc/workspace/scripts/workspace/iii_ground_control.sh` |
 | QGroundControl | `~/.local/share/iii/gc/qgc/QGroundControl.AppImage` |
 | QGroundControl user unit | `~/.config/systemd/user/iii-qgc.service` |
-| GUI lifecycle logs | `~/.local/state/iii/ground-control/` |
+| GUI lifecycle logs | `flight-data/<profile>/logs/ground/<UTC date>/<UTC start>Z/` in the checkout (`latest` points to the newest) |
 
 `III_GC_INSTALL_ROOT` changes the root under `~/.local/share/iii/gc` in this
 table. The installed `iii` wrapper exports that root and clears a leaked

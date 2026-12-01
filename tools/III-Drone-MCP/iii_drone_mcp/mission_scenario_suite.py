@@ -244,11 +244,10 @@ class MissionScenarioSuite:
             ),
         )
         self._assert_no_active_operations(attempt)
-        self._assert_no_active_rosbag(attempt)
+        self._assert_attempt_recorded(attempt)
 
     def _reset_environment(self, attempt: ScenarioAttempt) -> None:
         self._call_allow_failure(attempt, "operation_cancel_all", self.tools.cancel_all_operation_goals(timeout_sec=5.0, reason="scenario reset"))
-        self._call_allow_failure(attempt, "rosbag_stop", self.tools.rosbag_record(command="stop", timeout_sec=10.0))
         self._call_allow_failure(attempt, "system_shutdown", self.tools.system("shutdown", timeout_sec=90.0))
         self._assert_tool_success(attempt, "system_daemon_restart", self.tools.system("daemon_restart", timeout_sec=30.0))
         self._assert_tool_success(
@@ -430,22 +429,23 @@ class MissionScenarioSuite:
         if data.get("active"):
             raise SuiteFailure(f"operation goal still active: {data}")
 
-    def _assert_no_active_rosbag(self, attempt: ScenarioAttempt) -> None:
-        status = self.tools.rosbag_record(command="status", timeout_sec=5.0)
+    def _assert_attempt_recorded(self, attempt: ScenarioAttempt) -> None:
+        # Recording is automatic: the recorder records the flight by itself,
+        # one bag per segment (manual, custom-operation, or the mission
+        # catalog id). Locate this attempt's bags instead of stopping one.
+        status = self.tools.rosbag(command="status", timeout_sec=5.0)
         self._record_event(attempt, "rosbag_status", status)
         if not status.success:
             raise SuiteFailure(f"rosbag status failed: {status.message}")
-        data = status.data if isinstance(status.data, dict) else {}
-        if data.get("active") or data.get("recording"):
-            raise SuiteFailure(f"rosbag still active: {data}")
+        bags = self.tools.rosbag(command="list", since=attempt.started_at, limit=0)
+        self._record_event(attempt, "rosbag_recordings", bags)
+        recordings = (bags.data or {}).get("recordings") if isinstance(bags.data, dict) else None
+        if not bags.success or not recordings:
+            raise SuiteFailure(f"no rosbag recorded for the attempt since {attempt.started_at}: {bags.message}")
 
     def _recover_after_failure(self) -> None:
         try:
             self.tools.cancel_all_operation_goals(timeout_sec=5.0, reason="scenario failure")
-        except Exception:
-            pass
-        try:
-            self.tools.rosbag_record(command="stop", timeout_sec=10.0)
         except Exception:
             pass
         try:

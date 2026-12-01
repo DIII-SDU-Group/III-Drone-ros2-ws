@@ -23,7 +23,7 @@ The system has two PX4 mode paths that must coexist:
 
 - Mission executor path:
   - `mission_executor` owns mission modes such as `Reach Cable`, `Cable Charging`, and `Leave Cable`.
-  - Behavior trees call maneuver actions, gripper services, PL mapper services, rosbag recorder services, etc.
+  - Behavior trees call maneuver actions, gripper services, PL mapper services, etc.
   - Mission executor streams references to PX4 through its maneuver reference client.
 
 - Custom operation path:
@@ -353,7 +353,7 @@ GUI actions:
 
 Important:
 
-- Reach Cable tree starts/stops rosbag recording automatically through `rosbag_recorder`.
+- The flight recorder (`rosbag_recorder`) records every flight by itself, a Reach Cable run in its own mission segment; trees no longer start or stop recordings.
 - On failure, GUI should show a direct failure reason when available.
 
 ### Workflow 5: Perception/Overview Control
@@ -437,7 +437,7 @@ Important fixes already made:
 - Cable landing safety checks were changed toward gripper-frame/V-gate logic.
 - Cable charging/leave cable naming and sequence were updated.
 - Leave cable uses upward thrust/hover-on-cable before opening gripper.
-- Rosbag recording is wired into Reach Cable via BT services.
+- Rosbag recording was wired into Reach Cable via BT services (since 2026-12-01 the flight recorder records automatically instead).
 
 Known current issue from the latest run:
 

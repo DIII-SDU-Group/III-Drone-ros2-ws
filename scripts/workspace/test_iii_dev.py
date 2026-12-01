@@ -681,6 +681,48 @@ class IiiDevTests(unittest.TestCase):
                     expected.append(["gc", "stop"])
                 self.assertCountEqual(self.commands(), expected)
 
+    def test_hil_logs_get_one_ground_folder_per_start_shared_with_ground_control(self):
+        env = self.hil_environment()
+        gc_env_log = self.root / "gc-env.jsonl"
+        Path(env["III_DEV_GC_SCRIPT"]).write_text(
+            "#!/bin/bash\n"
+            "if [[ \"$1\" == owned ]]; then exit \"${FAKE_GC_OWNED_RC:-0}\"; fi\n"
+            "printf '[\"gc\",\"%s\"]\\n' \"$1\" >> \"$FAKE_COMMAND_LOG\"\n"
+            f"printf '[\"%s\",\"%s\",\"%s\"]\\n' \"$1\" \"$III_GC_LOG_DIR\" \"$III_GC_LOG_RUN_DIR\" >> {gc_env_log}\n"
+        )
+        logs = self.root / "hil-logs"
+        start = self.run_cli("hil", "start", env=env)
+        self.assertEqual(start.returncode, 0, start.stderr)
+        run_relative = os.readlink(logs / "latest")
+        self.assertRegex(run_relative, r"^\d{4}-\d{2}-\d{2}/\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}Z$")
+        self.assertTrue(run_relative.split("/")[1].startswith(run_relative.split("/")[0]))
+        run = logs / run_relative
+        self.assertTrue(os.readlink(logs / "latest.log").startswith(f"{run_relative}/hil-start-"))
+        self.assertEqual(len(list(run.glob("hil-start-*Z-*.log"))), 1)
+        # Ground control logs into the same base and run folder.
+        gc_calls = [json.loads(line) for line in gc_env_log.read_text().splitlines()]
+        self.assertEqual(gc_calls, [["start", str(logs), str(run)]])
+
+        stop = self.run_cli("hil", "stop", env=env)
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+        # A stop belongs to the run it ends: no new folder.
+        self.assertEqual(os.readlink(logs / "latest"), run_relative)
+        self.assertTrue(os.readlink(logs / "latest.log").startswith(f"{run_relative}/hil-stop-"))
+        gc_calls = [json.loads(line) for line in gc_env_log.read_text().splitlines()]
+        self.assertEqual(gc_calls[-1], ["stop", str(logs), str(run)])
+        self.assertEqual(
+            sorted(path.name for path in logs.iterdir()),
+            sorted(["latest", "latest.log", run_relative.split("/")[0]]),
+        )
+
+    def test_hil_logs_default_to_the_workspace_flight_data(self):
+        script = (WORKSPACE / "scripts/workspace/iii_dev.sh").read_text(encoding="utf-8")
+        self.assertIn(
+            'HIL_LOG_DIR="${III_DEV_HIL_LOG_DIR:-${III_DEV_WORKSPACE_ROOT}/flight-data/hil/logs/ground}"',
+            script,
+        )
+        self.assertNotIn("runtime_logs", script)
+
     def test_hil_start_forwards_headless_only_when_requested(self):
         env = self.hil_environment()
         default = self.run_cli("hil", "start", env=env)
@@ -1511,7 +1553,7 @@ class IiiDevTests(unittest.TestCase):
             "  'viewer_state': 'running',\n"
             "  'render_mode': 'rendered',\n"
             "  'gc_url': 'http://127.0.0.1:5174',\n"
-            "  'log_path': 'runtime_logs/hil/latest.log',\n"
+            "  'log_path': 'flight-data/hil/logs/ground/latest.log',\n"
             "  'diagnostics': {'pi_runtime': ['identity unavailable: refused']}\n"
             "}))\n"
             "raise SystemExit(1)\n",

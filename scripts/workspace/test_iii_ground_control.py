@@ -126,21 +126,115 @@ def test_installed_launcher_recognizes_legacy_project_from_its_source_checkout(
     assert "already ready" in result.stdout
 
 
-def test_default_log_directory_is_outside_replaceable_install_snapshot(tmp_path):
+def _dry_run_logs(tmp_path, script_path=SCRIPT, **variables):
     environment = dict(os.environ)
     environment["HOME"] = str(tmp_path)
-    environment.pop("III_GC_LOG_DIR", None)
-    environment.pop("XDG_STATE_HOME", None)
+    for name in (
+        "III_GC_LOG_DIR",
+        "III_GC_LOG_RUN_DIR",
+        "III_GC_ENV_FILE",
+        "III_GC_WORKSPACE_ROOT",
+        "III_RUNTIME_TARGET",
+        "III_GC_EXPECTED_PROFILE",
+        "III_GC_INSTALL_PROFILE",
+    ):
+        environment.pop(name, None)
+    environment.update(variables)
     result = subprocess.run(
-        [str(SCRIPT), "start", "--dry-run"],
+        [str(script_path), "start", "--dry-run"],
         cwd=ROOT,
         env=environment,
         text=True,
         capture_output=True,
         check=False,
     )
-    assert result.returncode == 0
-    assert f"Logs: {tmp_path}/.local/state/iii/ground-control" in result.stdout
+    assert result.returncode == 0, result.stderr
+    return next(line for line in result.stdout.splitlines() if line.startswith("Logs: "))
+
+
+def test_ground_logs_go_to_the_checkouts_flight_data_by_runtime_target(tmp_path):
+    # From the source checkout, a dev workstation serving SIM.
+    assert _dry_run_logs(tmp_path) == f"Logs: {ROOT}/flight-data/sim/logs/ground"
+    assert _dry_run_logs(tmp_path, III_RUNTIME_TARGET="hil") == f"Logs: {ROOT}/flight-data/hil/logs/ground"
+    assert (
+        _dry_run_logs(tmp_path, III_GC_INSTALL_PROFILE="opti_track")
+        == f"Logs: {ROOT}/flight-data/opti_track/logs/ground"
+    )
+    assert _dry_run_logs(tmp_path, III_GC_INSTALL_PROFILE="unknown") == f"Logs: {ROOT}/flight-data/sim/logs/ground"
+    # The ground-control env file's expected profile names the target too.
+    env_file = tmp_path / "gc.env"
+    env_file.write_text("III_GC_EXPECTED_PROFILE=real\nIII_GC_EXPECTED_RUNTIME_ID=r\nIII_GC_EXPECTED_SYSTEM_ID=s\n")
+    assert _dry_run_logs(tmp_path, III_GC_ENV_FILE=str(env_file)) == f"Logs: {ROOT}/flight-data/real/logs/ground"
+
+
+def test_an_installed_launcher_logs_into_its_source_checkout_not_the_install_snapshot(tmp_path):
+    install_root = tmp_path / "install"
+    script_path = install_root / "workspace/scripts/workspace/iii_ground_control.sh"
+    script_path.parent.mkdir(parents=True)
+    script_path.write_bytes(SCRIPT.read_bytes())
+    script_path.chmod(0o755)
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    (install_root / "install.json").write_text(
+        json.dumps({"checkout": {"checkout": str(checkout)}}), encoding="utf-8"
+    )
+    assert (
+        _dry_run_logs(tmp_path, script_path, III_RUNTIME_TARGET="real")
+        == f"Logs: {checkout}/flight-data/real/logs/ground"
+    )
+
+
+def test_each_start_gets_its_own_log_folder_and_stop_captures_into_it(tmp_path):
+    import re
+
+    result = _run(
+        tmp_path,
+        compose_ids="",
+        running_services="",
+        curl_body="#!/bin/bash\nexit 0\n",
+    )
+    assert result.returncode == 3  # the faked project never runs
+    logs = tmp_path / "logs"
+    latest = logs / "latest"
+    assert latest.is_symlink()
+    target = os.readlink(latest)
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}/\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}Z", target), target
+    assert target.split("/")[1].startswith(target.split("/")[0])
+    run = logs / target
+    assert f"Ground-control logs: {run}" in result.stdout
+    # The failed start's capture is in its run folder.
+    captures = sorted(path.name for path in run.glob("ground-control-*.log"))
+    assert len(captures) == 1 and re.fullmatch(
+        r"ground-control-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}Z\.log", captures[0]
+    )
+
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "HOME": str(tmp_path),
+        "FAKE_DOCKER_LOG": str(tmp_path / "stop.jsonl"),
+        "FAKE_COMPOSE_IDS": "gc-1\n",
+        "FAKE_COMPOSE_FILE": str(ROOT / "src/III-Drone-GC/docker-compose.prod.yml"),
+        "III_GC_LOG_DIR": str(logs),
+    }
+    env.pop("III_GC_LOG_RUN_DIR", None)
+    stopped = subprocess.run(
+        [str(SCRIPT), "stop"], cwd=ROOT, env=env, capture_output=True, text=True, check=False
+    )
+    assert stopped.returncode == 0, stopped.stderr
+    # Stopping writes into the running start's folder, not a new one.
+    assert [path for path in logs.iterdir() if path.name != "latest"] == [run.parent]
+    assert f"Ground-control logs: {run}/ground-control-" in stopped.stdout
+
+
+def test_a_given_run_folder_is_used_and_made_latest(tmp_path, monkeypatch):
+    # `iii-dev hil` shares its command log's run folder with ground control.
+    run = tmp_path / "logs" / "2026-12-01" / "2026-12-01_14-15-02Z"
+    monkeypatch.setenv("III_GC_LOG_RUN_DIR", str(run))
+    result = _run(tmp_path, compose_ids="", running_services="", curl_body="#!/bin/bash\nexit 0\n")
+    assert result.returncode == 3
+    assert os.readlink(tmp_path / "logs" / "latest") == "2026-12-01/2026-12-01_14-15-02Z"
+    assert len(list(run.glob("ground-control-*.log"))) == 1
 
 
 def test_start_propagates_compose_config_failure_without_starting_or_waiting(tmp_path):

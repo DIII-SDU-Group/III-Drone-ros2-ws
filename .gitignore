@@ -48,6 +48,5 @@ node_modules/.package-lock.json
 # Lab reference document, kept out of Git
 docs/references/OptiTrack_setup.pdf
 
-# PX4 flight logs downloaded to the workspace (iii px4 log pull: px4-logs/)
-px4-log/
-px4-logs/
+# Flight data (PX4 logs, rosbags) pulled to the workspace: flight-data/ keeps
+# its own .gitignore that ignores everything else in it.
