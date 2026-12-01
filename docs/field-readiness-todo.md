@@ -153,15 +153,14 @@ Re-run the disarmed acceptance (checklist §4) once, after the deploy.
       `hover_thrust_estimate` and record both. The outdoor configuration
       carries the payload.
 
-- [ ] **RC switch Mission position (III Mission).** Before the lab, pass
-      `scripts/workspace/check_mission_switch_sim.py` in SIM on the
-      workstation (III Mission first, the owned mode with the executor in
-      charge about 1 s later), then deploy (`iii deploy dev --host iii.local
-      --build`) and apply the baseline (`COM_FLTMODE6` 3:
-      `iii px4 param-baseline --profile opti_track --host iii.local`). In the
-      lab: the props-off switch check, then a mission started airborne from
-      the switch. Boot now refuses while PX4 holds a mission plan; remove any
-      in QGroundControl.
+- [ ] **RC switch Mission position (III Mission).** 2026-12-01: passed in SIM
+      on the workstation (`check_mission_switch_sim.py`: III Mission first,
+      the owned mode with the executor in charge 1.00–1.02 s later; Hold ends
+      it; nothing starts while disarmed; re-selection registers exactly one
+      replacer), deployed, and the opti_track baseline applied (PX4 shows
+      "III Mission … Replaces mode: Mission"). Remaining, in the lab: the
+      props-off switch check from the session checklist, then
+      `opti-track-hover` started airborne from the switch.
 - [ ] **Exercise the whole GUI.** Work through every page and control the
       `opti_track` profile offers, disarmed first and then in flight, and fix
       what comes up:
@@ -493,5 +492,10 @@ template. Sign the stages in order and do not skip one:
 
   (`mcp-observation-semantic-improvements-backlog.md`; its other "incomplete"
   items are implemented.)
+- **PX4 "No response from N, flagging unresponsive" on mission re-selection.**
+  Seen in SIM on 2026-12-01: `MissionExecutor::Stop()` takes the mode node
+  off the executor before the modes unregister, so PX4's arming-check
+  requests go briefly unanswered. Harmless (arming works afterwards); likely
+  older than III Mission. Unregister before removing the node.
 - **Paper figures.** Switch the wind figure from run 45 to run 47
   (`scripts/paper/sim_soak/runs.yaml`).
