@@ -183,6 +183,20 @@ def test_real_baseline_takes_its_values_from_the_commissioned_snapshot():
 RECALIBRATED_AFTER_ASSEMBLY = {"RC_MAP_PITCH": 3, "RC_MAP_THROTTLE": 2}
 # Measured in the steady hover of 2026-11-02.
 MEASURED_AFTER_ASSEMBLY = {"MPC_THR_HOVER": 0.70}
+# Motor outputs reassigned on the flight controller on 2026-12-01.
+REWIRED_AFTER_ASSEMBLY = {
+    "PWM_MAIN_FUNC1": 104,
+    "PWM_MAIN_FUNC2": 102,
+    "PWM_MAIN_FUNC3": 101,
+    "PWM_MAIN_FUNC4": 103,
+}
+
+
+def test_the_motor_outputs_follow_the_latest_assignment():
+    for profile in ("real", "opti_track"):
+        parameters = _parameters(profile)
+        for name, value in REWIRED_AFTER_ASSEMBLY.items():
+            assert parameters[name] == value, (profile, name)
 
 
 def test_the_rc_transmitter_mapping_follows_the_latest_calibration():
@@ -198,7 +212,11 @@ def test_the_assembled_flight_controller_is_tracked_in_full_with_the_real_baseli
     snapshot = parse_baseline(ASSEMBLY_SNAPSHOT.read_text(encoding="utf-8"))
     assert len(snapshot) == 1152
     for name, value in _parameters("real").items():
-        if name in RECALIBRATED_AFTER_ASSEMBLY or name in MEASURED_AFTER_ASSEMBLY:
+        if (
+            name in RECALIBRATED_AFTER_ASSEMBLY
+            or name in MEASURED_AFTER_ASSEMBLY
+            or name in REWIRED_AFTER_ASSEMBLY
+        ):
             continue
         assert snapshot[name] == pytest.approx(value, rel=1e-6), name
         assert type(snapshot[name]) is type(value), name

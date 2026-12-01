@@ -155,13 +155,14 @@
 1	1	CA_ROTOR3_PY	0.21	9
 1	1	CA_ROTOR3_KM	-0.05	9
 
-# Motor outputs on the MAIN (I/O) port: MAIN 1-4 drive motors 2, 3, 4 and 1
-# (function 101 = Motor 1). PWM at 400 Hz, 1100-1900 us armed and 1000 us
+# Motor outputs on the MAIN (I/O) port: MAIN 1-4 drive motors 4, 2, 1 and 3
+# (function 101 = Motor 1), as reassigned on the flight controller on
+# 2026-12-01 (assembly had 2, 3, 4, 1). PWM at 400 Hz, 1100-1900 us armed and 1000 us
 # disarmed.
-1	1	PWM_MAIN_FUNC1	102	6
-1	1	PWM_MAIN_FUNC2	103	6
-1	1	PWM_MAIN_FUNC3	104	6
-1	1	PWM_MAIN_FUNC4	101	6
+1	1	PWM_MAIN_FUNC1	104	6
+1	1	PWM_MAIN_FUNC2	102	6
+1	1	PWM_MAIN_FUNC3	101	6
+1	1	PWM_MAIN_FUNC4	103	6
 1	1	PWM_MAIN_TIM0	400	6
 1	1	PWM_MAIN_TIM1	400	6
 1	1	PWM_MAIN_TIM2	400	6
