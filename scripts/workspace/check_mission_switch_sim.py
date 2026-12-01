@@ -145,10 +145,19 @@ def main() -> int:
     check.spin_for(3.0)
 
     print("3. Hold ends it; land", flush=True)
+    check.show("before Hold")
+    if check.status is not None and check.status.nav_state not in EXTERNAL:
+        # The mission ended by itself (its executor may still be in charge in
+        # Hold), so the user's Hold below does not end a running mission.
+        print("  note: the mission was no longer running before Hold", flush=True)
     check.command(VehicleCommand.VEHICLE_CMD_SET_NAV_STATE, AUTO_LOITER)
-    check.wait(lambda status: status.nav_state == AUTO_LOITER, 10, "Hold")
-    if check.status is not None and check.status.executor_in_charge != 0:
-        check.fail("the executor stayed in charge after Hold")
+    # The vehicle may already be in Hold; wait for PX4 to act on this request.
+    if check.wait(
+        lambda status: status.nav_state == AUTO_LOITER and status.executor_in_charge == 0,
+        5,
+        "Hold with the executor no longer in charge",
+    ):
+        check.show("Hold")
     check.command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
     check.wait(lambda status: not armed(status), 120, "landed and disarmed")
     check.show("end")
