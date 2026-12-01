@@ -220,6 +220,9 @@ volume) has the same symptoms and the same response.
 ## End of session
 
 - [ ] Land, disarm, and disconnect the propulsion battery.
+- [ ] Copy the session's PX4 flight logs to the ground computer:
+      `iii px4 log pull --host <pi> --since <today>` (they land in
+      `px4-logs/`).
 - [ ] Stop the runtime from the GUI or with
       `III_SSH_HOST=<pi> iii --runtime-target opti_track system stop`, after
       exporting the logs and rosbags you need.

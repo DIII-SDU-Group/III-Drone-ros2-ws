@@ -315,7 +315,8 @@ mounts, gripper geometry, RC and battery values).
 - [ ] **Commands from the root `todo`:**
   - pull rosbags from the Pi (part of the recording tooling, C5);
   - pull the source back from the Pi, for fixes made in the field;
-  - make the PX4 log transfer (MAVLink FTP) fast enough for long flights.
+  - make the PX4 log transfer fast enough for long flights: done 2026-12-01,
+    `iii px4 log pull` copies logs through the Pi at about 850 kB/s.
 - [ ] **Integration PR.** Merge `DIII-SDU-Group/III-Drone-ros2-ws#43`
       (`deployment-infrastructure-redesign`) and its submodule PRs, or agree
       which branch the field build comes from.
