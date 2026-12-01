@@ -153,6 +153,15 @@ Re-run the disarmed acceptance (checklist §4) once, after the deploy.
       `hover_thrust_estimate` and record both. The outdoor configuration
       carries the payload.
 
+- [ ] **RC switch Mission position (III Mission).** Before the lab, pass
+      `scripts/workspace/check_mission_switch_sim.py` in SIM on the
+      workstation (III Mission first, the owned mode with the executor in
+      charge about 1 s later), then deploy (`iii deploy dev --host iii.local
+      --build`) and apply the baseline (`COM_FLTMODE6` 3:
+      `iii px4 param-baseline --profile opti_track --host iii.local`). In the
+      lab: the props-off switch check, then a mission started airborne from
+      the switch. Boot now refuses while PX4 holds a mission plan; remove any
+      in QGroundControl.
 - [ ] **Exercise the whole GUI.** Work through every page and control the
       `opti_track` profile offers, disarmed first and then in flight, and fix
       what comes up:

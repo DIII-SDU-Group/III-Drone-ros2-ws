@@ -129,7 +129,10 @@
 # RC transmitter of the safety pilot. COM_RC_IN_MODE 0 = RC transmitter only.
 # Sticks on channels 1-4 (roll 1, throttle 2, pitch 3, yaw 4, from the
 # transmitter calibration of 2026-10-29), kill switch on channel 5, flight mode switch on
-# channel 6: Position (2), Hold (4) and the stack's external mode 1 (100).
+# channel 6: Position (2), Hold (4) and Mission (3). The selected mission
+# registers "III Mission", which replaces PX4's internal Mission mode and, armed,
+# starts the selected mission after 1 s whichever external-mode slots it has;
+# with no mission registered PX4 falls back to its internal Mission mode.
 # COM_RC_OVERRIDE 1 = moving the sticks more than COM_RC_STICK_OV percent takes
 # over from an auto mode. COM_RC_LOSS_T is the RC loss timeout (s).
 1	1	COM_RC_IN_MODE	0	6
@@ -141,7 +144,7 @@
 1	1	RC_MAP_FLTMODE	6	6
 1	1	COM_FLTMODE1	2	6
 1	1	COM_FLTMODE4	4	6
-1	1	COM_FLTMODE6	100	6
+1	1	COM_FLTMODE6	3	6
 1	1	COM_RC_OVERRIDE	1	6
 1	1	COM_RC_STICK_OV	30.0	9
 1	1	COM_RC_LOSS_T	5.0	9

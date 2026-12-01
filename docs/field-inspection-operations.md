@@ -23,6 +23,49 @@ as PX4 manual/Position/Hold, Mission, CustomOperation, or a control transition.
 The GUI Flight page is for simulation and commissioning. It is not a joystick
 and is not the primary field flight-control path.
 
+### Starting a mission from the RC mode switch
+
+A mission runs when PX4 activates the selected mission's owned mode (its first
+mode) with the mission's mode executor in charge. The GUI's start requests that
+mode. The RC mode switch (channel 6) selects Position, Hold and **Mission**,
+and the Mission position starts the selected mission too:
+
+1. The selected mission registers a mode named **III Mission** that replaces
+   PX4's internal Mission mode, so the switch's Mission position (and "Mission"
+   in QGroundControl's mode menu) activates it whichever external-mode slot it
+   has.
+2. III Mission holds the position where it was activated for 1 s, then
+   requests the mission's owned mode, the same request as the GUI's start.
+   PX4 switches and puts the executor in charge; the mission runs as from the
+   GUI, and QGroundControl shows the mission's own mode names from then on.
+3. If PX4 does not switch, III Mission repeats the request every 0.5 s, six
+   times in all, then keeps holding and logs an error. Switch to Position or
+   Hold.
+
+The owned mode cannot replace PX4's Mission mode itself: PX4 then records the
+request as its internal Mission mode and never puts the executor in charge
+([PX4#25707](https://github.com/PX4/PX4-Autopilot/issues/25707)).
+
+- **Select first.** The switch starts whatever mission is selected (GUI
+  Mission page, or `iii --runtime-target <profile> --host <pi> mission select
+  <catalog_id>`; the profile default otherwise).
+- **Only while armed.** III Mission does not act while disarmed (PX4 shows
+  the mode Mission, nothing happens), so the switch cannot start a mission
+  that arms and takes off from the ground
+  (`opti-track-cycle`, `opti-track-mode-loop`, `reach-charge-leave`); start
+  those from the GUI. Armed on the ground, the switch starts the mission's
+  first mode after the 1 s hold, which for those missions takes off.
+- **Ending it.** Position or Hold ends the mission, as before. Mission again
+  starts it again.
+- **The GUI start checks more.** Started from the switch or QGroundControl,
+  the mission skips the Runtime API's start checks (mission catalog state,
+  clock, operator lease); PX4's arming checks and the mission executor's own
+  checks still apply.
+- **Fallback.** If the stack stops answering, PX4 falls back to its internal
+  Mission mode. Boot and start are refused while PX4 holds a mission plan (for
+  example one uploaded from QGroundControl), so that fallback is refused and
+  PX4 stays in its current mode.
+
 ## Aircraft Prerequisite: Hover Thrust
 
 Before flying cable releases, set PX4's `MPC_THR_HOVER` to the aircraft's

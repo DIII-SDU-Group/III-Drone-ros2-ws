@@ -44,8 +44,8 @@ src/III-Drone-Contracts 6b82f1453fa41de1483c2ecc92bba4ffd2851d27
 src/III-Drone-Core bce73a458e4de3b4cd4ad0a41ec308f8b7f6efb8
 src/III-Drone-GC 762091e165ae35ac9db85c56daa4a5e9b11e1782
 src/III-Drone-Interfaces a9521307c3ee9aa571b82ed5e55f41da6fd8d740
-src/III-Drone-Mission 2c7dce60d8d1d04204fd31796d2c4243c183f497
-src/III-Drone-Runtime ec70a50bb54669bbcdc3deef8ff45bd26ea800a1
+src/III-Drone-Mission feaeac10cd7a5707d66099d9b371674e96c01d05
+src/III-Drone-Runtime 76a7138e90a9ceea463d5893047bf583d4eeca51
 src/III-Drone-Simulation a7d5cd06ca7f6810fe87a13dedbafd98435a0bca
 src/III-Drone-Simulation/Gazebo-simulation-assets db33988f6b97d90de196593395e7a82fde6e98b1
 src/III-Drone-Supervision 6ef3e467b023456c1f3db91ac8386597234d04b0

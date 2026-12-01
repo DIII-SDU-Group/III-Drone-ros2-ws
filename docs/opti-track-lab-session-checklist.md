@@ -177,7 +177,16 @@ aircraft flies sideways.
 
 - [ ] From a pilot hover, run the GUI custom operations (for example a hold
       and a small position step). The pilot takes over at any doubt.
+- [ ] Check the RC mode switch once per session, props off and disarmed:
+      flip it to its third position. QGroundControl shows the flight mode
+      Mission and nothing happens (III Mission only acts while armed); back to
+      Position before arming. In flight, the Mission position holds 1 s, then
+      starts the selected mission (see
+      [starting a mission from the RC mode switch](field-inspection-operations.md#starting-a-mission-from-the-rc-mode-switch)).
 - [ ] Missions, one rung at a time, each from the profile's mission catalog.
+      Start each from the GUI, or airborne with the RC switch's Mission
+      position; `opti-track-cycle` and `opti-track-mode-loop` start from the
+      ground, so from the GUI.
       Their geometry is in lab (Motive) coordinates, origin at the cage centre
       on the floor, sized for the 3.4 m (x) by 3.9 m (y) by 2.6 m cage:
       confirm the origin and axes before each first flight.

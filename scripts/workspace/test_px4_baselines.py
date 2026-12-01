@@ -183,6 +183,18 @@ def test_real_baseline_takes_its_values_from_the_commissioned_snapshot():
 RECALIBRATED_AFTER_ASSEMBLY = {"RC_MAP_PITCH": 3, "RC_MAP_THROTTLE": 2}
 # Measured in the steady hover of 2026-11-02.
 MEASURED_AFTER_ASSEMBLY = {"MPC_THR_HOVER": 0.70}
+# The mode switch's third position: PX4's Mission mode, which the selected
+# mission's owned mode replaces (2026-12-01; assembly had External Mode 1).
+MISSION_SWITCH = {"COM_FLTMODE1": 2, "COM_FLTMODE4": 4, "COM_FLTMODE6": 3}
+
+
+def test_the_mode_switch_selects_position_hold_and_the_selected_mission():
+    for profile in ("real", "opti_track"):
+        parameters = _parameters(profile)
+        for name, value in MISSION_SWITCH.items():
+            assert parameters[name] == value, (profile, name)
+
+
 # Motor outputs reassigned on the flight controller on 2026-12-01.
 REWIRED_AFTER_ASSEMBLY = {
     "PWM_MAIN_FUNC1": 104,
@@ -216,6 +228,7 @@ def test_the_assembled_flight_controller_is_tracked_in_full_with_the_real_baseli
             name in RECALIBRATED_AFTER_ASSEMBLY
             or name in MEASURED_AFTER_ASSEMBLY
             or name in REWIRED_AFTER_ASSEMBLY
+            or name in MISSION_SWITCH
         ):
             continue
         assert snapshot[name] == pytest.approx(value, rel=1e-6), name
