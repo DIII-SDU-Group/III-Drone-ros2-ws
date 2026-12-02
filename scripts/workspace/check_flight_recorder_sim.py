@@ -6,10 +6,11 @@ Run inside the devcontainer from the workspace root, with:
 - a SIM stack booted and started (PX4 SITL with the III runtime, ``iii system
   boot`` and ``iii system start``), the vehicle landed and disarmed;
 - a mission selected in the mission catalog;
-- optionally the Runtime API env override ``III_AUTO_STOP_AFTER_FLIGHT=1``,
-  which makes SIM stop III at each cut as ``real`` and ``opti_track`` do.
-  Without it the check stops III itself (``iii system stop``) once the
-  flight is cut, as the auto stop would.
+- optionally ``III_AUTO_STOP_AFTER_FLIGHT=1`` in the system daemon's
+  environment (``sudo systemctl set-environment III_AUTO_STOP_AFTER_FLIGHT=1``
+  then restart ``iii-system-daemon``), which makes SIM stop III at each cut as
+  ``real`` and ``opti_track`` do. Without it the check stops III itself
+  (``iii system stop``) once the flight is cut, as the auto stop would.
 
 ::
 
