@@ -38,8 +38,9 @@ CONTAINER_WS = "/home/iii/ws"
 API = "http://127.0.0.1:8765"
 ENVIRONMENT = f"{CONTAINER_WS}/tools/simulation/opti_track_rehearsal.sh"
 HIL_ENVIRONMENT = ROOT / "tools" / "simulation" / "opti_track_hil_rehearsal.sh"
-# The runtime sessions' node logs: <root>/<UTC date>/<session id>/<node>/.
-SESSION_LOG_ROOT = "/home/iii/ws/flight-data/opti_track/logs"
+# The profile's flights (docs/flight-data.md): <root>/<UTC date>/<flight id>/
+# with logs/<node>/output.log and logs/journal/<unit>.log.
+FLIGHT_DATA_ROOT = "/home/iii/ws/flight-data/opti_track"
 # Designed warnings: selecting a mission that is not field-qualified yet, and
 # the relay reporting the pose outage this rehearsal injects. While the relay
 # is still discovering the gateway in the lab domain at boot, it may also say
@@ -292,26 +293,39 @@ def mode_loop(loops: int) -> dict[str, Any]:
 
 # --- judging -------------------------------------------------------------------
 
-def log_findings(container: str, since_epoch: float, pi_host: str | None) -> tuple[list[dict[str, Any]], int]:
-    # Every session written during the run (a restart opens a new one); the
-    # node is the folder below the session, its ROS logs are in <node>/ros/.
-    script = (
-        "import json,os,re,sys\n"
-        f"root='{SESSION_LOG_ROOT}'; since={since_epoch}\n"
+def log_scan_script(root: str, since_epoch: float) -> str:
+    """Python run on the runtime host: WARN/ERROR/FATAL lines of the flights' logs since ``since_epoch``.
+
+    Every flight written during the run (each cut opens a new one): its
+    logs/<node>/output.log and logs/journal/<unit>.log (node ``journal/<unit>``),
+    files modified since the run started. A journal line carries a prefix, so
+    lines are kept from the level on and the same line in two files counts once.
+    """
+    return (
+        "import json,os,re\n"
+        f"root={root!r}; since={since_epoch!r}\n"
+        "date=re.compile(r'^\\d{4}-\\d{2}-\\d{2}$')\n"
         "level=re.compile(r'\\[(WARN|ERROR|FATAL)\\] \\[(\\d+\\.\\d+)\\]'); out=[]; seen=set()\n"
         "for d,_,fs in os.walk(root):\n"
         "  parts=os.path.relpath(d,root).split(os.sep)\n"
-        "  if len(parts)<3 or parts[0]=='ground' or parts[2]=='journal': continue\n"
-        "  for f in fs:\n"
+        "  if len(parts)!=4 or not date.match(parts[0]) or parts[2]!='logs': continue\n"
+        "  for f in sorted(fs):\n"
         "    p=os.path.join(d,f)\n"
-        "    if os.path.getmtime(p)<since: continue\n"
+        "    if not f.endswith('.log') or os.path.getmtime(p)<since: continue\n"
+        "    node=parts[3] if parts[3]!='journal' else 'journal/'+f[:-4]\n"
         "    for line in open(p,errors='replace'):\n"
         "      m=level.search(line)\n"
-        "      if not m or float(m.group(2))<since or line in seen: continue\n"
+        "      if not m or float(m.group(2))<since: continue\n"
+        "      line=line[m.start():].strip()\n"
+        "      if line in seen: continue\n"
         "      seen.add(line)\n"
-        "      out.append({'node':parts[2],'level':m.group(1),'line':line.strip()[:400]})\n"
+        "      out.append({'node':node,'level':m.group(1),'line':line[:400]})\n"
         "print(json.dumps(out))\n"
     )
+
+
+def log_findings(container: str, since_epoch: float, pi_host: str | None) -> tuple[list[dict[str, Any]], int]:
+    script = log_scan_script(FLIGHT_DATA_ROOT, since_epoch)
     if pi_host:
         result = subprocess.run(
             ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", f"iii@{pi_host}", "python3 -"],

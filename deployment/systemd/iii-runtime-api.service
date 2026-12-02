@@ -1,7 +1,7 @@
 [Unit]
 Description=III editable-workspace runtime API
-After=network-online.target iii-system-daemon.service
-Wants=network-online.target iii-system-daemon.service
+After=network-online.target iii-system-daemon.service iii-px4-link.service
+Wants=network-online.target iii-system-daemon.service iii-px4-link.service
 PartOf=iii.target
 ConditionPathExists=/home/iii/ws/install/setup.bash
 ConditionPathExists=/home/iii/ws/.venv/bin/python

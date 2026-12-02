@@ -118,13 +118,12 @@ iii --runtime-target sim api restart
 iii --runtime-target sim api stop
 ```
 
-The flight recorder records every flight by itself (see
-[Rosbags](ground-control-and-operator-tools.md#rosbags)); `iii` shows it and its
-recordings:
+Every flight is recorded by itself (see [Flight data](flight-data.md)); in
+SIM the flights land in the checkout's `flight-data/sim/`:
 
 ```bash
-iii --runtime-target sim rosbag status
-iii --runtime-target sim rosbag list
+iii --runtime-target sim flight-data status
+iii --runtime-target sim flight-data list
 ```
 
 The installed web UI remains host-side:

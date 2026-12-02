@@ -1,6 +1,6 @@
 # III-Drone Agent Tooling
 
-This workspace has an MCP server for operational III-Drone work. Agents should prefer the MCP tools for simulation, system bringup, PX4 commands, mission workflows, ROS graph inspection, rosbags, logs, and Gazebo observation.
+This workspace has an MCP server for operational III-Drone work. Agents should prefer the MCP tools for simulation, system bringup, PX4 commands, mission workflows, ROS graph inspection, flight data (rosbags, node logs, PX4 logs), logs, and Gazebo observation.
 
 The MCP implementation lives in `tools/III-Drone-MCP`. The Codex registration is expected to launch the server inside the devcontainer and source `setup/setup_dev.bash`. That registration may use a single `docker exec -i` bridge as transport plumbing. Once the MCP tools are visible, do not use ad hoc `docker exec` for normal operational control.
 
@@ -35,9 +35,10 @@ Use these MCP tools instead of shelling into the container:
   - use this to identify the workspace devcontainer instead of inlining `docker ps --filter label=devcontainer.local_folder=...`
 - ROS topics: `mcp__iii_drone__.topic`
   - list topics, list endpoints, record seconds, or record message counts
-- Rosbag recordings: `mcp__iii_drone__.rosbag`
-  - recording is automatic: the `rosbag_recorder` node records every flight by itself while III runs, one bag per segment (`manual`, `custom-operation`, or the mission catalog id) under `<artifact_root>/<YYYY-MM-DD>/<segment>/<YYYY-MM-DD_HH-MM-SSZ>/` (`artifact_root` = `/home/iii/ws/flight-data/<runtime profile>/rosbags`, as the recorder status reports); there is no start or stop
-  - `status` reads the recorder's status service; `list` finds this host's bags by segment, mission segments only, and UTC start window
+- Flight data: `mcp__iii_drone__.flight_data`
+  - recording is automatic: the system daemon keeps one record per flight (III boot or the previous cut to the next cut) at `<root>/<profile>/<UTC date>/<UTC start>Z/` with `flight.yaml`, `timeline.jsonl`, `rosbag/`, `px4/` and `logs/<node>/output.log` (`root` = `/home/iii/ws/flight-data`, or `III_FLIGHT_DATA_ROOT`); there is no start or stop. See [`docs/flight-data.md`](docs/flight-data.md)
+  - `status` reads the daemon's flight data state (open flight, recording, PX4 link, PX4 log download, auto stop, storage) from the Runtime API `GET /cli/flight-data/status`, else from the daemon
+  - `list` scans this host's flights overlapping a UTC window (`since`/`until`), optionally `flown_only` or by `mission_id`; `timeline` returns one flight's record, events and segments (`flight_id`: an id, `latest` or `open`)
 - Gazebo observation: `mcp__iii_drone__.gazebo` and `sim_observation_timeline`
   - set external camera pose, save rendered snapshots, inspect observation timelines
 - Configuration state: `mcp__iii_drone__.configuration`
@@ -60,7 +61,7 @@ The following command patterns were used during the previous debugging sweep. Th
 - `ros2 topic list/info/echo` and short topic captures
   - use `mcp__iii_drone__.topic`
 - `ros2 bag record ...`
-  - not needed for flights: the recorder records them automatically; use `mcp__iii_drone__.rosbag` to find the bags
+  - not needed for flights: the system daemon records every flight automatically; use `mcp__iii_drone__.flight_data` to find a flight and its bag
 - PX4 arming, takeoff, land, mode changes, safety state checks through ad hoc MAVSDK/Python snippets
   - use `mcp__iii_drone__.px4`, `px4_safety`, and `px4_health`
 - Gazebo camera/snapshot snippets

@@ -107,3 +107,13 @@ def test_mavsdk_server_port_rejects_out_of_range_values(value):
     with patch.dict("os.environ", {"III_MAVSDK_SERVER_PORT": value}, clear=True):
         with pytest.raises(ValueError, match="III_MAVSDK_SERVER_PORT"):
             Px4CommandClient()
+
+
+def test_the_shared_px4_link_is_detected_by_its_listening_port():
+    import socket
+
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        assert Px4CommandClient.shared_link_listening(server.getsockname()[1])
+    assert not Px4CommandClient.shared_link_listening(1)

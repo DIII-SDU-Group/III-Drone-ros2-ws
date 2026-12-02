@@ -513,7 +513,7 @@ def test_mutating_smoke_accepts_expected_missing_sensor_degradation():
         return {"accepted": True}
 
     runner.dispatch_command = dispatch
-    runner.get_state = lambda *_args, **_kwargs: {"recording": False, "recording_error": None}
+    runner.get_state = lambda *_args, **_kwargs: {"recording": {"active": False, "error": None}}
     runner.round_trip_safe_configuration_parameter = lambda _headers: None
     runner.run_mutating_workflows({})
 
@@ -531,7 +531,7 @@ def test_mutating_smoke_refuses_a_recorder_error():
     runner = object.__new__(smoke.SmokeRunner)
     runner.args = SimpleNamespace(expected_profile="hil")
     runner.dispatch_command = lambda *_args, **_kwargs: pytest.fail("no command after a recorder error")
-    runner.get_state = lambda *_args, **_kwargs: {"recording": False, "recording_error": "disk full"}
+    runner.get_state = lambda *_args, **_kwargs: {"recording": {"active": False, "error": "disk full"}}
 
     with pytest.raises(smoke.SmokeFailure, match="disk full"):
         runner.run_mutating_workflows({})
@@ -542,35 +542,31 @@ def test_mutating_smoke_never_starts_or_stops_a_recording():
 
     assert "rosbag.start" not in command_ids
     assert "rosbag.stop" not in command_ids
-    assert "rosbag.list" in command_ids
+    assert "flight_data.list" in command_ids
     assert command_ids.index("powerline.overview.update") < command_ids.index("perception.pl_mapper.stop")
 
 
-def test_mission_rosbag_recordings_select_the_mission_segment_in_the_run_window():
-    since = smoke.datetime(2026, 12, 1, 10, 0, 0, 400000, tzinfo=smoke.timezone.utc)
-    # The Runtime's rosbag domain state lists the recordings at its top level.
+def test_mission_flights_are_found_open_or_closed_in_the_run_window():
+    since = smoke.datetime(2026, 12, 2, 10, 0, 0, 400000, tzinfo=smoke.timezone.utc)
     state = {
-        "recordings": [
-            {"recording_id": "2026-12-01/manual/2026-12-01_09-58-00Z", "size_bytes": 10},
-            {"recording_id": "2026-12-01/inspection-production/2026-12-01_09-30-00Z", "size_bytes": 10},
-            {"recording_id": "2026-12-01/manual/2026-12-01_10-00-00Z", "size_bytes": 10},
-            {"recording_id": "2026-12-01/custom-operation/2026-12-01_10-00-05Z", "size_bytes": 10},
-            {"recording_id": "2026-12-01/inspection-production/2026-12-01_10-00-00Z", "size_bytes": 10},
-            {"recording_id": "2026-12-01/inspection-production/2026-12-01_10-05-00Z", "size_bytes": 0},
-            {"recording_id": "inspection_20261201_100100", "size_bytes": 10},
-            {
-                "recording_id": "custom",
-                "segment": "reach-cable",
-                "started_at": "2026-12-01T10:02:00Z",
-                "size_bytes": 10,
-            },
-        ]
+        "flight": {"id": "2026-12-02_10-05-00Z", "missions": ["inspection-production"]},
+        "recording": {"size_bytes": 10},
+        "flights": [
+            {"id": "2026-12-02_09-00-00Z", "ended_at": "2026-12-02T09:30:00Z", "missions": ["inspection-production"],
+             "rosbag_size_bytes": 10},
+            {"id": "2026-12-02_09-50-00Z", "ended_at": "2026-12-02T10:04:00Z", "missions": ["inspection-production"],
+             "rosbag_size_bytes": 10},
+            {"id": "2026-12-02_09-55-00Z", "ended_at": "2026-12-02T10:04:30Z", "missions": [], "rosbag_size_bytes": 10},
+            {"id": "2026-12-02_10-05-00Z", "ended_at": None, "missions": ["inspection-production"],
+             "rosbag_size_bytes": 10},
+        ],
     }
 
-    assert [row["recording_id"] for row in smoke.mission_rosbag_recordings(state, since=since)] == [
-        "2026-12-01/inspection-production/2026-12-01_10-00-00Z",
-        "custom",
+    assert [row["id"] for row in smoke.mission_flights(state, since=since)] == [
+        "2026-12-02_10-05-00Z",
+        "2026-12-02_09-50-00Z",
     ]
+    assert smoke.mission_flights({"flight": {"missions": ["x"]}, "recording": {"size_bytes": 0}}, since=since) == []
 
 
 def test_inspection_cycle_locates_the_mission_recording_instead_of_stopping_one():

@@ -23,6 +23,9 @@ Operational sequence:
 Important distinction:
 - ROS 2 launch is the canonical source of process existence.
 - The system daemon owns non-lifecycle system services such as `micro_ros_agent`.
+- The system daemon records flight data on every profile: one rosbag per flight,
+  plus the flight's III and PX4 logs. There is no recorder node in the graph; see
+  [Flight data](flight-data.md).
 - Supervision logic orchestrates lifecycle transitions and dependency ordering.
 - tmux is an operator view derived from the system specification family, not the process-spawn source of truth.
 
@@ -109,7 +112,7 @@ settings.
 is no cable. It runs with and without the payload mounted:
 
 - `configuration_server`, `tf`, `trajectory_generator`, `maneuver_controller`,
-  `rosbag_recorder`, `mission_executor`, and `custom_operation`
+  `mission_executor`, and `custom_operation`
 - daemon services: `micro_ros_agent` (UDP 8888) and the motion-capture pose
   relay (`opti_track_pose_relay`)
 

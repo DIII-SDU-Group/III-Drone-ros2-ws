@@ -229,12 +229,11 @@ volume) has the same symptoms and the same response.
 ## End of session
 
 - [ ] Land, disarm, and disconnect the propulsion battery.
-- [ ] Copy the session's PX4 flight logs and rosbags to the ground
-      computer: `iii --runtime-target opti_track --host <pi> flight-data pull
-      --since <today>` (rosbags, PX4 logs and session logs, into
-      `flight-data/opti_track/`). The Pi records every flight and
-      stages PX4's log at every disarm by itself; it deletes its oldest
-      recordings beyond 10 GB.
+- [ ] Copy the session's flights to the ground computer:
+      `iii --runtime-target opti_track --host <pi> flight-data pull --since <today>`
+      (each flight's rosbag, III logs and PX4 log, into
+      `flight-data/opti_track/`). Check `flight-data status` first: a PX4 log
+      still downloading is pulled later. The Pi keeps 40 GB of flights.
 - [ ] Stop the runtime from the GUI or with
       `III_SSH_HOST=<pi> iii --runtime-target opti_track system stop`, after
       exporting the logs and rosbags you need.

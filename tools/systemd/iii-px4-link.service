@@ -1,0 +1,22 @@
+[Unit]
+Description=III PX4 link (mavsdk_server on the profile's MAVLink endpoint)
+# Independent of the system daemon and the Runtime API: both connect to its
+# gRPC port and it keeps running through their restarts.
+After=network.target
+
+[Service]
+Type=simple
+User=iii
+Group=iii
+WorkingDirectory=/home/iii/ws
+KillMode=control-group
+Restart=always
+RestartSec=2
+TimeoutStopSec=10
+# The devcontainer's endpoint override, if any (the Runtime API reads the same file).
+EnvironmentFile=-/home/iii/ws/.config/iii-runtime-api.env
+# setup/paths.bash fills in the SIM defaults the file does not set.
+ExecStart=/bin/bash -c 'source /home/iii/ws/setup/paths.bash && exec /home/iii/ws/scripts/px4_link/run_px4_link.sh'
+
+[Install]
+WantedBy=multi-user.target

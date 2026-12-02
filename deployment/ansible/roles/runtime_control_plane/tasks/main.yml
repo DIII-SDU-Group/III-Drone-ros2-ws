@@ -14,6 +14,7 @@
     owner: "{{ iii_runtime_owner_effective }}"
     group: "{{ iii_runtime_group_effective }}"
     mode: "0644"
+  register: iii_runtime_env_file
 
 - name: Create logind drop-in directory
   ansible.builtin.file:
@@ -48,9 +49,11 @@
     group: root
     mode: "0644"
   loop:
+    - iii-px4-link.service
     - iii-system-daemon.service
     - iii-runtime-api.service
     - iii.target
+  register: iii_control_plane_units
   notify: Reload systemd for III control plane
 
 - name: Remove obsolete split-host Cyclone DDS overrides
@@ -147,6 +150,7 @@
     name: "{{ item }}"
     enabled: true
   loop:
+    - iii-px4-link.service
     - iii-system-daemon.service
     - iii-runtime-api.service
     - iii.target
@@ -158,6 +162,21 @@
 # start conditions, so this is harmless before the first deployment.
 - name: Apply control-plane unit changes before the restart
   ansible.builtin.meta: flush_handlers
+
+# The PX4 link (mavsdk_server) keeps running through daemon and Runtime API
+# restarts; it restarts only when its endpoint (runtime.env) or unit changed.
+- name: Start the PX4 link, restarting it when its environment or unit changed
+  ansible.builtin.systemd_service:
+    name: iii-px4-link.service
+    state: >-
+      {{ 'restarted'
+         if (iii_runtime_env_file is changed
+             or (iii_control_plane_units.results | default([])
+                 | selectattr('item', 'equalto', 'iii-px4-link.service')
+                 | selectattr('changed') | list | length > 0))
+         else 'started' }}
+    daemon_reload: true
+  when: not ansible_check_mode
 
 - name: Restart the system daemon and the Runtime API
   ansible.builtin.systemd_service:

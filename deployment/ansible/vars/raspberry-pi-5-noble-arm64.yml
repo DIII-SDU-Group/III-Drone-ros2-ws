@@ -80,6 +80,7 @@ iii_runtime_supplementary_groups:
   - render
   - video
 iii_application_units:
+  - iii-px4-link.service
   - iii-system-daemon.service
   - iii-runtime-api.service
   - iii.target

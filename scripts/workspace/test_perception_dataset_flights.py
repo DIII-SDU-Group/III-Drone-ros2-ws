@@ -156,6 +156,11 @@ class ExactTopicBagRecorderTest(unittest.TestCase):
     def test_dataset_flights_do_not_use_the_removed_mcp_recording_tool(self) -> None:
         self.assertNotIn("tools.rosbag_record(", SCRIPT.read_text(encoding="utf-8"))
 
+    def test_dataset_flights_do_not_use_the_deleted_mission_recorder(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        for removed in ("rosbag_recorder", "GetRosbagRecordingStatus", "get_recording_status"):
+            self.assertNotIn(removed, source)
+
 
 class BagMetadataTest(unittest.TestCase):
     def write_metadata(self, directory: Path, topics: list[str], *, zero_topic: str | None = None) -> Path:

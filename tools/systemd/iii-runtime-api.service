@@ -1,7 +1,7 @@
 [Unit]
 Description=III runtime API
-After=network.target iii-system-daemon.service
-Wants=iii-system-daemon.service
+After=network.target iii-system-daemon.service iii-px4-link.service
+Wants=iii-system-daemon.service iii-px4-link.service
 
 [Service]
 Type=simple

@@ -156,6 +156,8 @@ COLCON_HOME=/home/iii/ws colcon build \
     "${COLCON_CMAKE_ARGS[@]}"
 
 # Install and run the daemon through systemd so dev mirrors onboard runtime ownership.
+# The PX4 link (mavsdk_server) first: the daemon and the Runtime API are its clients.
+./scripts/systemd/install_px4_link_service.sh
 ./scripts/systemd/install_dev_systemd_service.sh
 ./scripts/systemd/install_runtime_api_service.sh
 touch "${POST_START_READY}"

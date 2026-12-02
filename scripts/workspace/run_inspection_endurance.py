@@ -423,8 +423,8 @@ def summarize_log_lines(lines: list[str], since_epoch: float, until_epoch: float
     seen: set[str] = set()
     for line in lines:
         line = line.strip()
-        # Nodes write each line to several files (process, per-pid, current);
-        # the nanosecond stamp makes identical lines one event.
+        # A line can reach more than one file (a node's output.log and a
+        # journal copy); the nanosecond stamp makes identical lines one event.
         if line in seen:
             continue
         seen.add(line)
@@ -456,15 +456,27 @@ def summarize_log_lines(lines: list[str], since_epoch: float, until_epoch: float
             "recording_missing_definitions": sorted(recording_missing_definitions)}
 
 
+def flight_log_scan_command(base: str, profile: str, marker: str) -> str:
+    """Shell: the ERROR/WARN/FATAL lines of the flight logs written after ``marker``.
+
+    Each flight keeps its node logs in
+    flight-data/<profile>/<UTC date>/<flight id>/logs/<node>/output.log and
+    the units' journals in logs/journal/<unit>.log (docs/flight-data.md);
+    files modified after the run started belong to the run's flights. A
+    journal line carries a prefix, so only the ROS log part from the level on
+    is printed (``grep -o``); the evaluator then sees every line in one form.
+    """
+    return (f"find {base}/flight-data/{profile} -path '{base}/flight-data/{profile}/[0-9]*/*/logs/*'"
+            f" -name '*.log' -newer {marker}"
+            " -print0 2>/dev/null | xargs -0 -r grep -h -o -E '\\[(ERROR|WARN|FATAL)\\] \\[[0-9]+\\.[0-9]+\\] .*'"
+            " | head -n 200000 || true")
+
+
 def collect_log_lines(target: Target, run_dir: Path) -> list[str]:
-    """ERROR/WARN/FATAL lines from ROS node logs written during the run."""
+    """ERROR/WARN/FATAL lines from the III logs of the flights written during the run."""
     rel = run_dir.relative_to(ROOT)
     base = PI_WS if target.name == "hil" else CONTAINER_WS
-    # The node logs of every runtime session written during the run:
-    # flight-data/<profile>/logs/<UTC date>/<session id>/<node>/ (not journal/).
-    script = (f"find {base}/flight-data/{target.name}/logs -path '*/journal' -prune -o -name '*.log'"
-              f" -newer {base}/{rel}/.run_started"
-              f" -print0 2>/dev/null | xargs -0 -r grep -h -E '^\\[(ERROR|WARN|FATAL)\\]' | head -n 200000 || true")
+    script = flight_log_scan_command(base, target.name, f"{base}/{rel}/.run_started")
     result = run(target.observer_shell(script), check=False, timeout=300)
     return result.stdout.splitlines()
 

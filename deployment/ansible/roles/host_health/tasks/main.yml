@@ -26,6 +26,7 @@
     argv:
       - /usr/bin/systemd-analyze
       - verify
+      - /etc/systemd/system/iii-px4-link.service
       - /etc/systemd/system/iii-system-daemon.service
       - /etc/systemd/system/iii-runtime-api.service
       - /etc/systemd/system/iii.target

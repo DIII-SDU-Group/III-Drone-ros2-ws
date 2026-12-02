@@ -1131,26 +1131,35 @@ class DroneMcpServer:
                 lambda args: self.tools.topic(**args),
             ),
             ToolSpec(
-                "rosbag",
-                "Query the automatic rosbag recorder. Recording is automatic: the rosbag_recorder node records every "
-                "flight by itself while III runs, one bag per segment (manual, custom-operation, or the mission "
-                "catalog id) under <artifact_root>/<YYYY-MM-DD>/<segment>/<YYYY-MM-DD_HH-MM-SSZ>/. "
-                "status reads /mission/rosbag_recorder/recording_status; list scans this host's artifact root, "
-                "optionally by segment, mission segments only, and a UTC start window (since/until).",
+                "flight_data",
+                "Flight records (docs/flight-data.md). Recording is automatic: the system daemon keeps one record "
+                "per flight (III boot or the previous cut to the next cut) at "
+                "<root>/<profile>/<UTC date>/<UTC start>Z/ with flight.yaml, timeline.jsonl, rosbag/, px4/ and "
+                "logs/<node>/output.log; there is no start or stop. status reads the daemon's flight data state "
+                "(open flight, recording, PX4 link, PX4 log download, auto stop, storage) from the Runtime API "
+                "GET /cli/flight-data/status, else from the daemon. list scans this host's tree (root defaults to "
+                "III_FLIGHT_DATA_ROOT or the workspace's flight-data/; profile to this host's runtime profile, "
+                "else all) for flights overlapping a UTC window (since/until), optionally flown only or with a "
+                "mission id. timeline returns one flight's record, events and derived segments (flight_id: an id, "
+                "<profile>/<date>/<id>, 'latest' = newest flown, or 'open').",
                 _object_schema(
                     {
-                        "command": {"type": "string", "enum": ["status", "list"]},
-                        "artifact_root": {"type": "string"},
-                        "segment": {"type": "string"},
-                        "missions_only": {"type": "boolean"},
+                        "command": {"type": "string", "enum": ["status", "list", "timeline"]},
+                        "flight_id": {"type": "string"},
+                        "root": {"type": "string"},
+                        "profile": {"type": "string"},
                         "since": {"type": "string"},
                         "until": {"type": "string"},
+                        "flown_only": {"type": "boolean"},
+                        "mission_id": {"type": "string"},
                         "limit": {"type": "integer"},
+                        "max_events": {"type": "integer"},
+                        "runtime_api_url": {"type": "string"},
                         "timeout_sec": {"type": "number"},
                     },
                     ["command"],
                 ),
-                lambda args: self.tools.rosbag(**args),
+                lambda args: self.tools.flight_data(**args),
             ),
             ToolSpec(
                 "gazebo",

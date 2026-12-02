@@ -341,3 +341,37 @@ def test_exhausted_landing_cycles_are_reported(tmp_path: Path) -> None:
     report = endurance.evaluate(run_dir)
     assert report["accepted"], report["failures"]
     assert report["landing_exhausted_cycles"] == 1
+
+
+def test_flight_log_scan_reads_the_run_flights_node_and_journal_logs(tmp_path: Path) -> None:
+    import os
+    import subprocess
+
+    marker = tmp_path / ".run_started"
+    marker.write_text("")
+    os.utime(marker, (1000, 1000))
+    flight = tmp_path / "flight-data" / "sim" / "2026-12-02" / "2026-12-02_14-02-10Z"
+    files = {
+        flight / "logs" / "mission_executor" / "output.log":
+            "[INFO] [1790575300.1] [mission_executor]: up\n[WARN] [1790575301.2] [mission_executor]: slow\n",
+        flight / "logs" / "journal" / "runtime_api.log":
+            "2026-12-02T14:02:11+00:00 iii iii-runtime-api[7]: [ERROR] [1790575302.3] [runtime_api]: broken\n",
+        # Older than the run, the ground computer's GUI log, and PX4 files are not scanned.
+        tmp_path / "flight-data" / "sim" / "2026-12-01" / "2026-12-01_10-00-00Z" / "logs" / "tf" / "output.log":
+            "[ERROR] [1790000000.0] [tf]: old\n",
+        tmp_path / "flight-data" / "sim" / "logs" / "ground" / "latest.log": "[ERROR] [1790575303.0] [gui]: x\n",
+        flight / "px4" / "notes.log": "[ERROR] [1790575304.0] [px4]: x\n",
+    }
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        os.utime(path, (2000, 2000))
+    os.utime(next(p for p in files if "2026-12-01" in str(p)), (500, 500))
+
+    script = endurance.flight_log_scan_command(str(tmp_path), "sim", str(marker))
+    lines = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True).stdout.splitlines()
+
+    assert sorted(lines) == ["[ERROR] [1790575302.3] [runtime_api]: broken",
+                             "[WARN] [1790575301.2] [mission_executor]: slow"]
+    summary = endurance.summarize_log_lines(lines, 1790575300, 1790575400)
+    assert summary["counts"] == {"ERROR": 1, "WARN": 1, "FATAL": 0}

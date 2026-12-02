@@ -44,6 +44,16 @@ class Px4CommandClient:
         except ImportError as exc:
             raise RuntimeError("mavsdk is required for PX4 command operations") from exc
 
+        # The shared PX4 link (iii-px4-link.service) serves every PX4 client;
+        # use it whenever it listens, and never start or stop a server then.
+        link_port = int(os.environ.get("III_PX4_LINK_GRPC_PORT", "50051"))
+        if self.shared_link_listening(link_port):
+            self._drone = System(mavsdk_server_address="127.0.0.1", port=link_port)
+            await self._init_plugins("127.0.0.1", link_port)
+            async for state in self._drone.core.connection_state():
+                if state.is_connected:
+                    return
+
         existing_port = self.find_existing_server_port(self._system_address)
         if existing_port is not None:
             self._drone = System(mavsdk_server_address="127.0.0.1", port=existing_port)
@@ -639,6 +649,16 @@ class Px4CommandClient:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=2.0)
+
+    @staticmethod
+    def shared_link_listening(port: int) -> bool:
+        import socket
+
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return True
+        except OSError:
+            return False
 
     @staticmethod
     def find_existing_server_port(system_address: str) -> int | None:

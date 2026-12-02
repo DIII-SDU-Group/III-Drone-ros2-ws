@@ -1,7 +1,7 @@
 [Unit]
 Description=III editable-workspace system daemon
-After=network-online.target
-Wants=network-online.target
+After=network-online.target iii-px4-link.service
+Wants=network-online.target iii-px4-link.service
 PartOf=iii.target
 ConditionPathExists=/home/iii/ws/install/setup.bash
 ConditionPathExists=/home/iii/ws/.venv/bin/python

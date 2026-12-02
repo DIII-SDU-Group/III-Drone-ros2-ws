@@ -89,8 +89,8 @@ unset -f _strip_humble_prefixes
 
 export CYCLONEDDS_URI=
 
-# Node logs go to the runtime session folder Supervision opens at boot:
-# $WORKSPACE_DIR/flight-data/<profile>/logs/<UTC date>/<session id>/.
+# Node logs go to the open flight Supervision keeps (docs/flight-data.md):
+# $WORKSPACE_DIR/flight-data/<profile>/<UTC date>/<flight>/logs/<node>/output.log.
 
 DEBUGGABLE_NODES="$(tr '\n' ' ' < "$SCRIPT_DIR/debuggable_nodes.txt")"
 export DEBUGGABLE_NODES

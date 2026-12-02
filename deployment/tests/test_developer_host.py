@@ -108,3 +108,99 @@ def test_runtime_user_keeps_its_shared_memory_across_logouts() -> None:
     task = task.split("\n- name:", 1)[0]
     assert "when:" not in task
 
+
+
+def _runtime_environment(profile: str) -> dict[str, str]:
+    jinja2 = __import__("pytest").importorskip("jinja2")
+    yaml = __import__("pytest").importorskip("yaml")
+    values = yaml.safe_load(_read("deployment/ansible/vars/raspberry-pi-5-noble-arm64.yml"))
+    values["iii_profile"] = profile
+    rendered = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(
+        _read("deployment/ansible/roles/runtime_control_plane/templates/runtime.env.j2")
+    ).render(values)
+    return dict(
+        line.split("=", 1) for line in rendered.splitlines() if line and not line.startswith("#")
+    )
+
+
+def test_px4_link_unit_runs_mavsdk_server_independently() -> None:
+    unit = _read("deployment/systemd/iii-px4-link.service")
+    assert "Restart=always" in unit
+    assert "After=network-online.target" in unit
+    assert "PartOf=iii.target" in unit
+    assert "WantedBy=multi-user.target iii.target" in unit
+    assert "EnvironmentFile=/etc/iii/runtime.env" in unit
+    assert "/home/iii/ws/scripts/px4_link/run_px4_link.sh" in unit
+    # Independent of the daemon and the Runtime API; they want it.
+    assert "iii-system-daemon" not in unit and "iii-runtime-api" not in unit
+    for relative in (
+        "deployment/systemd/iii-system-daemon.service",
+        "deployment/systemd/iii-runtime-api.service",
+        "tools/systemd/iii-system-daemon.service",
+        "tools/systemd/iii-runtime-api.service",
+    ):
+        wants = [line for line in _read(relative).splitlines() if line.startswith("Wants=")]
+        assert any("iii-px4-link.service" in line for line in wants), relative
+        assert "Requires=iii-px4-link" not in _read(relative)
+    dev_unit = _read("tools/systemd/iii-px4-link.service")
+    assert "Restart=always" in dev_unit
+    assert "setup/paths.bash" in dev_unit
+
+
+def test_provisioning_installs_and_enables_the_px4_link() -> None:
+    tasks = _read("deployment/ansible/roles/runtime_control_plane/tasks/main.yml")
+    assert tasks.count("- iii-px4-link.service") == 2  # installed and enabled
+    assert "name: iii-px4-link.service" in tasks
+    assert "iii_runtime_env_file is changed" in tasks
+    assert "/etc/systemd/system/iii-px4-link.service" in _read(
+        "deployment/ansible/roles/host_health/tasks/main.yml"
+    )
+
+
+def test_runtime_environment_carries_px4_link_and_flight_data_settings() -> None:
+    expected = {
+        "hil": ("0", "disarmed", "14544"),
+        "real": ("1", "link_nodes_stopped", "14540"),
+        "opti_track": ("1", "link_nodes_stopped", "14540"),
+    }
+    for profile, (auto_stop, download_when, port) in expected.items():
+        environment = _runtime_environment(profile)
+        assert environment["III_PX4_LINK_ENDPOINT"] == f"udpin://0.0.0.0:{port}"
+        assert environment["III_PX4_LINK_ENDPOINT"] == environment["III_RUNTIME_API_PX4_MAVLINK_ENDPOINT"]
+        assert environment["III_PX4_LINK_GRPC_PORT"] == "50051"
+        assert environment["III_FLIGHT_DATA_MAX_BYTES"] == "40000000000"
+        assert environment["III_FLIGHT_DATA_MIN_FREE_BYTES"] == "15000000000"
+        assert environment["III_AUTO_STOP_AFTER_FLIGHT"] == auto_stop, profile
+        assert environment["III_PX4_LOG_DOWNLOAD_WHEN"] == download_when, profile
+
+
+def test_px4_link_launcher_and_dev_installer() -> None:
+    import os
+    import subprocess
+
+    launcher = ROOT / "scripts/px4_link/run_px4_link.sh"
+    assert os.access(launcher, os.X_OK)
+    environment = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "III_PX4_LINK_SERVER": "/bin/true",
+        "III_RUNTIME_API_PX4_MAVLINK_ENDPOINT": "udpin://0.0.0.0:14544",
+    }
+    result = subprocess.run(
+        [str(launcher), "--print-command"], env=environment, capture_output=True, text=True, check=True
+    )
+    assert result.stdout.split() == [
+        "/bin/true", "-p", "50051", "--sysid", "255", "--compid", "190", "udpin://0.0.0.0:14544"
+    ]
+    environment.update(III_PX4_LINK_ENDPOINT="udpin://0.0.0.0:14600", III_PX4_LINK_GRPC_PORT="50061")
+    result = subprocess.run(
+        [str(launcher), "--print-command"], env=environment, capture_output=True, text=True, check=True
+    )
+    assert result.stdout.split()[2] == "50061" and result.stdout.split()[-1] == "udpin://0.0.0.0:14600"
+
+    installer = subprocess.run(
+        [str(ROOT / "scripts/systemd/install_px4_link_service.sh"), "--dry-run"],
+        capture_output=True, text=True, check=True,
+    )
+    assert "tools/systemd/iii-px4-link.service" in installer.stdout
+    assert "systemctl enable iii-px4-link.service" in installer.stdout
+    assert "./scripts/systemd/install_px4_link_service.sh" in _read(".devcontainer/post_start.sh")

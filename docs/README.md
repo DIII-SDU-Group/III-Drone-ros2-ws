@@ -14,6 +14,8 @@ Core runtime documentation remains in the package and subsystem guides:
 - `opti-track-lab-session-checklist.md` for the per-session OptiTrack lab flight
   procedure, the mission ladder, and the motion-capture outage response.
 - `field-inspection-operations.md` for physical flight operation.
+- `flight-data.md` for the per-flight records (rosbag, III logs, PX4 logs), the
+  system daemon's flight data module and `iii flight-data`.
 - `host-provisioning.md` for the editable Pi workflow.
 - `deployment-hardware-roles.md` for the Pi, PX4, Wi-Fi, and OptiTrack links
   and the stack ROS domain.

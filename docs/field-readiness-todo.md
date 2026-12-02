@@ -198,9 +198,8 @@ Things the outdoor flights depend on that the lab can prove more cheaply:
       hover with the pilot ready: the relay stops, PX4 falls back, the pilot
       lands. Never touch the lab gateway.
 - [ ] **Post-flight data path:**
-  - pull the PX4 log (staged on the Pi at disarm: `iii px4 log pull --latest`);
-  - pull the flight's rosbags (`iii rosbag pull --latest`: every segment);
-  - pull the node logs;
+  - pull the flight (`iii flight-data pull --latest`: rosbag, III logs and
+    PX4 log together);
   - check `iii system attach` shows live logs.
 
   Note how long each takes.
@@ -321,11 +320,11 @@ mounts, gripper geometry, RC and battery values).
 - [ ] **Clock without internet.** Set up chrony on the laptop as the Pi's time
       source (`iii host clock sync`), and test it with the internet off.
 - [ ] **Commands from the root `todo`:**
-  - pull rosbags from the Pi: done 2026-12-01, `iii rosbag list|info|pull`,
-    with `delete`/`clear` that warn about recordings not pulled yet;
+  - pull rosbags from the Pi: done, now `iii flight-data pull` (one record
+    per flight), with `clear` that warns about flights not pulled yet;
   - pull the source back from the Pi, for fixes made in the field;
-  - make the PX4 log transfer fast enough for long flights: done 2026-12-01,
-    `iii px4 log pull` copies logs through the Pi at about 850 kB/s.
+  - make the PX4 log transfer fast enough for long flights: done; the Pi
+    downloads each flight's PX4 log at about 850 kB/s after the flight.
 - [ ] **Integration PR.** Merge `DIII-SDU-Group/III-Drone-ros2-ws#43`
       (`deployment-infrastructure-redesign`) and its submodule PRs, or agree
       which branch the field build comes from.
@@ -354,20 +353,14 @@ mounts, gripper geometry, RC and battery values).
       stack trigger never arms. Then implement the triggers, map them in the
       `real` baseline (and in `opti_track`, for the rehearsal), and test them in
       SIM and HIL first.
-- [ ] **Build and verify the rosbag recording tooling, so that every flight is
-      recorded and kept.** 2026-12-01: recording is automatic (the flight
-      recorder records every flight in `manual`, mission and
-      `custom-operation` segments, from per-profile topic manifests plus
-      mission overlays; no start/stop anywhere), pulled into
-      `flight-data/<profile>/rosbags/` with `iii rosbag pull --latest`. Remaining:
-  - SIM check on the workstation, then a lab flight: manual → mission →
-    manual segments with no gap, the stop 2 s after landing, and the recorder
-    started in flight;
-  - every topic the analysis needs is in the manifests, including the hidden
-    ones;
-  - the bags survive a power loss and a runtime restart;
-  - the retention never deletes an unpulled bag (today it keeps 10 GB and
-    cannot know what was pulled);
+- [ ] **Build and verify the flight data tooling, so that every flight is
+      recorded and kept.** 2026-12-02: one record per flight (rosbag, III
+      logs, PX4 logs; docs/flight-data.md), written by the system daemon and
+      pulled with `iii flight-data pull --latest`. Remaining:
+  - SIM qualification on the workstation
+    (`scripts/workspace/check_flight_recorder_sim.py`), then a lab flight;
+  - every topic the analysis needs is in the profile's topic list;
+  - a power loss mid-flight leaves a cut-off flight with a readable bag;
   - a post-flight check confirms each bag is complete and readable, and lists
     any missing topics or gaps.
 

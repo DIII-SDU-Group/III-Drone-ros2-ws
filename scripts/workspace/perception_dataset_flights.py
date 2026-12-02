@@ -637,10 +637,10 @@ def exact_topic_record_command(output_dir: Path, topics: Sequence[str] = RECORD_
 
 
 class ExactTopicBagRecorder:
-    """The dataset's own exact-topic bag, separate from the flight recorder.
+    """The dataset's own exact-topic bag, separate from the flight data bag.
 
-    The rosbag_recorder node records every flight automatically, but its bags
-    are whole segments of the flight-recording topic set. A dataset scenario
+    The system daemon records one bag per flight with the profile's topic list
+    (docs/flight-data.md), and that bag spans the whole flight. A dataset scenario
     needs exactly ``RECORD_TOPICS`` (including simulation ground truth) from
     the post-reset pre-roll to the post-roll, so it records its own bag.
     """

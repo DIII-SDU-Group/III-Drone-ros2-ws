@@ -21,8 +21,11 @@ export III_SYSTEMD_DAEMON_SERVICE="${III_DATASET_SYSTEMD_SERVICE:-iii-system-dae
 export III_SYSTEM_TMUX_SESSION="${III_DATASET_SYSTEM_SESSION:-iii_sim_dataset28}"
 export III_MICRO_ROS_AGENT_UDP_PORT="${III_DATASET_XRCE_PORT:-18888}"
 export ROS_LOG_DIR="${ISOLATION_ROOT}/logs"
-# The daemon's runtime sessions stay out of the workspace's flight-data tree.
+# The daemon's flight records stay out of the workspace's flight-data tree.
 export III_FLIGHT_DATA_ROOT="${ISOLATION_ROOT}/flight-data"
+# Its flight data module follows the cohort's PX4 through the cohort's
+# mavsdk_server (run_isolated_perception_dataset.sh), not the operator's link.
+export III_PX4_LINK_GRPC_PORT="${III_DATASET_MAVSDK_GRPC_PORT:-50081}"
 
 mkdir -p "${III_SYSTEM_RUNTIME_DIR}" "${ROS_LOG_DIR}"
 exec python3 -m iii_drone_supervision.system_daemon --socket "${III_SYSTEM_DAEMON_SOCKET}"

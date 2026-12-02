@@ -48,7 +48,7 @@ DEFAULT_READ_ENDPOINTS = [
     ("powerline-status", "/proxy/powerline/status"),
     ("configuration-status", "/proxy/configuration/status"),
     ("map-state", "/proxy/map/state"),
-    ("rosbag-status", "/proxy/rosbag/status"),
+    ("flight-data-status", "/proxy/flight-data/status"),
     ("logs-sources", "/proxy/logs/sources"),
     ("commands-handlers", "/proxy/commands/handlers"),
     ("events-recent", "/proxy/events/recent"),
@@ -72,8 +72,8 @@ MUTATING_WORKFLOW_COMMANDS = [
         {},
     ),
     (
-        "rosbag-list",
-        "rosbag.list",
+        "flight-data-list",
+        "flight_data.list",
         {},
     ),
     (
@@ -346,9 +346,10 @@ class SmokeRunner:
     def run_mutating_workflows(self, headers: dict[str, str]) -> None:
         # Recording is automatic: the recorder records every flight by itself,
         # so the bench (grounded) check is only that it reports no error.
-        recorder = self.get_state("/proxy/rosbag/status", headers)
-        if recorder.get("recording_error"):
-            raise SmokeFailure(f"rosbag recorder reports an error: {recorder['recording_error']}")
+        flight_data = self.get_state("/proxy/flight-data/status", headers)
+        recording_error = (flight_data.get("recording") or {}).get("error")
+        if recording_error:
+            raise SmokeFailure(f"the flight recording reports an error: {recording_error}")
         for name, command_id, parameters in MUTATING_WORKFLOW_COMMANDS:
             parameters = dict(parameters)
             if command_id == "runtime.boot":
@@ -713,13 +714,13 @@ class SmokeRunner:
             timeout_s=15.0,
             consecutive_samples=3,
         )
-        # The recorder records the mission by itself, in its own segment (the
-        # mission catalog id); manual segments neighbour it before and after.
+        # The system daemon records every flight by itself: the mission's
+        # flight (open or closed) must list it and hold a non-empty bag.
         self.wait_for_state(
             "inspection-mission-recording-retained",
-            "/proxy/rosbag/status",
+            "/proxy/flight-data/status",
             headers,
-            lambda state: bool(mission_rosbag_recordings(state, since=mission_started_at)),
+            lambda state: bool(mission_flights(state, since=mission_started_at)),
             timeout_s=30.0,
         )
         self.capture_operator_state("inspection-final", headers)
@@ -1218,9 +1219,9 @@ class SmokeRunner:
                 recovery["commands"].append({"command_id": command_id, "error": str(exc)})
         try:
             # Recording is automatic and ends with the flight; keep its state.
-            recovery["final_rosbag"] = self.get_state("/proxy/rosbag/status", headers)
+            recovery["final_flight_data"] = self.get_state("/proxy/flight-data/status", headers)
         except Exception as exc:
-            recovery["final_rosbag_error"] = str(exc)
+            recovery["final_flight_data_error"] = str(exc)
         try:
             recovery["final_vehicle"] = self.get_state("/proxy/vehicle/status", headers)
         except Exception as exc:
@@ -1560,7 +1561,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--keep-compose", action="store_true", help="Leave compose services running after the smoke.")
     parser.add_argument("--compose-file", default="src/III-Drone-GC/docker-compose.prod.yml")
     parser.add_argument("--compose-project", default=os.environ.get("III_GUI_V2_E2E_COMPOSE_PROJECT", "iii-gc-e2e-smoke"))
-    parser.add_argument("--run-mutating-workflows", action="store_true", help="Run bench-safe runtime, payload, perception, configuration, rosbag listing, and operation commands.")
+    parser.add_argument("--run-mutating-workflows", action="store_true", help="Run bench-safe runtime, payload, perception, configuration, flight data listing, and operation commands.")
     parser.add_argument("--run-flight-commands", action="store_true", help="Run simulated arm, takeoff, hold, and land commands. Requires --run-mutating-workflows.")
     parser.add_argument("--run-inspection-cycle", action="store_true", help="Run the complete simulated inspection/recharge/resume/Hold/land acceptance cycle.")
     parser.add_argument("--capture-frontend", action="store_true", help="Capture an authenticated final GUI screenshot without running a flight cycle.")
@@ -1794,46 +1795,33 @@ def select_chromium_page(pages: list[dict[str, Any]], frontend_url: str) -> dict
     return None
 
 
-ROSBAG_NON_MISSION_SEGMENTS = frozenset({"manual", "custom-operation"})
+def _utc(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def rosbag_recording_segment(row: dict[str, Any]) -> tuple[str | None, datetime | None]:
-    """The segment and start time of one recorder bag.
+def mission_flights(state: dict[str, Any], *, since: datetime) -> list[dict[str, Any]]:
+    """Flights since ``since`` that ran a mission and hold a non-empty bag.
 
-    Bags are <YYYY-MM-DD>/<segment>/<YYYY-MM-DD_HH-MM-SSZ> under the artifact
-    root; explicit ``segment`` and ``started_at`` fields take precedence.
+    ``state`` is the Runtime's flight data domain state: the daemon's open
+    flight and recording, plus the flights list read from the flight tree.
     """
-    parts = Path(str(row.get("recording_id") or "")).parts
-    segment = row.get("segment") or (parts[1] if len(parts) == 3 else None)
-    started_at = None
-    if row.get("started_at"):
-        try:
-            started_at = datetime.fromisoformat(str(row["started_at"]).replace("Z", "+00:00"))
-        except ValueError:
-            started_at = None
-    if started_at is None and len(parts) == 3:
-        try:
-            started_at = datetime.strptime(parts[2], "%Y-%m-%d_%H-%M-%SZ").replace(tzinfo=timezone.utc)
-        except ValueError:
-            started_at = None
-    if started_at is not None and started_at.tzinfo is None:
-        started_at = started_at.replace(tzinfo=timezone.utc)
-    return segment, started_at
-
-
-def mission_rosbag_recordings(state: dict[str, Any], *, since: datetime) -> list[dict[str, Any]]:
-    """Retained mission-segment bags that started at or after ``since``."""
-    # Bag directories are named to the second.
     since = since.replace(microsecond=0)
     found = []
-    for row in state.get("recordings") or []:
-        segment, started_at = rosbag_recording_segment(row)
+    open_flight = state.get("flight") or {}
+    recording = state.get("recording") or {}
+    if open_flight.get("missions") and int(recording.get("size_bytes") or 0) > 0:
+        found.append({"id": open_flight.get("id"), "missions": list(open_flight["missions"]), "open": True})
+    for row in state.get("flights") or []:
+        ended = _utc(row.get("ended_at")) if row.get("ended_at") else None
         if (
-            segment
-            and segment not in ROSBAG_NON_MISSION_SEGMENTS
-            and started_at is not None
-            and started_at >= since
-            and int(row.get("size_bytes") or 0) > 0
+            row.get("id") != open_flight.get("id")
+            and row.get("missions")
+            and int(row.get("rosbag_size_bytes") or 0) > 0
+            and (ended is None or ended >= since)
         ):
             found.append(row)
     return found

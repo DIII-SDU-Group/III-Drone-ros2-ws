@@ -48,7 +48,6 @@ from iii_drone_interfaces.srv import (
     GetPylonOverview,
     GripperCommand,
     GetMissionCatalog,
-    GetRosbagRecordingStatus,
     LoadParameters,
     PLMapperCommand,
     SaveParameters,
@@ -58,7 +57,7 @@ from iii_drone_interfaces.srv import (
     UpdatePowerlineOverview,
 )
 from iii_drone_mission.operations_client import OperationsClient, OperationResult
-from iii_drone_mcp import rosbag_layout
+from iii_drone_mcp import flight_layout
 from iii_drone_mcp.px4_command_client import Px4CommandClient
 from iii_drone_mcp.simulation_observation import (
     compact_conductors,
@@ -86,7 +85,6 @@ from std_srvs.srv import SetBool
 
 
 DEFAULT_GEOMETRY_PATH = Path(__file__).resolve().parents[1] / "config" / "hca_full_pylon_setup_geometry.json"
-ROSBAG_RECORDING_STATUS_SERVICE = "/mission/rosbag_recorder/recording_status"
 
 
 @dataclass(frozen=True)
@@ -233,8 +231,6 @@ class DroneAgentTools:
             SelectMissionCatalogEntry,
             "/mission/mission_executor/select_mission_catalog_entry",
         )
-        # Created on first use: the automatic recorder's status service.
-        self._rosbag_status_client: Any = None
 
     def close(self) -> None:
         if rclpy.ok():
@@ -4326,24 +4322,26 @@ class DroneAgentTools:
             return self._record_topic_messages(**kwargs)
         raise ValueError(f"unknown topic command: {command}")
 
-    def rosbag(self, command: str, **kwargs: Any) -> ToolResult:
-        """The automatic recorder's status and its bags.
+    def flight_data(self, command: str, **kwargs: Any) -> ToolResult:
+        """Flight records (docs/flight-data.md): the daemon's state and this host's flights.
 
-        Recording is automatic: the rosbag_recorder node records every flight
-        by itself while III runs, so there is no start or stop.
+        Recording is automatic: the system daemon records every flight (bag,
+        node logs, PX4 logs) by itself, so there is no start or stop.
         """
         if command == "status":
-            return self._rosbag_recorder_status(**kwargs)
+            return self._flight_data_status(**kwargs)
         if command == "list":
-            return self._rosbag_list(**kwargs)
-        if command in {"start", "stop"}:
+            return self._flight_data_list(**kwargs)
+        if command == "timeline":
+            return self._flight_data_timeline(**kwargs)
+        if command in {"start", "stop", "record"}:
             return ToolResult(
                 False,
                 {"command": command},
-                "rosbag recording is automatic: the rosbag_recorder node records every flight by itself "
-                "while III runs; use command=status or command=list",
+                "flight data is recorded automatically by the system daemon; "
+                "use command=status, list or timeline",
             )
-        raise ValueError(f"unknown rosbag command: {command}")
+        raise ValueError(f"unknown flight_data command: {command}")
 
     def gazebo(self, command: str, **kwargs: Any) -> ToolResult:
         if command == "topics":
@@ -6724,47 +6722,83 @@ class DroneAgentTools:
             "recorded topic data",
         )
 
-    def _rosbag_recorder_status(self, **kwargs: Any) -> ToolResult:
+    def _flight_data_status(self, **kwargs: Any) -> ToolResult:
+        """The Runtime API's GET /cli/flight-data/status, else the system daemon's flight_data_status."""
         timeout_sec = float(kwargs.get("timeout_sec", 5.0))
-        if self._rosbag_status_client is None:
-            self._rosbag_status_client = self.node.create_client(
-                GetRosbagRecordingStatus,
-                ROSBAG_RECORDING_STATUS_SERVICE,
-            )
-        response = self._call_service(self._rosbag_status_client, GetRosbagRecordingStatus.Request(), timeout_sec)
-        data = self._message_to_nested_dict(response)
-        error = str(data.get("error") or "")
-        if error:
-            return ToolResult(False, data, f"rosbag recorder error: {error}")
-        if data.get("recording"):
-            return ToolResult(True, data, f"recording {data.get('segment')} segment: {data.get('recording_id')}")
-        return ToolResult(True, data, "rosbag recorder idle")
-
-    def _rosbag_list(self, **kwargs: Any) -> ToolResult:
-        artifact_root = str(kwargs.get("artifact_root") or "")
-        if not artifact_root:
-            # The recorder reports where it writes; without it, the same
-            # derivation from this host's runtime profile.
+        url = str(kwargs.get("runtime_api_url") or "") or None
+        errors: list[str] = []
+        try:
+            state = flight_layout.fetch_status(url, timeout_sec=timeout_sec)
+            source = "runtime_api"
+        except RuntimeError as exc:
+            errors.append(str(exc))
             try:
-                status = self._rosbag_recorder_status(timeout_sec=float(kwargs.get("timeout_sec", 3.0)))
-                artifact_root = str((status.data or {}).get("artifact_root") or "")
-            except Exception:
-                artifact_root = ""
-            artifact_root = artifact_root or rosbag_layout.default_artifact_root()
-        segment = kwargs.get("segment")
-        rows = rosbag_layout.select_bags(
-            rosbag_layout.list_bags(artifact_root),
+                state = flight_layout.unwrap_daemon_status(self._daemon_request({"command": "flight_data_status"}, timeout_sec))
+                source = "system_daemon"
+            except Exception as daemon_exc:  # noqa: BLE001 - both sources are reported
+                errors.append(f"system daemon: {daemon_exc}")
+                return ToolResult(False, {"errors": errors}, "flight data state unavailable: " + "; ".join(errors))
+        if state.get("available") is False:
+            return ToolResult(False, {"source": source, "state": state},
+                              f"flight data state unavailable: {state.get('error') or 'not available'}")
+        data = {"source": source, "state": state}
+        if errors:
+            data["errors"] = errors
+        return ToolResult(True, data, flight_layout.summarize_status(state))
+
+    @staticmethod
+    def _daemon_request(payload: dict[str, Any], timeout_sec: float) -> Any:
+        from iii_drone_runtime.daemon.client import DaemonClient
+
+        return DaemonClient()._request(payload, timeout_sec=timeout_sec)
+
+    def _flight_rows(self, **kwargs: Any) -> tuple[Path, list[dict[str, Any]]]:
+        root = Path(str(kwargs.get("root") or "") or flight_layout.default_root())
+        # One profile when given (or this host's runtime profile), else all.
+        profile = str(kwargs.get("profile") or os.environ.get("III_SYSTEM_PROFILE") or "") or None
+        profile = {"simulation": "sim"}.get(profile or "", profile)
+        return root, flight_layout.list_flights(root, profile)
+
+    def _flight_data_list(self, **kwargs: Any) -> ToolResult:
+        root, rows = self._flight_rows(**kwargs)
+        rows = flight_layout.select_flights(
+            rows,
             since=kwargs.get("since"),
             until=kwargs.get("until"),
-            segments=[str(segment)] if segment else None,
-            missions_only=bool(kwargs.get("missions_only", False)),
+            flown_only=bool(kwargs.get("flown_only", False)),
+            mission_id=str(kwargs.get("mission_id") or "") or None,
         )
         limit = int(kwargs.get("limit", 50))
         shown = rows[-limit:] if limit > 0 else rows
+        flown = sum(1 for row in rows if row.get("flown"))
         return ToolResult(
             True,
-            {"artifact_root": artifact_root, "count": len(rows), "recordings": shown},
-            f"{len(rows)} rosbag recording(s) on this host",
+            {"root": str(root), "count": len(rows), "flown": flown, "flights": shown},
+            f"{len(rows)} flight(s) on this host under {root} ({flown} flown)",
+        )
+
+    def _flight_data_timeline(self, **kwargs: Any) -> ToolResult:
+        name = str(kwargs.get("flight_id") or "latest")
+        root, rows = self._flight_rows(**kwargs)
+        row = flight_layout.find_flight(rows, name)
+        if row is None:
+            return ToolResult(False, {"root": str(root), "flight_id": name}, f"no flight {name} under {root}")
+        record = flight_layout.read_record(row["directory"])
+        events = flight_layout.read_timeline(row["directory"])
+        max_events = int(kwargs.get("max_events", 2000))
+        shown = events[-max_events:] if max_events > 0 else events
+        return ToolResult(
+            True,
+            {
+                "flight": row,
+                "record": record,
+                "segments": flight_layout.segments(record, events),
+                "event_count": len(events),
+                "events_truncated": len(shown) < len(events),
+                "events": shown,
+                "log_entities": flight_layout.log_entities(row["directory"]),
+            },
+            f"flight {row['id']}: {len(events)} event(s)",
         )
 
     def _target_from_dict(self, data: dict[str, Any]) -> Target:

@@ -16,6 +16,7 @@ import rclpy
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 
 from iii_drone_interfaces.msg import MissionModeStatus, StringStamped
+from iii_drone_mcp import flight_layout
 from iii_drone_mcp.agent_tools import DroneAgentTools, ToolResult
 from iii_drone_mcp.simulation_observation import load_geometry
 
@@ -39,7 +40,6 @@ CRITICAL_NODES = [
     "mission_executor",
     "pl_mapper",
     "powerline_overview_provider",
-    "rosbag_recorder",
     "tf",
     "trajectory_generator",
 ]
@@ -47,6 +47,15 @@ CRITICAL_NODES = [
 
 class SuiteFailure(RuntimeError):
     pass
+
+
+def _not_before(value: Any, reference: str) -> bool:
+    """``value`` (ISO UTC) is at or after ``reference``, at second resolution."""
+    moment = flight_layout.parse_utc(value)
+    floor = flight_layout.parse_utc(reference)
+    if moment is None or floor is None:
+        return moment is not None
+    return moment >= floor.replace(microsecond=0)
 
 
 def mission_attempt_completed(
@@ -74,6 +83,8 @@ class ScenarioAttempt:
     failure: str | None = None
     workflow_id: str | None = None
     environment_started_at: str | None = None
+    # The catalog mission the attempt ran (seen active on /mission/status).
+    mission_id: str | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -339,6 +350,8 @@ class MissionScenarioSuite:
                 mission_msg = latest_mission["message"]
                 if mission_msg is not None:
                     last_mission = self.tools._message_to_plain_dict(mission_msg)
+                    if last_mission.get("mission_active") and last_mission.get("active_catalog_id"):
+                        attempt.mission_id = str(last_mission["active_catalog_id"])
 
                 mode_statuses = dict(latest_modes)
                 last_mode = {key: value for key, value in mode_statuses.items() if value}
@@ -430,18 +443,40 @@ class MissionScenarioSuite:
             raise SuiteFailure(f"operation goal still active: {data}")
 
     def _assert_attempt_recorded(self, attempt: ScenarioAttempt) -> None:
-        # Recording is automatic: the recorder records the flight by itself,
-        # one bag per segment (manual, custom-operation, or the mission
-        # catalog id). Locate this attempt's bags instead of stopping one.
-        status = self.tools.rosbag(command="status", timeout_sec=5.0)
-        self._record_event(attempt, "rosbag_status", status)
-        if not status.success:
-            raise SuiteFailure(f"rosbag status failed: {status.message}")
-        bags = self.tools.rosbag(command="list", since=attempt.started_at, limit=0)
-        self._record_event(attempt, "rosbag_recordings", bags)
-        recordings = (bags.data or {}).get("recordings") if isinstance(bags.data, dict) else None
-        if not bags.success or not recordings:
-            raise SuiteFailure(f"no rosbag recorded for the attempt since {attempt.started_at}: {bags.message}")
+        # Recording is automatic: the system daemon keeps one record per
+        # flight (docs/flight-data.md). The attempt must lie in a flight
+        # whose bag exists, and the mission it ran must be on that flight's
+        # timeline.
+        until = attempt.finished_at or datetime.now(timezone.utc).isoformat()
+        flights = self.tools.flight_data(command="list", since=attempt.started_at, until=until, limit=0)
+        self._record_event(attempt, "flight_data_flights", flights)
+        rows = (flights.data or {}).get("flights") if isinstance(flights.data, dict) else None
+        recorded = [row for row in rows or [] if (row.get("rosbag") or {}).get("exists")]
+        if not flights.success or not recorded:
+            raise SuiteFailure(
+                f"no flight with a rosbag overlaps the attempt {attempt.started_at} .. {until}: {flights.message}"
+            )
+        if not attempt.mission_id:
+            return
+        for row in recorded:
+            timeline = self.tools.flight_data(command="timeline", flight_id=row.get("path") or row.get("id"))
+            events = (timeline.data or {}).get("events") if isinstance(timeline.data, dict) else None
+            if any(
+                event.get("event") == "mission_started"
+                and event.get("mission_id") == attempt.mission_id
+                and _not_before(event.get("t"), attempt.started_at)
+                for event in events or []
+            ):
+                self._record_event(
+                    attempt,
+                    "flight_data_mission_started",
+                    ToolResult(True, {"flight_id": row.get("id"), "mission_id": attempt.mission_id}, timeline.message),
+                )
+                return
+        raise SuiteFailure(
+            f"no mission_started for {attempt.mission_id} in the timeline of the attempt's flights "
+            f"{[row.get('id') for row in recorded]}"
+        )
 
     def _recover_after_failure(self) -> None:
         try:
@@ -537,6 +572,7 @@ class MissionScenarioSuite:
             "failure": attempt.failure,
             "workflow_id": attempt.workflow_id,
             "environment_started_at": attempt.environment_started_at,
+            "mission_id": attempt.mission_id,
             "events": attempt.events,
         }
 

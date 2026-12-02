@@ -140,10 +140,11 @@ QGroundControl <--telemetry radio--> PX4
   no GPS and no magnetometer. Without vision the EKF dead-reckons for at most
   1 s (`EKF2_NOAID_TOUT`) before PX4's position failsafes act.
 - **Reduced graph.** Supervision runs `configuration_server`, `tf`,
-  `trajectory_generator`, `maneuver_controller`, `rosbag_recorder`,
-  `mission_executor`, `custom_operation`, `micro_ros_agent`, and the pose
-  relay. There is no payload, perception, overview provider, cable camera, or
-  mmWave node; see [the node graph](runtime-launch-and-node-graph.md).
+  `trajectory_generator`, `maneuver_controller`, `mission_executor`,
+  `custom_operation`, `micro_ros_agent`, and the pose relay. There is no
+  payload, perception, overview provider, cable camera, or mmWave node; see
+  [the node graph](runtime-launch-and-node-graph.md). The system daemon
+  records one rosbag per flight; see [Flight data](flight-data.md).
 - **Missions** (installed `iii_drone_mission` catalog, profile `opti_track`).
   All geometry is in lab (Motive) coordinates, with the origin at the cage
   centre on the floor, and is sized for the 3.4 m (x) by 3.9 m (y) by 2.6 m

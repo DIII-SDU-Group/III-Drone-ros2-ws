@@ -29,7 +29,7 @@ export III_SYSTEM_TMUX_SESSION="${III_DATASET_SYSTEM_SESSION:-iii_sim_dataset28}
 export III_SYSTEM_PROFILE=sim
 export III_MICRO_ROS_AGENT_UDP_PORT="${III_DATASET_XRCE_PORT:-18888}"
 export ROS_LOG_DIR="${ISOLATION_ROOT}/logs"
-# The daemon's runtime sessions stay out of the workspace's flight-data tree.
+# The daemon's flight records stay out of the workspace's flight-data tree.
 export III_FLIGHT_DATA_ROOT="${ISOLATION_ROOT}/flight-data"
 
 export III_SIM_TOOLS_SESSION="${III_DATASET_SIM_SESSION:-iii_sim_tools_dataset28}"
