@@ -50,7 +50,8 @@ flight-data/<profile>/<UTC date>/<UTC start>Z/       one flight
   flight.yaml       the record (below), rewritten atomically as things happen
   timeline.jsonl    append-only events, one JSON object per line, fsynced
   rosbag/           the flight's bag: metadata.yaml, *.mcap (split hourly)
-  px4/<UTC start>Z.ulg       the PX4 log(s) that end in this flight
+  px4/<UTC start>Z.ulg       the PX4 log(s) that end in this flight, named by
+                             creation (PX4's listed last-write time minus the log's span)
   logs/<node>/output.log     each III node's output during the flight
   logs/journal/runtime_api.log, logs/journal/system_daemon.log
 flight-data/<profile>/unknown/px4/<UTC start>Z.ulg   PX4 logs no flight claims
