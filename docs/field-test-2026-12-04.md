@@ -178,7 +178,8 @@ Pass: every takeover is immediate and the aircraft never moves unexpectedly.
 
 ### F4. GUI take-off and landing
 
-- [ ] From the ground: GUI take-off to 3 m, hover 10 s, GUI land.
+- [ ] From the ground: GUI take-off to 2.5 m (`MIS_TAKEOFF_ALT` in the `real`
+      baseline), hover 10 s, GUI land.
 
 Pass: a clean take-off and landing, close to the take-off point.
 
