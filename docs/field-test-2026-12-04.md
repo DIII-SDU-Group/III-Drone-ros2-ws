@@ -143,6 +143,11 @@ Record the decision and the values.
 - Before arming: `iii system status` shows `real`, booted and started, and no
   DEGRADED entity the flight needs; QGroundControl shows a valid GNSS heading
   and no estimator warning; wind at or below 5 m/s.
+- Before arming, PX4 must not still show Custom Operation: a landing commanded
+  from Custom Operation leaves it selected after the disarm, and armed on the
+  ground it spools the motors to hold a ground-level setpoint. The GUI and
+  `iii` refuse to arm then; the RC switch and QGroundControl do not, so
+  select Position or Hold first.
 - After landing: `iii flight-data pull --latest`; the pull report ends OK.
   Note the flight's id, time and battery in the [record](#record).
 - **Stop** (the pilot takes over, lands; we analyse before flying again) on:
@@ -355,7 +360,7 @@ package of 2026-12-03 evening on the Pi (new behaviour nodes: `iii deploy dev
 | `fault-powerline-not-detected` | Line detection retries (30 s hover, 24 checks) | Live line detection withheld in Reach Cable | Hover at the sensing position, 24 failed checks, mode fails, Hold there | Hold below the line, no approach; contact: no |
 | `fault-cable-yaw-unsettled` | Cable-yaw perception recovery (3 tries) | Live cable yaw never settles | 3 × (mapper reset, 30 s hover, re-detection), then the attempt fails, Hold at the sensing position | Three recoveries, then Hold; contact: no |
 | `fault-cable-landing-abort` | Aborted landing: CableTakeoff retry, gripper check, 3-attempt limit | Every landing reported accepted then aborted (no landing goal sent); gripper check never sees CLOSED | Per attempt: approach to 1.5 m below the conductor, gripper close, abort, CableTakeoff 1.5 m down (or rejected), 2 s, retry; after the third, Hold below the line | Three attempts, no climb toward the conductor, Hold; open the gripper from the GUI after; contact: no |
-| `fault-cable-takeoff-retry` | Cable take-off retry (3 tries, 0.5 s) | Leave after 20 s on the cable; first CableTakeoff rejected (no goal sent) | Push, gripper opens, first take-off rejected, retry takes off, return to the start, Hold | Clean release on the second try; contact: yes |
+| `fault-cable-takeoff-retry` | Cable take-off retry (8 tries, 0.5 s: covers the board's 1 Hz gripper status) | Leave after 20 s on the cable; first CableTakeoff rejected (no goal sent) | Push, gripper opens, first take-off rejected, retry takes off, return to the start, Hold | Clean release on the second try; contact: yes |
 
 A cable exercise whose 900 s window ends before its fault is used runs
 production behaviour (a no-contact exercise could then land): the pilot takes
