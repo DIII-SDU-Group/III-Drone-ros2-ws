@@ -29,3 +29,31 @@
       tags: [runtime]
     - role: host_health
       tags: [health]
+  post_tasks:
+    # A Wi-Fi switch deferred by network_baseline (provisioning arrived over the
+    # Wi-Fi it changes) runs last, after the restarts and host health, from a
+    # transient systemd timer that outlives this SSH session.
+    - name: Switch the network after this provisioning session
+      tags: [always]
+      when:
+        - iii_netplan_deferred | default(false) | bool
+        - not ansible_check_mode
+      block:
+        - name: Schedule the deferred netplan apply on the Pi
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/systemd-run
+              - "--unit=iii-wifi-switch-{{ ansible_facts['date_time']['epoch'] }}"
+              - --description=III deferred Wi-Fi switch after provisioning
+              - --collect
+              - "--on-active={{ iii_netplan_deferred_delay_seconds }}s"
+              - --timer-property=AccuracySec=1s
+              - /bin/sh
+              - -c
+              - "/usr/sbin/netplan apply && rm -f {{ iii_netplan_pending_marker }}"
+          changed_when: true
+
+        # `iii host provision` reads this marker line.
+        - name: Report the deferred Wi-Fi switch
+          ansible.builtin.debug:
+            msg: "III_WIFI_SWITCH_DEFERRED delay_seconds={{ iii_netplan_deferred_delay_seconds }}"

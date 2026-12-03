@@ -119,6 +119,19 @@ profiles without a stored client and without `--wifi-ssid` is refused. For
 removes it, and without either the active client stays as it is. See
 [Pi, PX4, and HIL links](deployment-hardware-roles.md).
 
+When the run changes the active Wi-Fi client while this computer reaches the Pi
+over that Wi-Fi (for example `--profile real` from the OptiTrack lab network),
+the Pi does not switch mid-run, which would cut the provisioning session. It
+finishes every task (the PX4 link, the daemon and Runtime API restarts, host
+health) and then switches about 15 s after the run. `iii host provision` says so
+in its summary and a note: connect this computer to the new network and find the
+Pi at `iii.local` or in that network's client list; the remembered fallback
+address belongs to the old network. Over the workstation USB-Ethernet link the
+switch happens during the run, as before. If a run fails after it deferred a
+switch, the next run applies it (or defers it again). Each run uses its own SSH
+connection sockets, so a connection left from an earlier or interrupted run to
+the old network is never reused.
+
 ## Vehicle gate
 
 `iii host provision` and `iii deploy dev` restart the system daemon and the

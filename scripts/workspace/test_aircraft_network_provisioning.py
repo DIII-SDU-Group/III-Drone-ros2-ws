@@ -193,7 +193,13 @@ def test_netplan_generates_a_wifi_client_beside_the_existing_links(tmp_path):
     networkd = tmp_path / "run/systemd/network"
     wifi = (networkd / "10-netplan-wlan0.network").read_text(encoding="utf-8")
     assert "Name=wlan0" in wifi
-    assert "RequiredForOnline=no" in wifi
+    # An optional link never delays network-online.target: netplan < 1.1 marks
+    # it RequiredForOnline=no, netplan >= 1.1 leaves it out of the wait-online
+    # drop-in that lists the required links.
+    wait_online = tmp_path / "run/systemd/system/systemd-networkd-wait-online.service.d/10-netplan.conf"
+    assert "RequiredForOnline=no" in wifi or (
+        wait_online.is_file() and "wlan0" not in wait_online.read_text(encoding="utf-8")
+    )
     assert "RouteMetric=50" in wifi
     usb = (networkd / "10-netplan-workstation-usb-ethernet.network").read_text(encoding="utf-8")
     assert "Address=10.42.0.15/24" in usb
@@ -206,15 +212,124 @@ def test_netplan_generates_a_wifi_client_beside_the_existing_links(tmp_path):
     assert "country=DK" in supplicant.read_text(encoding="utf-8")
 
 
+PLAYBOOKS = ("aircraft-converge.yml", "aircraft-converge-target-equivalent.yml")
+
+
+def _handlers() -> list[dict]:
+    return yaml.safe_load((NETWORK_ROLE / "handlers/main.yml").read_text(encoding="utf-8"))
+
+
+def test_wifi_switch_is_deferred_when_provisioning_arrived_over_the_wifi():
+    """Switching the Wi-Fi client mid-play over that Wi-Fi cut the provisioning
+    SSH session (2026-12-03): the remaining restarts never ran."""
+    tasks = {task["name"]: task for task in _tasks()}
+    names = list(tasks)
+    registered = {
+        "Activate this profile's Wi-Fi client": "iii_wifi_activated",
+        "Install the active Wi-Fi client": "iii_wifi_installed",
+        "Remove the active Wi-Fi client": "iii_wifi_removed",
+    }
+    changed = tasks["Note whether the active Wi-Fi client changed"]["ansible.builtin.set_fact"][
+        "iii_wifi_client_changed"
+    ]
+    for name, variable in registered.items():
+        assert tasks[name]["register"] == variable
+        assert f"{variable} is changed" in changed
+    # A switch deferred by a run that failed before scheduling it is redone.
+    assert "iii_netplan_pending.stat.exists" in changed
+
+    # The session's own address (SSH_CONNECTION, dropped by sudo) names the
+    # interface it arrived on; it is read only when the Wi-Fi client changed.
+    detect = tasks["Find the interface this provisioning session arrived on"]
+    assert detect["become"] is False
+    assert detect["check_mode"] is False
+    assert detect["changed_when"] is False
+    assert detect["when"] == "iii_wifi_client_changed | bool"
+    script = detect["ansible.builtin.shell"]
+    assert "SSH_CONNECTION" in script and "ip -o addr show to" in script
+    assert "${address##*%}" in script  # link-local IPv6 names its interface
+
+    # An undetermined interface counts as the Wi-Fi.
+    deferred = tasks["Defer the network switch when this session arrived over the Wi-Fi"][
+        "ansible.builtin.set_fact"
+    ]["iii_netplan_deferred"]
+    assert "iii_wifi_client_changed | bool" in deferred
+    assert "in ['', iii_wifi_interface]" in deferred
+
+    record = tasks["Record the deferred network switch"]
+    assert record["ansible.builtin.file"]["path"] == "{{ iii_netplan_pending_marker }}"
+    assert record["ansible.builtin.file"]["state"] == "touch"
+    assert "iii_netplan_deferred | bool" in record["when"]
+    redo = tasks["Apply a network switch left pending by an earlier run"]
+    assert redo["ansible.builtin.file"]["state"] == "absent"
+    assert redo["notify"] == "Apply III netplan"
+    assert "not (iii_netplan_deferred | bool)" in redo["when"]
+
+    assert max(names.index(name) for name in registered) < names.index(
+        "Note whether the active Wi-Fi client changed"
+    ) < names.index("Find the interface this provisioning session arrived on") < names.index(
+        "Defer the network switch when this session arrived over the Wi-Fi"
+    )
+    defaults = yaml.safe_load((NETWORK_ROLE / "defaults/main.yml").read_text(encoding="utf-8"))
+    assert defaults["iii_netplan_pending_marker"].startswith("/run/")
+    assert defaults["iii_netplan_deferred_delay_seconds"] == 15
+
+
+def test_netplan_handler_is_skipped_while_the_switch_is_deferred():
+    apply = next(handler for handler in _handlers() if handler.get("listen") == "Apply III netplan")
+    # One handler serves the PX4 Ethernet link and the Wi-Fi client: netplan
+    # applies every file at once, so a PX4 Ethernet change waits with it.
+    assert apply["name"] == "Apply host-owned PX4 Ethernet"
+    assert apply["when"] == [
+        "not ansible_check_mode",
+        "not (iii_netplan_deferred | default(false) | bool)",
+    ]
+    install_px4 = next(task for task in _tasks() if task["name"] == "Install the direct PX4 Ethernet link")
+    assert install_px4["notify"] == "Apply host-owned PX4 Ethernet"
+
+
+@pytest.mark.parametrize("playbook", PLAYBOOKS)
+def test_deferred_wifi_switch_is_scheduled_last_and_outlives_the_session(playbook):
+    play = yaml.safe_load((ANSIBLE / "playbooks" / playbook).read_text(encoding="utf-8"))[0]
+    roles = [entry["role"] for entry in play["roles"]]
+    # After the daemon/Runtime API restarts (runtime_control_plane) and host_health.
+    assert roles[-2:] == ["runtime_control_plane", "host_health"]
+    (switch,) = play["post_tasks"]
+    assert switch["tags"] == ["always"]
+    assert switch["when"] == ["iii_netplan_deferred | default(false) | bool", "not ansible_check_mode"]
+    schedule, report = switch["block"]
+    argv = schedule["ansible.builtin.command"]["argv"]
+    assert argv[0] == "/usr/bin/systemd-run"
+    assert argv[1].startswith("--unit=iii-wifi-switch-")
+    assert "--collect" in argv
+    assert "--on-active={{ iii_netplan_deferred_delay_seconds }}s" in argv
+    assert "--timer-property=AccuracySec=1s" in argv
+    assert argv[-1] == "/usr/sbin/netplan apply && rm -f {{ iii_netplan_pending_marker }}"
+    # `iii host provision` reads this line (tools/III-Drone-CLI iii/host.py).
+    assert report["ansible.builtin.debug"]["msg"] == (
+        "III_WIFI_SWITCH_DEFERRED delay_seconds={{ iii_netplan_deferred_delay_seconds }}"
+    )
+
+
+def test_both_provisioning_playbooks_end_identically():
+    plays = [
+        yaml.safe_load((ANSIBLE / "playbooks" / playbook).read_text(encoding="utf-8"))[0]
+        for playbook in PLAYBOOKS
+    ]
+    assert plays[0]["roles"] == plays[1]["roles"]
+    assert plays[0]["post_tasks"] == plays[1]["post_tasks"]
+
+
 @pytest.mark.skipif(shutil.which("ansible-playbook") is None, reason="ansible-playbook is not installed")
-def test_aircraft_playbook_passes_ansible_syntax_check():
+@pytest.mark.parametrize("playbook", PLAYBOOKS)
+def test_aircraft_playbook_passes_ansible_syntax_check(playbook):
     completed = subprocess.run(
         [
             "ansible-playbook",
             "--syntax-check",
             "-i",
             "localhost,",
-            str(ANSIBLE / "playbooks/aircraft-converge.yml"),
+            str(ANSIBLE / "playbooks" / playbook),
             "-e",
             "iii_profile=opti_track",
         ],

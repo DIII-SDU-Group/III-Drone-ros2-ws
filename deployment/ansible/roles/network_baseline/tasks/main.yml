@@ -145,6 +145,7 @@
     group: root
     mode: "0600"
   no_log: true
+  register: iii_wifi_activated
   notify: Apply III netplan
   when:
     - iii_profile in iii_wifi_slot_profiles
@@ -158,6 +159,7 @@
     group: root
     mode: "0600"
   no_log: true
+  register: iii_wifi_installed
   notify: Apply III netplan
   when:
     - iii_profile not in iii_wifi_slot_profiles
@@ -167,5 +169,84 @@
   ansible.builtin.file:
     path: /etc/netplan/85-iii-wifi.yaml
     state: absent
+  register: iii_wifi_removed
   notify: Apply III netplan
   when: iii_wifi_remove | bool
+
+# Switching the Wi-Fi client while provisioning runs over that Wi-Fi cuts the
+# provisioning SSH session: the Pi leaves the network the computer reaches it
+# on, Ansible hangs on the dead link and the remaining tasks (the PX4 link,
+# daemon and Runtime API restarts, host health) never run. Then the switch is
+# deferred: "Apply III netplan" is skipped, and the playbook's last task
+# schedules `netplan apply` on the Pi a few seconds after the session ends.
+# Over another link (the workstation USB-Ethernet link) it applies at once, as
+# before. netplan applies every file together, so a PX4 Ethernet change waits
+# with it.
+#
+# A switch deferred by a run that then failed before scheduling it leaves this
+# marker (in /run, so a reboot, which applies netplan anyway, clears it); the
+# next run applies or defers it again.
+- name: Look up a network switch left pending by an earlier run
+  ansible.builtin.stat:
+    path: "{{ iii_netplan_pending_marker }}"
+  register: iii_netplan_pending
+
+- name: Note whether the active Wi-Fi client changed
+  ansible.builtin.set_fact:
+    iii_wifi_client_changed: >-
+      {{ iii_wifi_activated is changed
+         or iii_wifi_installed is changed
+         or iii_wifi_removed is changed
+         or (iii_netplan_pending.stat.exists | default(false)) }}
+
+# sudo drops SSH_CONNECTION, so this reads it as the login user. Its third field
+# is the Pi's own address of this session; a link-local IPv6 address names its
+# interface after '%'.
+- name: Find the interface this provisioning session arrived on
+  ansible.builtin.shell: |
+    set -u
+    address=$(printf '%s\n' "${SSH_CONNECTION:-}" | awk '{print $3}')
+    case "$address" in
+      *%*) printf '%s\n' "${address##*%}"; exit 0 ;;
+      ::ffff:*.*.*.*) address=${address#::ffff:} ;;
+    esac
+    [ -n "$address" ] || exit 0
+    ip -o addr show to "$address" | awk '{sub(/@.*/, "", $2); print $2; exit}'
+  args:
+    executable: /bin/sh
+  become: false
+  register: iii_session_interface
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: iii_wifi_client_changed | bool
+
+# Conservative: an interface that cannot be determined counts as the Wi-Fi.
+- name: Defer the network switch when this session arrived over the Wi-Fi
+  ansible.builtin.set_fact:
+    iii_netplan_deferred: >-
+      {{ (iii_wifi_client_changed | bool)
+         and ((iii_session_interface.stdout | default('') | trim)
+              in ['', iii_wifi_interface]) }}
+
+- name: Record the deferred network switch
+  ansible.builtin.file:
+    path: "{{ iii_netplan_pending_marker }}"
+    state: touch
+    owner: root
+    group: root
+    mode: "0600"
+    modification_time: preserve
+    access_time: preserve
+  when:
+    - iii_netplan_deferred | bool
+    - not ansible_check_mode
+
+- name: Apply a network switch left pending by an earlier run
+  ansible.builtin.file:
+    path: "{{ iii_netplan_pending_marker }}"
+    state: absent
+  notify: Apply III netplan
+  when:
+    - not (iii_netplan_deferred | bool)
+    - iii_netplan_pending.stat.exists | default(false)

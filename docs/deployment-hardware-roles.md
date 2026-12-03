@@ -46,6 +46,15 @@ replaces the slot of the profile being provisioned. For `hil` the client is
 optional (`--wifi-ssid` sets it, `--remove-wifi` removes it). Add
 `--wifi-hidden` for a network that does not broadcast its SSID.
 
+A changed Wi-Fi client normally takes effect during provisioning (`netplan
+apply`). When the provisioning SSH session arrived on `wlan0`, or its interface
+cannot be determined, the switch is deferred instead: the play finishes, then a
+transient systemd timer (`iii-wifi-switch-<epoch>`) runs `netplan apply` about
+15 s later, so the switch outlives the session. `netplan apply` applies every
+file at once, so a PX4 Ethernet change in the same run waits with it. A marker
+(`/run/iii-netplan-pending`) makes the next run apply a switch that a failed run
+deferred but never scheduled.
+
 ## OptiTrack lab data flow
 
 ```text

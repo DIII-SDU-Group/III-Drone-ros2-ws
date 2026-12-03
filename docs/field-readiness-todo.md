@@ -185,6 +185,18 @@ mounts, gripper geometry, RC and battery values).
       and the name's host key
       ([ground-computer install guide](ground-computer-installation.md#when-iiilocal-does-not-resolve));
       verify it on the field network.
+- [x] **Provisioning across a network switch.** On 2026-12-03
+      `iii host provision --profile real --wifi-ssid SDU-GCS`, run over the
+      OptiTrack Wi-Fi, switched the Pi's Wi-Fi mid-run, cut its own SSH session
+      and hung; the rerun then hung on Ansible's SSH connection left bound to
+      the old network. Fixed the same day: a run that changes the Wi-Fi it
+      arrived on finishes every task, then the Pi switches about 15 s later
+      (the CLI names the network and how to find the Pi), and each run uses its
+      own SSH connection sockets
+      ([host provisioning](host-provisioning.md#switching-profiles)).
+      Evidence: unit tests, and the real role run over SSH against the
+      systemd target container (deferred, immediate, pending-retry and check
+      mode). The next profile switch over Wi-Fi on the Pi confirms it live.
 - [ ] **Clock without internet.** Set up chrony on the laptop as the Pi's time
       source (`iii host clock sync`), and test it with the internet off.
 - [ ] **Commands from the root `todo`:**
