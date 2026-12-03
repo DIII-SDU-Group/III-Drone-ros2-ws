@@ -45,7 +45,11 @@ is still recorded from the start, marked `clock_synchronized: false`. When
 the clock steps, its times (`started_at`, `ended_at`, every timeline time
 written before the step) move by the step and its folder is renamed to its
 true start (`flight_renamed`); the recording restarts into the renamed
-folder (`rosbag_2/`). Once chrony reports the clock synchronized the flight
+folder. If nothing ran in the flight before the step (no node started, no
+arm), the bag recorded before the step holds only a few seconds of stale-stamped
+daemon messages. It is dropped (`recording_dropped`) and the restarted
+recording takes `rosbag/`. Otherwise it is kept and the recording continues in
+`rosbag_2/`. Once chrony reports the clock synchronized the flight
 gets `clock_synchronized: true`. Bag message stamps and node log lines
 written before the step keep the stale clock (`clock_corrected_seconds` is
 the step). PX4 logs are not downloaded until the clock is trusted, since
@@ -102,7 +106,7 @@ missions: [opti-track-hover]            # catalog ids run in the flight, in orde
 custom_operations: 0
 px4_logs:                               # filled as PX4 logs are staged into px4/
   - {file: 2026-12-02_14-03-01Z.ulg, size: 16009415, state: staged}   # pending | downloading | staged
-rosbag: {directory: rosbag, size_bytes: 0, topic_count: 31, manifest: opti_track}
+rosbag: {directories: [rosbag], size_bytes: 0, topic_count: 31, manifest: opti_track}   # every bag folder (rosbag_2, ... after a recorder restart)
 clock_synchronized: true                # only on flights opened before the clock was synchronized
 clock_corrected_seconds: 4419332.2      # the clock step their times were corrected by
 clock_reference: {boot_id: 3f1c..., offset: 1796220000.123}   # to re-date them, also after a daemon restart
