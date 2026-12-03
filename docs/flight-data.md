@@ -39,6 +39,18 @@ the flight; the timeline says so.
 A daemon restart (deploy) or a power loss ends the open flight as cut off;
 the next daemon start opens a new flight.
 
+The Pi has no real-time clock: after a power cycle its clock is stale (days
+or months behind) until chrony synchronizes it. A flight opened before that
+is still recorded from the start, marked `clock_synchronized: false`. When
+the clock steps, its times (`started_at`, `ended_at`, every timeline time
+written before the step) move by the step and its folder is renamed to its
+true start (`flight_renamed`); the recording restarts into the renamed
+folder (`rosbag_2/`). Once chrony reports the clock synchronized the flight
+gets `clock_synchronized: true`. Bag message stamps and node log lines
+written before the step keep the stale clock (`clock_corrected_seconds` is
+the step). PX4 logs are not downloaded until the clock is trusted, since
+they are matched to flights by time.
+
 ## Storage
 
 The tree is the same on the runtime host (`/home/iii/ws/flight-data`) and on
@@ -86,6 +98,8 @@ custom_operations: 0
 px4_logs:                               # filled as PX4 logs are staged into px4/
   - {file: 2026-12-02_14-03-01Z.ulg, size: 16009415, state: staged}   # pending | downloading | staged
 rosbag: {directory: rosbag, size_bytes: 0, topic_count: 31, manifest: opti_track}
+clock_synchronized: true                # only on flights opened before the clock was synchronized
+clock_corrected_seconds: 4419332.2      # the clock step their times were corrected by
 ```
 
 ### timeline.jsonl
@@ -107,6 +121,8 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `recording_started`, `recording_stopped` | `bag`, (`error`) |
 | `px4_log_download_started`, `px4_log_staged`, `px4_log_download_failed` | `file`, `size`, (`error`) |
 | `flight_closed` | `reason` |
+| `clock_unsynchronized`, `clock_synchronized` | `detail`, (`corrected_seconds`) |
+| `flight_renamed` | `previous_id` |
 | `error` | `detail` |
 
 The CLI and the GUI build the flight's segments from it: ground before the
@@ -151,7 +167,8 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   three attempts, the flight's timeline gets an `error` and the back-fill
   takes it. On `real` and
   `opti_track` it downloads only while disarmed and with the link nodes
-  stopped; on `sim` and `hil` whenever disarmed. Downloads go to `.part`
+  stopped; on `sim` and `hil` whenever disarmed; on every profile only once
+  the onboard clock is trusted (`waiting_for_clock`). Downloads go to `.part`
   files renamed when complete and checked against PX4's size; arming
   cancels a download (it resumes after the next cut).
 - **Refusals.** While the newest log downloads, the daemon refuses `boot`,
@@ -172,7 +189,7 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   `metadata.yaml` (`ros2 bag reindex`), and deletes stale `.part` downloads.
 
 The daemon's status (`flight_data` in its status reply) carries the open
-flight, the recording, the PX4 link, the PX4 log download, the auto stop and
+flight, the last closed flight (`last_flight`), the recording, the PX4 link, the PX4 log download, the auto stop and
 the storage; the Runtime API and the CLI read it from there.
 
 ## The PX4 link
@@ -192,8 +209,9 @@ iii --runtime-target opti_track --host iii.local flight-data pull --latest
 
 `iii flight-data`:
 
-- `status`: the open flight, recording, PX4 link, PX4 log download (file,
-  progress, time left, back-fill left), auto stop, storage.
+- `status`: the open flight, the last closed flight (right after a cut the
+  open flight is the new, empty one), recording, PX4 link, PX4 log download
+  (file, progress, time left, back-fill left), auto stop, storage.
 - `list`: one line per flight: start, length, flown or not, airborne time,
   missions, PX4 logs (staged or still downloading), size, here or not.
 - `info <flight>`: the record and its timeline as segments.
