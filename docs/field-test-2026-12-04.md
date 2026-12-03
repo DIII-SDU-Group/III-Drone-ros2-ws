@@ -1,9 +1,16 @@
 # Field Test 2026-12-04
 
-The first outdoor day. It holds the on-site checks moved here from the
-[field readiness to-do](field-readiness-todo.md) on 2026-12-03, then the manual
-shake-down flight (to-do C7). The stack is not in control of any flight today.
-An RC safety pilot flies every flight.
+The first outdoor day, at a site with a power line where a cable landing is
+allowed. It holds the on-site checks moved here from the
+[field readiness to-do](field-readiness-todo.md) on 2026-12-03 and the flight
+plan: a ladder of flights, each flown only when the one before it passed. The
+power-line flights are gated (section 4); a cable landing happens only if every
+gate is met.
+
+Crew: an RC safety pilot (kill switch, mode switch, takes over at any time) and
+an operator (GUI and CLI, records the results). Packs are recharged on site, so
+the day is limited by time, not batteries. Wind limit: 5 m/s for every flight;
+lower for a cable landing (gate L4).
 
 Record every value in the [record](#record) table as it is measured, with its
 evidence (photo, QGroundControl screenshot, or flight log name). After the day,
@@ -101,37 +108,172 @@ Record the decision and the values.
 ### 2.4 Before the first arming
 
 - [ ] Props off: the kill switch stops the motors, and the mode switch selects
-      Position, Hold and Mission. Do not use the Mission position today: it
-      starts the selected mission (III Mission).
+      Position, Hold and Mission. The Mission position starts the selected
+      mission (III Mission) once armed: use it only in F5.
 - [ ] QGroundControl shows the battery voltage and remaining charge.
 - [ ] Transmitter off with props off: QGroundControl reports the RC loss. The
       RC-loss action stays none (`NAV_RCL_ACT 0`), decided 2026-12-03.
 
-## 3. Manual shake-down flight (to-do C7)
+## 3. Flight ladder
 
-The aim is to see whether the glitches seen in the OptiTrack cage came from
-wall or ground effect there. The pilot flies Position mode throughout.
+### Rules for every flight
+
+- Before arming: `iii system status` shows `real`, booted and started, and no
+  DEGRADED entity the flight needs; QGroundControl shows a valid GNSS heading
+  and no estimator warning; wind at or below 5 m/s.
+- After landing: `iii flight-data pull --latest`; the pull report ends OK.
+  Note the flight's id, time and battery in the [record](#record).
+- **Stop** (the pilot takes over, lands; we analyse before flying again) on:
+  an estimator warning or heading jump, oscillation or lasting motor
+  saturation, a lost GUI or telemetry link, wind above the limit, a
+  low-battery warning, or any surprise.
+- The pilot may take over at any time; that ends the flight's test, not the
+  day.
+
+### F1. Manual shake-down (to-do C7)
+
+Pilot, Position mode; the stack only records. The aim is to see whether the
+glitches seen in the OptiTrack cage came from wall or ground effect there.
 
 - [ ] Take off and hover clear of ground effect (2 m or more) for about 30 s.
 - [ ] Gentle translations forward, back, left and right.
 - [ ] Yaw turns of 90° each way.
 - [ ] A climb to a few metres higher and back.
 - [ ] One hover near the ground (about 0.5 m) for comparison with the lab.
-- [ ] Land, disarm, and note the flight's time and battery.
+- [ ] Land, disarm.
 
-Land at once on persistent motor saturation, an oscillation, a heading jump, an
-estimator warning, or a low-battery warning. Keep the flights short.
+Pass: no lasting motor saturation, a steady heading, hover thrust close to
+0.80, and a pull report that ends OK. Afterwards, compare the logs against the
+lab flights: motor-pair balance and saturation, yaw torque, vibration, hover
+thrust (`hover_thrust_estimate` against 0.80) and tracking errors. Fix any
+mechanical issue and fly F1 again until the logs are clean.
 
-After each flight, pull it when the network allows:
+### F2. GUI custom operations
 
-```bash
-iii flight-data pull --latest
-```
+The pilot takes off and hovers at about 3 m in Position; the operator then
+runs, one at a time, from the GUI:
 
-Afterwards, compare the logs against the lab flights: motor-pair balance and
-saturation, yaw torque, vibration, hover thrust (`hover_thrust_estimate`
-against 0.80) and tracking errors. Fix any mechanical issue and fly again until
-the logs are clean (to-do C7).
+- [ ] Hover.
+- [ ] Fly to position, frame `drone`: x +1 m, then x −1 m.
+- [ ] Fly to position, frame `world`: a point 2 m from the current position at
+      3 m height.
+- [ ] A yaw step of 90°.
+- [ ] Hold.
+- [ ] Land from the GUI.
+
+Pass: every operation ends where it was commanded (within about 0.3 m), and
+the GUI's position and heading match what the pilot sees.
+
+### F3. Takeover
+
+From an F2-style hover under a custom operation:
+
+- [ ] The pilot moves a stick: control returns to the pilot at once.
+- [ ] Again, with the mode switch (Position).
+- [ ] Global Hold from the GUI: the aircraft holds.
+- [ ] Close the browser during an operation: the lease expires and the
+      aircraft holds.
+
+Pass: every takeover is immediate and the aircraft never moves unexpectedly.
+
+### F4. GUI take-off and landing
+
+- [ ] From the ground: GUI take-off to 3 m, hover 10 s, GUI land.
+
+Pass: a clean take-off and landing, close to the take-off point.
+
+### F5. `field-hover`
+
+Select it on the ground: `iii mission select field-hover`.
+
+- [ ] Started from the GUI while hovering at about 3 m; end it with Hold.
+- [ ] Started with the RC switch's Mission position while hovering; end it
+      with Hold.
+
+Pass: it holds about 3 m above the take-off point in both cases, and Hold
+ends it at once.
+
+### F6. `field-maneuvers`
+
+- [ ] Started from the GUI while hovering.
+
+Pass: each target reached, all within 2.5 m of the origin, without overshoot.
+
+### F7. `field-cycle`
+
+- [ ] Started on the ground from the GUI: take-off to 3 m, hover; send Proceed;
+      the 2 m shuttle; landing at the take-off point.
+- [ ] Again without Proceed: it lands after 60 s, skipping the shuttle.
+
+### F8. `field-mode-loop`
+
+- [ ] Several laps; end it once from the GUI.
+- [ ] Again; end it once by the pilot (stick or mode switch).
+
+Pass: clean hand-overs between the modes and back to the pilot.
+
+### F9. Endurance
+
+- [ ] One hover (pilot or `field-hover`) until PX4's low-battery warning.
+
+Record: the flight time per pack, the level at which the warning came, and
+PX4's battery voltage against the charger/gripper's reading.
+
+## 4. Power line (gated)
+
+Each stage only after the one before it passed. The stack is in control only
+where stated.
+
+### P1. Perception pass (pilot)
+
+- [ ] Before flying, with live visualization (`iii viz start perception` on
+      the Pi, `iii viz open perception` on the laptop): radar points and the
+      camera image plausible. Stop forwarding before take-off.
+- [ ] The pilot flies a slow pass along and below the line, at the
+      clearance the operator states (at least 2 m below the lowest
+      conductor), and holds a hover below it for 30 s.
+
+Pass (from the pulled bag): the radar sees the conductors at the expected
+range, the camera's line direction follows the line, and the power-line map
+places the conductors where they are.
+
+### P2. Overview, pylon capture and activation (stack, no contact)
+
+- [ ] The inspection mission's manual overview capture and pylon capture.
+- [ ] Activation geometry from the GUI: a start from a valid position is
+      accepted; one from an invalid position (outside the corridor, too
+      close) is refused with its reason.
+- [ ] An approach to hover below the target conductor at a safe distance,
+      then the pilot takes over.
+
+Pass: captures complete, the accepted and refused starts match the geometry,
+and the approach ends below the conductor where planned.
+
+### P3. Cable landing and take-off (only when every gate holds)
+
+Gates, all required:
+
+- [ ] L1: the `real` parameter review (to-do C2) is done, including the
+      V-gate, the landing margins and the mapper gates.
+- [ ] L2: the radar and gripper transforms are measured on the aircraft and set.
+- [ ] L3: the cable landing and take-off are re-qualified in SIM with the
+      gripper status at 1 Hz, and the `real` cable take-off runs the
+      qualified controller (to-do C1, C2).
+- [ ] L4: wind below the landing's qualified limit (the SIM soaks aborted at
+      1.75 m/s; confirm the limit before the day).
+- [ ] L5: P1 and P2 passed today.
+
+Then:
+
+- [ ] One cable landing; the gripper closes on the conductor (status CLOSED);
+      the stack holds on the cable.
+- [ ] Charger reading while on the cable.
+- [ ] Cable take-off (Leave cable): the release and the climb clear of the
+      line.
+
+Stop at once and let the pilot take over on any oscillation under the line,
+a perception estimate that jumps, or the gripper not reporting CLOSED within
+the expected time (up to about 1 s at the board's 1 Hz status).
 
 ## Record
 
@@ -146,3 +288,6 @@ the logs are clean (to-do C7).
 | Flights flown (time, battery, log names) |  |  |
 | Hover thrust outdoors |  |  |
 | Observations from the shake-down |  |  |
+| F2–F8 results (pass/stop, flight ids) |  |  |
+| Endurance: flight time per pack, low-battery level |  |  |
+| P1–P3 results (pass/stop, flight ids) |  |  |
