@@ -49,7 +49,12 @@ folder (`rosbag_2/`). Once chrony reports the clock synchronized the flight
 gets `clock_synchronized: true`. Bag message stamps and node log lines
 written before the step keep the stale clock (`clock_corrected_seconds` is
 the step). PX4 logs are not downloaded until the clock is trusted, since
-they are matched to flights by time.
+they are matched to flights by time. Each such flight keeps its
+`clock_reference` (the boot id, wall minus monotonic time), so a daemon
+restarted before the clock synchronizes re-dates the flights the previous
+one left, the cut-off one included. A flight of an earlier boot (power lost
+before synchronization) keeps `clock_synchronized: false` and its stale
+name: its monotonic reference is gone.
 
 ## Storage
 
@@ -100,6 +105,7 @@ px4_logs:                               # filled as PX4 logs are staged into px4
 rosbag: {directory: rosbag, size_bytes: 0, topic_count: 31, manifest: opti_track}
 clock_synchronized: true                # only on flights opened before the clock was synchronized
 clock_corrected_seconds: 4419332.2      # the clock step their times were corrected by
+clock_reference: {boot_id: 3f1c..., offset: 1796220000.123}   # to re-date them, also after a daemon restart
 ```
 
 ### timeline.jsonl
