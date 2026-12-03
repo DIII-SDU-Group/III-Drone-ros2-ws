@@ -42,7 +42,7 @@ src/BehaviorTree.ROS2 c72596242684ed6f03796665908d337269afb4b3
 src/III-Drone-Configuration aae8fc97077034f84e870935fdc8384099dd2804
 src/III-Drone-Contracts eb35b2bbd3828a2f313bf977839143099c8d0559
 src/III-Drone-Core bce73a458e4de3b4cd4ad0a41ec308f8b7f6efb8
-src/III-Drone-GC 3b0868e08ee02f12fd055dc2163ff94926c873ed
+src/III-Drone-GC 01b7ad8ce9e897d2c2713fc2848e554d4e5dfa36
 src/III-Drone-Interfaces 5d460bd829032a1765ffdf67e8e7c870e1db20bc
 src/III-Drone-Mission 15d8359b47db106c899989295d8e322d248fe056
 src/III-Drone-Runtime de973b4e28d5071c17c1978107d8b560aa9164d5
@@ -56,4 +56,4 @@ src/micro-ROS-Agent 52abdf5a9897637b2539cb1c239e1ec4fa92e01c
 src/micro_ros_msgs e65ab21bd0733ebff2af6317d573cc584efa5893
 src/px4-ros2-interface-lib 809e422bfd088a6f5a30105eb36eb2e4cf52c02a
 src/px4_msgs 5e0e33cc6f192c1ad10548ffb25473fb618b9858
-tools/III-Drone-CLI fa5c91581189b49c849614aa330800ed71683447
+tools/III-Drone-CLI b53c1aed0d8e470605f3c182b6727883b048512a

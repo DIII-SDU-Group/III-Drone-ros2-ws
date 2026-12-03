@@ -126,6 +126,32 @@ flight controller over the telemetry radio connected to the ground computer,
 not through the Pi. The [OptiTrack lab session checklist](opti-track-lab-session-checklist.md)
 has the flight procedure.
 
+### When `iii.local` does not resolve
+
+mDNS does not always answer right after the Pi boots; in the lab the access
+point was seen dropping multicast toward the ground computer while the Pi was
+reachable. Every command that reaches the Pi by a `.local` name over SSH,
+rsync, Ansible or its Runtime API (`iii deploy dev|status|missions`,
+`iii host inspect|provision|clock sync`, `iii px4 inspect|param-baseline`,
+`iii opti-track calibrate` and routed `--runtime-target` commands) therefore
+remembers the IPv4 address the name resolves to. When the name does not
+resolve, the command retries once after a short pause and then uses the
+remembered address, printing one line:
+
+```text
+Note: iii.local did not resolve; using 192.168.10.71, its last known address.
+```
+
+SSH host-key checking stays strict: SSH connects to that address with
+`HostKeyAlias=iii.local`, so the Pi must present the key already known for
+`iii.local`; no `known_hosts` entry for the bare address is needed. Without a
+remembered address the command is refused (`III_HOST_UNRESOLVED`); retry with
+`iii host inspect --host iii.local` once the Pi answers, or pass the Pi's IPv4
+address with `--host` (find it with the router or `nmap -p 22 <subnet>`; SSH
+then checks the key recorded for that address). `iii flight-data` commands do
+not use the fallback yet; pass the address with `--host` there. The record is
+described in [Local Operation Records](local-record-registry.md).
+
 When logged into the devcontainer or Pi, source its local `setup/` runtime
 profile and run `iii` directly; there is no SSH hop from the runtime host to
 itself. `iii-dev` remains the workstation helper for SIM/HIL orchestration,

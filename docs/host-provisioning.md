@@ -8,8 +8,11 @@ The Raspberry Pi is provisioned as a normal editable development host.
    computer's SSH key, grants passwordless sudo, and assigns `10.42.0.15` as a
    workstation-link fallback. The USB Ethernet adapter also accepts DHCP, so a
    router or DHCP-serving workstation can assign its normal LAN address.
-2. Connect with `iii@iii.local` when name resolution is available. The static
-   `iii@10.42.0.15` link remains a recovery option when it is not; a DHCP lease
+2. Connect with `iii@iii.local` when name resolution is available. The `iii`
+   commands remember the address `iii.local` last resolved to and use it, with
+   a note, when mDNS does not answer (see
+   [When `iii.local` does not resolve](ground-computer-installation.md#when-iiilocal-does-not-resolve)).
+   The static `iii@10.42.0.15` link remains a recovery option; a DHCP lease
    also works on a routed LAN. A directly connected workstation must either
    provide DHCP or assign itself `10.42.0.1/24`.
 3. From this workspace, run:

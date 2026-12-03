@@ -24,6 +24,17 @@ The ground-control companion mirrors the aircraft's configuration journals into
 keeps its own status and mirror cursor under `$XDG_STATE_HOME/iii/gc`, by
 default `~/.local/state/iii/gc`.
 
+The CLI also remembers the IPv4 address each `.local` aircraft name last
+resolved to, so that a command can fall back to it when mDNS does not answer
+(see [When `iii.local` does not resolve](ground-computer-installation.md#when-iiilocal-does-not-resolve)).
+It keeps them in `host-addresses.json` (schema `iii.host-addresses/v1`) in the
+first of `$III_HOST_ADDRESS_RECORD` (the file itself),
+`$III_REGISTRY_ROOT/host-addresses.json`, and
+`$XDG_STATE_HOME/iii/host-addresses.json` or
+`~/.local/state/iii/host-addresses.json`. It does not depend on a sourced
+workspace shell, so the installed `iii` and a workspace shell share it.
+Deleting it only removes the fallback until the name resolves again.
+
 ## Retention
 
 Nothing prunes operation records automatically. Delete a record directory only

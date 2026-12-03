@@ -173,8 +173,11 @@ mounts, gripper geometry, RC and battery values).
       outdoors (Wi-Fi slot for `real`, or the field router), and how `iii.local`
       or the address is found there. Provision it, and test it before leaving.
       In the lab mDNS sometimes failed to resolve `iii.local` right after the
-      Pi booted (2026-11-02, 11-30, 12-01): document the fallback (the IP
-      address, or `iii host inspect`), or make the CLI fall back on its own.
+      Pi booted (2026-11-02, 11-30, 12-01). Since 2026-12-03 the CLI falls
+      back on its own to the address `iii.local` last resolved to, with a note
+      and the name's host key
+      ([ground-computer install guide](ground-computer-installation.md#when-iiilocal-does-not-resolve));
+      verify it on the field network.
 - [ ] **Clock without internet.** Set up chrony on the laptop as the Pi's time
       source (`iii host clock sync`), and test it with the internet off.
 - [ ] **Commands from the root `todo`:**
