@@ -79,10 +79,13 @@ Pi: stack domain (ROS_DOMAIN_ID, 42)     viz domain (III_VIZ_DOMAIN_ID, 43)     
 ## Live view before a flight
 
 Firewall: the laptop must accept UDP from the Pi on the visualization
-domain's ports (DDS domain 43 = UDP 18150–18399). With ufw active, RViz lists
-the topics but receives no data until this is allowed, once per network:
+domain's ports. Fast DDS uses UDP `7400 + 250 × domain` to `+249`, so
+domain 43 = UDP 18150–18399. With ufw active, RViz lists the topics but
+receives no data until this is allowed, once per network:
 `sudo ufw allow proto udp from <network>/24 to any port 18150:18399 comment 'iii viz domain 43'`
 (2026-12-03: added for the ground station hotspot, 192.168.0.0/24).
+`iii viz open` detects this case and prints the rule for the current
+network (step 3). It never changes the firewall: run the rule yourself.
 
 Prerequisites: the laptop is on the Pi's Wi-Fi, the system is booted on the
 Pi (`iii system boot`), the devcontainer runs on the laptop
@@ -126,6 +129,25 @@ on the field laptop.
    opening a window, that the container can open the laptop's X display. It
    refuses with `III_VIZ_DISPLAY_UNAVAILABLE` or `III_VIZ_NO_DISPLAY` when it
    cannot.
+
+   After RViz starts, the command checks that data arrives. In the
+   devcontainer, in the same domain and with the same unicast peer, it
+   subscribes to the profile's topics with their QoS and waits up to 10 s
+   (`--check-timeout`) for one message, usually the latched `/tf_static`.
+   RViz stays open whatever the result. `--no-check` skips the check.
+
+   | result | code | meaning and what to do |
+   | --- | --- | --- |
+   | OK | `III_VIZ_OPENED` | `Data check: messages arrive in domain 43 (...)`. |
+   | warning (exit 10) | `III_VIZ_NO_DATA` | The profile's topics are discovered but no message arrives: inbound UDP from the Pi is likely blocked on the laptop. `Next:` prints the ufw rule for the visualization domain's port block and the laptop's network on the interface that reaches the Pi, for example `sudo ufw allow proto udp from 192.168.0.0/24 to any port 18150:18399 comment 'iii viz domain 43'`. Run it yourself, then `iii viz open` again. If ufw is not active (`systemctl is-active ufw` and `ENABLED=yes` in `/etc/ufw/ufw.conf`, both read without root), the warning says so and points at other firewalls and at the stack on the Pi (`iii system status`). |
+   | warning (exit 10) | `III_VIZ_NOTHING_DISCOVERED` | No topic of the profile is discovered: forwarding is off on the Pi (`iii viz start <profile>`), the laptop is not on the Pi's network, the peer address is wrong (`--peer`), or the Pi's visualization domain differs (`III_VIZ_DOMAIN_ID`, `iii viz status`). With ufw active, the ufw rule is offered as well. |
+   | warning (exit 10) | `III_VIZ_CHECK_FAILED` | The check itself did not run (for example ROS in the devcontainer). RViz is open; the data path is unknown. |
+
+   `--json` keeps the check in `payload.data_check`: `status` (`data`,
+   `no_data`, `nothing_discovered`, `check_failed`, `skipped`),
+   `discovered`, `received`, `domain`, `port_range`, `peer`, `network`,
+   `ufw_enabled` and `firewall_command`; the ufw rule is also the first
+   `next_actions` entry, as an argument list.
 
    Success: the TF frames appear and the profile's displays show `OK`. For
    other messages:
@@ -195,6 +217,11 @@ iii viz play flight-data/real/2026-12-04/2026-12-04_10-12-40Z/rosbag_2 --profile
   - `test_visualization_bridge.py`: a stand-in stack in one domain and the
     bridge with the perception profile. Only the profile's topics arrive,
     rate-limited.
-  - CLI `test_viz.py`: routing, refusals and RViz launch commands, plus
-    `viz play` of a generated two-folder MCAP flight in the devcontainer.
+  - CLI `test_viz.py`: routing, refusals and RViz launch commands, the
+    data check's decisions and the Fast DDS port block, plus `viz play` of
+    a generated two-folder MCAP flight and the data check against a
+    stand-in publisher (latched data, a silent publisher, none) in the
+    devcontainer. Run it on the laptop (`python3 -m pytest
+    tools/III-Drone-CLI/test/test_viz.py`): the devcontainer tests use
+    `docker exec` and skip inside the container.
   - `deployment/tests/test_developer_host.py`: the provisioning settings.
