@@ -118,6 +118,11 @@ Record the decision and the values.
 
 ### Rules for every flight
 
+- Every autonomous test is a registered mission: select it on the ground
+  (`iii mission select <id>`), start it from the GUI or the RC switch's
+  Mission position, end it with Hold. The operator-driven tests (F2–F4) use
+  GUI custom operations.
+
 - Before arming: `iii system status` shows `real`, booted and started, and no
   DEGRADED entity the flight needs; QGroundControl shows a valid GNSS heading
   and no estimator warning; wind at or below 5 m/s.
@@ -276,6 +281,40 @@ Stop at once and let the pilot take over on any oscillation under the line,
 a perception estimate that jumps, or the gripper not reporting CLOSED within
 the expected time (up to about 1 s at the board's 1 Hz status).
 
+### P4. Fallback exercises (fault-injection missions)
+
+One dedicated mission per fallback path of the inspection mission. Each
+injects the fault that triggers its fallback (software only, bounded in time,
+cleared by Hold or the end of the mission) and checks that the mission takes
+the fallback and ends in its designed safe state. The missions, their
+injected faults and pass criteria are listed in the
+[fault-injection catalogue](#fault-injection-catalogue). Same gates as P3 for
+every exercise that lands on the cable.
+
+- [ ] Each exercise once; the pilot takes over on anything outside the
+      expected fallback.
+
+### P5. Full inspection mission (the main test)
+
+`inspection-production`, started from the GUI at the inspection start. It
+repeats the inspection path until a recharge is due, lands on the cable,
+charges, leaves and resumes.
+
+- [ ] As many laps and as many recharge cycles (land, charge, leave, resume)
+      as the day allows, across several packs; also once with a manual
+      recharge request (Recharge now) and with Stay/Leave cable.
+
+Record per run: laps, recharge cycles, aborts and retries (with reasons),
+time on the cable, and the flight ids.
+
+### Fault-injection catalogue
+
+To be filled from the implemented missions: mission id, fallback path,
+injected fault, expected behaviour, pass criteria.
+
+| Mission | Fallback path | Injected fault | Expected behaviour | Pass |
+| --- | --- | --- | --- | --- |
+
 ## Record
 
 | Item | Value | Evidence |
@@ -292,3 +331,5 @@ the expected time (up to about 1 s at the board's 1 Hz status).
 | F2–F8 results (pass/stop, flight ids) |  |  |
 | Endurance: flight time per pack, low-battery level |  |  |
 | P1–P3 results (pass/stop, flight ids) |  |  |
+| P4 fallback exercises (pass/stop per mission) |  |  |
+| P5 inspection: laps, recharge cycles, aborts, flight ids |  |  |
