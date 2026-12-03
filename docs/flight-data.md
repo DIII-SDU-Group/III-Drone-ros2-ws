@@ -190,9 +190,17 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   (default 15 GB); never the open flight. Both come from the environment
   (`/etc/iii/runtime.env` on the Pi, rendered by `iii host provision`;
   `setup/paths.bash` for the devcontainer).
-- **Power loss.** Everything is written as it happens. At the next start the
-  daemon closes the previous open flight as cut off, reindexes a bag without
-  `metadata.yaml` (`ros2 bag reindex`), and deletes stale `.part` downloads.
+- **Power loss.** The Pi is powered off at the battery, so everything is
+  written as it happens and fsynced: the active bag every 5 s and a stopped
+  bag (its `metadata.yaml` included) at once, and a downloaded PX4 log before
+  it is renamed into place and noted as staged. Without the fsync, ext4 keeps
+  a rename across a power loss but not the file's data, which leaves an empty
+  file. At the next start the daemon closes the previous open flight as cut
+  off. It reindexes (`ros2 bag reindex`) any flight's bag that has recorded
+  data but no `metadata.yaml`, or an empty one, and deletes stale `.part`
+  downloads. A staged PX4 log whose file differs from the size the ledger
+  noted is deleted and downloaded again from PX4 (`px4_log_torn` in the
+  flight's timeline).
 
 The daemon's status (`flight_data` in its status reply) carries the open
 flight, the last closed flight (`last_flight`), the recording, the PX4 link, the PX4 log download, the auto stop and
