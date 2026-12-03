@@ -175,7 +175,10 @@ Recursive/nested third-party submodules (for example under `PX4-Autopilot` and `
 
 Runtime expects environment variables and config layout from `setup/paths.bash`, especially:
 - `CONFIG_BASE_DIR`
-- `NODE_MANAGEMENT_CONFIG_DIR`
+
+Wrapped-process files (`node_management_config/*.yaml`) are read from the
+installed `iii_drone_supervision` share only and re-read on every start of the
+managed process (`docs/supervision-and-process-management.md`).
 
 Mission specifications and behavior trees are installed, content-addressed
 `iii_drone_mission` catalog assets. Runtime APIs use catalog IDs only and must not

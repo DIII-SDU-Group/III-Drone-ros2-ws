@@ -13,7 +13,6 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 export GZ_PARTITION="${III_DATASET_GZ_PARTITION:-iii_dataset_28topics_20260813}"
 export GZ_IP=127.0.0.1
 export CONFIG_BASE_DIR="${ISOLATION_ROOT}/config"
-export NODE_MANAGEMENT_CONFIG_DIR="${WORKSPACE_ROOT}/src/III-Drone-Supervision/node_management_config"
 export III_SYSTEM_RUNTIME_DIR="${ISOLATION_ROOT}/system"
 export III_SYSTEM_DAEMON_SOCKET="${III_SYSTEM_RUNTIME_DIR}/system_manager.sock"
 export III_SYSTEM_DAEMON_LOG="${III_SYSTEM_RUNTIME_DIR}/system_manager.log"

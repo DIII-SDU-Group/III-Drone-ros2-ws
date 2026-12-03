@@ -1,7 +1,8 @@
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 WORKSPACE_DIR="$(dirname "$SCRIPT_DIR")"
 
-export NODE_MANAGEMENT_CONFIG_DIR="$WORKSPACE_DIR/src/III-Drone-Supervision/node_management_config"
+# Wrapped-process (node_management_config) files are read from the installed
+# iii_drone_supervision share only (docs/supervision-and-process-management.md).
 export CONFIG_BASE_DIR="$WORKSPACE_DIR/.config"
 export SIMULATION_CONFIG_DIR="$WORKSPACE_DIR/tools/simulation"
 export III_SYSTEM_RUNTIME_DIR="$WORKSPACE_DIR/runtime"

@@ -112,6 +112,46 @@ Each config contains:
 - monitor command definitions (typically topic checks)
 - monitor/start timeout periods
 
+#### Which file is read
+
+The installed copy is the one authoritative file on every host:
+
+```text
+<install>/share/iii_drone_supervision/node_management_config/<name>.yaml
+```
+
+`system_spec.py` (`resolve_node_management_config`) passes this path to the
+wrapper; the source tree and the former `NODE_MANAGEMENT_CONFIG_DIR` variable
+are not consulted. On the Pi, `iii deploy dev --build` installs a copy, so an
+edit on the Pi belongs in `/home/iii/ws/install/share/...` (and in `src/` on the
+workstation, or the next deploy overwrites it). In a `--symlink-install`
+development build the installed file is a symlink to
+`src/III-Drone-Supervision/node_management_config/`, so a source edit is live
+there; a new file needs `colcon build` to be installed.
+
+#### When it is read
+
+The wrapper reads the file when its process is launched (`iii system boot`)
+and again before every start of the managed process, that is on every
+activation:
+
+- warm restart (`iii system restart --select-nodes <entity>`: deactivate ->
+  activate) and cold restart (`... --cold`: cleanup -> configure -> activate,
+  with a wrapper respawn) both start the process from the file as it is now;
+- `${...}` is expanded again in the wrapper's environment, which is fixed when
+  the wrapper is launched;
+- each start logs `Using process management configuration '<file>':
+  command='<expanded command>'`, and, when the command differs from the
+  previous load, `Process management command changed since the previous load:
+  previous='...', current='...'` (other changed fields are listed by name);
+- a file that no longer loads, or that changes `node_name`/`node_namespace`
+  (the supervisor addresses the wrapper by the identity in `system_spec.py`),
+  fails the activation with an error naming the file instead of starting the
+  previous command;
+- a running process keeps the configuration it was started with until it is
+  stopped; a changed monitor rebuilds the monitor subscriptions at the next
+  start.
+
 These wrappers are useful where:
 
 - the wrapped executable is not lifecycle-native
