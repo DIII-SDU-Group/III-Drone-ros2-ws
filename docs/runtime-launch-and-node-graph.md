@@ -128,6 +128,47 @@ parameters (III-Drone-Configuration) belong to those packages; see
 [OptiTrack lab readiness](opti-track-lab-readiness.md) for the data flow and the
 lab facts.
 
+### 2.6 Optional capability entities and degraded starts
+
+Payload, perception, sensor, and overview entities are **optional**: each
+provides a mission capability (`capability` in `system_spec.py`):
+
+| Capability | `sim` | `real` | `hil` |
+| --- | --- | --- | --- |
+| `payload` | `charger_gripper` (simulated) | `charger_gripper` | none onboard (the workstation simulates it) |
+| `perception` | `sim_assets`, `hough_transformer`, `pl_dir_computer`, `pl_mapper` | `cable_camera`, `mmwave`, `hough_transformer`, `pl_dir_computer`, `pl_mapper` | `hough_transformer`, `pl_dir_computer`, `pl_mapper` |
+| `overview` | `powerline_overview_provider`, `pylon_overview_provider` | same | same |
+
+The control graph depends on none of them: `maneuver_controller` needs only
+`trajectory_generator` and `tf`, `mission_executor` only `maneuver_controller`
+(and `micro_ros_agent: ready`), and `custom_operation` activates through the
+executor. A required entity may not depend on an optional one; the
+specification refuses such a graph.
+
+When an optional entity fails to configure or activate (a missing camera, a
+radar or charger/gripper serial port that does not open, a transition that does
+not answer within 30 s, a process that never offers its lifecycle services),
+`iii system start` continues without it and without the optional entities that
+depend on it, and still succeeds. The system is then **degraded**:
+
+- `iii system status` (and the start summary) lists each degraded entity with
+  its capability and reason, for example
+  `cable_camera (perception): activate failed: the node returned FAILURE or
+  ERROR (its log has the cause)` or
+  `pl_mapper (perception): not started: needs mmwave, which did not come up`;
+- `/supervision/system_health` stays `system_active` but reports
+  `SYSTEM_STATE_DEGRADED` with one reason per entity, so the Runtime keeps
+  missions, custom operations, and III Mission available;
+- the mission executor watches the optional nodes' lifecycle states and
+  refuses only the missions that declare the missing capability, with the
+  reason (see [Mission and behavior layer](mission-and-behavior-layer.md),
+  "Mission capabilities"). The field flight-basics missions need none.
+
+A later `iii system start` (for example after plugging the camera in) retries
+the degraded entities and clears them once they come up. A failing control
+entity still fails the start as before. In `sim` everything comes up, so no
+mission is refused; `opti_track` runs no optional entity.
+
 ## 3. Node Categories
 
 ### 3.1 Core Perception Nodes
@@ -207,7 +248,8 @@ lifecycle services and timers, from its wait set
 executor requests the rebuild that restores the group directly after every
 mutually exclusive callback. Use it for new multi-threaded III executables.
 
-`mission_executor` is gated by `micro_ros_agent: ready`. The micro-ROS agent service may be alive while PX4 is absent; readiness follows configured FMU topic heartbeats. This supports starting the III system before PX4 SITL or the physical flight controller is available, then bringing PX4 online later and rerunning `iii system start`.
+`mission_executor` is gated by `micro_ros_agent: ready` and depends only on the
+control entities (section 2.6). The micro-ROS agent service may be alive while PX4 is absent; readiness follows configured FMU topic heartbeats. This supports starting the III system before PX4 SITL or the physical flight controller is available, then bringing PX4 online later and rerunning `iii system start`.
 
 ## 6. Runtime Topology Summary
 

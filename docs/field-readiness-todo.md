@@ -217,7 +217,25 @@ mounts, gripper geometry, RC and battery values).
 - [ ] **Prepare the scripts, mission specifications and tooling** for running
       each test and recording its result: mission specs and trees per test, and
       a result record per test and flight that names the flight log, the rosbag,
-      the parameter set and the deployed revision.
+      the parameter set and the deployed revision. 2026-12-03: the
+      OptiTrack-style mission ladder exists outdoors as `field-hover`,
+      `field-maneuvers`, `field-cycle` and `field-mode-loop` (real, sim, hil;
+      experimental): every target is an offset from the origin stored at
+      mission start, 3.0 m to 4.0 m above the take-off point and within 2.5 m
+      across, at 0.45 m/s (Mission README, "Field Flight-Basics Missions").
+      Remaining: a SIM run of each on the workstation, and the result record.
+- [ ] **A missing peripheral no longer blocks missions.** 2026-12-03: payload,
+      perception, sensor and overview entities are optional capabilities
+      (`system_spec.py`); the mission executor and custom operations depend
+      only on control. A missing camera, radar or charger/gripper serial port
+      leaves `iii system status` degraded with the entity and reason, and the
+      executor refuses only the missions that need it (inspection,
+      reach-charge-leave); the field flight-basics missions and custom
+      operations stay available ([node graph](runtime-launch-and-node-graph.md)
+      2.6, [mission layer](mission-and-behavior-layer.md) 5.2). pl_mapper's
+      activation no longer waits forever for the radar transform (10 s).
+      Remaining: the SIM boot with a perception/payload entity forced to fail
+      on the workstation.
 - [ ] **Run as much as possible from transmitter switches.** Design the
       triggers: which aux channels start, proceed, pause and end a test step or
       mission. PX4's kill switch and flight-mode switch stay PX4's own, and a
@@ -241,33 +259,40 @@ mounts, gripper geometry, RC and battery values).
   - a power loss mid-flight (not just after landing) leaves a cut-off flight
     with a readable bag;
   - a post-flight check confirms each bag is complete and readable, and lists
-    any missing topics or gaps (part of the pull report below).
-- [ ] **PX4 logs on demand instead of auto stop.** Today III stops itself after
-      every flight so the daemon can download the PX4 log, and the operator
-      must start it again. Change: no auto stop. At each cut the daemon only
-      lists PX4's log entries (about 0.1 s, no download) and records the
-      flight's PX4 logs as "on PX4" in the flight record, so `status`, `list`
-      and `info` show them. `iii flight-data pull` downloads the PX4 logs of
-      the flights it pulls, first onto the Pi, then to the laptop, refused
-      unless the aircraft is disarmed and landed; `pull --all` fetches every
-      pending log at the end of the day. Details to settle:
-  - while a download runs, III's arming check refuses arming with "PX4 log
-    download in progress" (MAVSDK cannot cancel a log download cleanly);
+    any missing topics or gaps: done, the pull report below.
+- [x] **PX4 logs on demand instead of auto stop.** Done 2026-12-03
+      (Supervision `bf80439`, Mission `0119a0f`, Contracts `1e161e5`,
+      Runtime `6e5db61`, CLI `e3c9c49`, GC `a5df594`; docs/flight-data.md
+      "PX4 logs on demand"): III keeps running after a flight; the auto stop,
+      its keep-running list and `III_AUTO_STOP_AFTER_FLIGHT` /
+      `III_PX4_LOG_DOWNLOAD_WHEN` are gone. At each cut the daemon only lists
+      PX4's logs and records the flight's log(s) as `on_px4` (`status`,
+      `list`, `info` show on PX4 / pulled / missing). `iii flight-data pull`
+      (`--latest`, a flight, `--all`) has the daemon download them onto the
+      Pi first, refused unless the aircraft is disarmed and landed. While a
+      download runs the mission executor's generic PX4 arming check refuses
+      arming ("PX4 log download in progress"); the daemon downloads only once
+      that check confirmed (III not running: no download). Each listing reads
+      `SDLOG_DIRS_MAX` and the SD card's free space and `status` warns when
+      PX4's rotation may delete logs still on PX4; a vanished log is
+      `missing`. Unit tests: Supervision 270, Mission 26 ctest targets,
+      Runtime 515, CLI 357, GC 175. Remaining:
+  - SIM qualification on the workstation (`check_flight_recorder_sim.py`:
+    two flights in a row, on-PX4 listing, `pull --latest`, arming refused
+    during a download, a pull while armed refused, `pull --all`), then on the
+    aircraft;
   - measure the download rate with III running (850 kB/s was measured with
     the link otherwise idle) and check that the uXRCE-DDS link does not drop
     messages meanwhile;
-  - PX4's SD card becomes the store until a pull: check `SDLOG_DIRS_MAX` and
-    the card's free space, and flag a pending log that disappears;
-  - remove the auto stop and its keep-running list, and update the flight
-    cut (a flight still ends at a disarm with no mission running), the docs,
-    the GUI and the SIM qualification script;
-  - qualify in SIM on the workstation, then on the aircraft.
-- [ ] **Pull report.** `iii flight-data pull` ends with one line per part of
-      each flight: the rosbag (readable, duration, topics against the
-      profile's list, gaps), the III logs and each PX4 log (pulled, still on
-      PX4, or missing), and a `Result:` of WARN when anything is missing or
-      cut off. The on-demand PX4 logs above remove the usual cause, but a
-      power loss or a cut-off bag still needs to show.
+  - check whether QGC shows the arming refusal's text or only a generic
+    arming-check failure.
+- [x] **Pull report.** Done 2026-12-03 (CLI `e3c9c49`): `iii flight-data
+      pull` ends with one line per part of each flight: the rosbag (readable,
+      duration, topics against the profile's list, gaps between bags, cut
+      off), the III logs (node logs, journal) and each PX4 log (pulled, still
+      on PX4, missing), each OK or WARN, and the closing `Result:` is a
+      warning when anything is missing or cut off. Remaining: see it on the
+      workstation SIM run and the first field pull.
 - [ ] **Live visualization and rosbag playback.** Show selected topics live
       on the laptop over the Wi-Fi link (for example perception tests before
       a flight), and replay pulled bags with the same views. Proposed design:

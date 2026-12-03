@@ -65,6 +65,8 @@ catalog; local development catalogs retain classified test and legacy entries.
 Defines:
 - `executor_owned_mode`
 - mode entries (`key`, display name, BT file, activation constraints, next mode)
+- `required_capabilities`: what the mission needs beyond flight control
+  (`payload`, `perception`, `overview`; empty for flight basics), see 5.2
 
 The catalog entry is the bridge between operational mode sequencing and concrete
 BT XML assets. Each entry and asset is content-addressed and verified before use.
@@ -102,6 +104,76 @@ package predates the installed node contract needs one `iii deploy dev --build`
 first.
 - Experimental entries require explicit field-artifact inclusion and emit a prominent runtime warning. They never enter qualified catalogs.
 - Runtime selection is a session-scoped transactional override; `--default` restores the profile default and a cold restart restores it automatically.
+
+### 5.2 Mission Capabilities
+
+Payload, perception and overview entities are optional in the system graph
+([node graph](runtime-launch-and-node-graph.md), section 2.6): a missing camera,
+radar or charger/gripper leaves the system degraded but the mission executor,
+custom operations and III Mission running. Each specification therefore
+declares the capabilities it needs:
+
+| Mission | `required_capabilities` |
+| --- | --- |
+| `inspection-production`, `reach-charge-leave-experimental`, `reach-cable-simple-test` | `payload`, `perception`, `overview` |
+| `field-*`, `opti-track-*`, `ftp-*`, `up-down-test` | none |
+
+The catalog build checks the declaration: a tree that uses a node needing an
+undeclared capability fails generation (payload: `GripperCommand`,
+`VerifyGripperClosed`, `CableChargingMonitor`; perception: `PLMapperCommand`,
+`VerifyPowerlineDetected`, `SelectTargetLine`, `GetGripperAlignmentYaw`,
+`CableLanding`, `CableTakeoff`, `HoverOnCable`, `FlyToObject`, `HoverByObject`;
+overview: `GetPowerlineOverview`, `UpdatePowerlineOverview`, `GetPylonOverview`;
+`NODE_CAPABILITIES` in `mission_catalog.py`).
+
+Supervision passes the executor the profile's optional lifecycle nodes
+(`capability_lifecycle_nodes`, `capability=/namespace/node`). The executor asks
+each for its lifecycle state every 2 s without blocking; a capability is active
+while every node providing it answered ACTIVE within the last 6 s. A capability
+no onboard node provides (payload in HIL) counts as active; without the
+parameter (`opti_track`, a direct launch) nothing is refused.
+
+A mission whose capability is not active is refused, with a reason such as
+`mission inspection-production needs perception, which is not active
+(cable_camera_manager: inactive); see iii system status`:
+
+- **selection**: `iii mission select` / Runtime `mission.catalog.select`
+  (the executor's `select_mission_catalog_entry` service). The profile default
+  stays selected at boot even when its capabilities are down; it is refused
+  when started;
+- **start from the GUI**: Runtime `mission.activate` lists the reason in
+  `activation_rejections` (from `MissionModeStatus.capability_reason`, which also
+  carries `required_capabilities` and `missing_capabilities`);
+- **III Mission on the RC switch**: the switch mode keeps holding position,
+  logs the reason, and does not start the mission for the rest of that switch
+  activation;
+- **any mode start** (QGC selection included): the executor does not arm or
+  schedule, and the mode itself refuses to run its tree, holds, and switches
+  PX4 to Hold.
+
+The executor configures without payload, perception or overview: behavior
+trees, and with them their gripper, mapper and overview clients, are built only
+when a mode runs.
+
+### 5.3 Field Flight-Basics Missions
+
+`field-hover`, `field-maneuvers`, `field-cycle` and `field-mode-loop` are the
+outdoor counterparts of the OptiTrack missions, registered for `real`, `sim`
+and `hil` (experimental; the real default stays `inspection-production`). They
+need no capability. Every target is an offset from the **mission origin** that
+their first mode stores (`StoreMissionOrigin`): the ground point under the
+vehicle when the mission starts (the take-off point for a mission that takes
+off) at the maneuver controller's ground-altitude estimate, and the vehicle's
+heading. `OffsetFromOrigin`/`OffsetPathFromOrigin` turn `forward,left,up`
+offsets into world-frame targets and yaws; later modes read the origin from the
+executor's global blackboard (`@field_origin`), which the executor clears when
+a run ends, so a later mode selected on its own fails instead of flying
+elsewhere. Conservative limits: 3.0 m to 4.0 m above the take-off point,
+targets within 2.5 m horizontally of the origin, FlyToPosition at the parameter
+set's 0.45 m/s and at most 0.75 rad/s yaw, waypoint paths at 0.4 m/s. The
+Mission README has the per-mission geometry. In `real`, select the mission on
+the ground (selection needs a disarmed, landed vehicle); III Mission on the RC
+switch starts it only while armed.
 
 ## 6. Behavior Tree Assets
 
