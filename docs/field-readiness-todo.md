@@ -234,8 +234,14 @@ mounts, gripper geometry, RC and battery values).
       operations stay available ([node graph](runtime-launch-and-node-graph.md)
       2.6, [mission layer](mission-and-behavior-layer.md) 5.2). pl_mapper's
       activation no longer waits forever for the radar transform (10 s).
+      2026-12-03: the radar driver's failed configure/activate returns
+      FAILURE (Unconfigured/Inactive, ports closed, reason logged) instead of
+      ending Finalized, so a later `iii system start` brings the radar up
+      without a process restart (fake-radar tests in `iwr6843aop_pub`).
       Remaining: the SIM boot with a perception/payload entity forced to fail
-      on the workstation.
+      on the workstation; on the aircraft, start with the radar unplugged
+      (degraded), plug it in, `iii system start` (radar and `pl_mapper` come
+      up).
 - [ ] **Run as much as possible from transmitter switches.** Design the
       triggers: which aux channels start, proceed, pause and end a test step or
       mission. PX4's kill switch and flight-mode switch stay PX4's own, and a

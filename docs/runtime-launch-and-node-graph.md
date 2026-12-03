@@ -165,7 +165,15 @@ depend on it, and still succeeds. The system is then **degraded**:
   "Mission capabilities"). The field flight-basics missions need none.
 
 A later `iii system start` (for example after plugging the camera in) retries
-the degraded entities and clears them once they come up. A failing control
+the degraded entities and clears them once they come up. This needs the
+entity's node to return to Unconfigured or Inactive when its transition fails,
+not to Finalized. The radar driver (`iwr6843aop_pub`) does: a configure or
+activate that cannot open its serial ports, gets no `Done` from the radar, or
+sees no frame returns FAILURE with the reason and port names in the `mmwave`
+log, closes the ports, and the next start configures and activates it again
+(the fork's README, "Lifecycle, failures and retries"). A radar stream that
+stops while active (cable pulled) is logged, not retried: restart the entity
+with `iii system restart --select-nodes mmwave`. A failing control
 entity still fails the start as before. In `sim` everything comes up, so no
 mission is refused; `opti_track` runs no optional entity.
 
