@@ -145,7 +145,11 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
 - **PX4 logs.** It downloads PX4's logs into the flights' `px4/` folders:
   first the log PX4 closed at the cut (always first), then the back-fill of
   older closed logs not staged anywhere (newest first; a log goes into the
-  flight in which it ended by time, else `unknown/px4/`). On `real` and
+  flight in which it ended, by PX4's listed last-write time a few seconds
+  back, since PX4 closes the log a moment after the cut; else
+  `unknown/px4/`). If the newest log cannot be listed or downloaded after
+  three attempts, the flight's timeline gets an `error` and the back-fill
+  takes it. On `real` and
   `opti_track` it downloads only while disarmed and with the link nodes
   stopped; on `sim` and `hil` whenever disarmed. Downloads go to `.part`
   files renamed when complete and checked against PX4's size; arming
@@ -154,8 +158,10 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   `start`, `restart`, `shutdown` and `kill-session` with the file, progress
   and time left; `iii deploy dev`, `iii deploy missions`, `iii host
   provision`, `iii px4 param-baseline`, a flight controller reboot and a
-  mission start read the same state and refuse too. The back-fill never
-  blocks: a refused command pauses it and is then allowed.
+  mission start read the same state and refuse too. The newest log also
+  waits (and commands stay refused) while PX4 finishes sending a cancelled
+  download, which MAVSDK cannot stop; the refusal says so. The back-fill
+  never blocks: a refused command pauses it and is then allowed.
 - **Retention.** Whole flights, oldest first, beyond `III_FLIGHT_DATA_MAX_BYTES`
   (default 40 GB) or when free space drops below `III_FLIGHT_DATA_MIN_FREE_BYTES`
   (default 15 GB); never the open flight. Both come from the environment

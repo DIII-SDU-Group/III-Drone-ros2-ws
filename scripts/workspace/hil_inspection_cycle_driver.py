@@ -89,6 +89,21 @@ class InspectionTransitionDecision(NamedTuple):
     battery_evidence: dict[str, object]
 
 
+def api_px4_endpoint(vehicle_status: dict[str, object]) -> object:
+    """The MAVLink endpoint the Runtime API's PX4 link serves.
+
+    The Runtime API is a client of the shared PX4 link (``iii-px4-link``):
+    ``endpoint`` is the link's gRPC address and ``mavlink_endpoint`` the PX4
+    it talks to. An API without ``mavlink_endpoint`` reports the MAVLink
+    endpoint as ``endpoint``.
+    """
+    latest = vehicle_status.get("latest", {}) if isinstance(vehicle_status, dict) else {}
+    transport = latest.get("command_transport", {}) if isinstance(latest, dict) else {}
+    if not isinstance(transport, dict):
+        return None
+    return transport.get("mavlink_endpoint") or transport.get("endpoint")
+
+
 def select_px4_target(
     identity: dict[str, object],
     api_endpoint: str | None,
@@ -919,7 +934,7 @@ class Driver(Node):
         identity = _call_runtime_api(self, self.runtime_client.identity)
         vehicle = self.wait_vehicle()
         state = _call_runtime_api(self, self.runtime_client.vehicle_status)
-        endpoint = state.get("latest", {}).get("command_transport", {}).get("endpoint")
+        endpoint = api_px4_endpoint(state)
         selected_endpoint, _ = select_px4_target(
             identity,
             endpoint,
@@ -2223,7 +2238,7 @@ def main() -> int:
     )
     identity = runtime_client.identity()
     api_state = runtime_client.vehicle_status()
-    api_endpoint = api_state.get("latest", {}).get("command_transport", {}).get("endpoint")
+    api_endpoint = api_px4_endpoint(api_state)
     selected_endpoint, _ = select_px4_target(
         identity, api_endpoint, os.environ.get("III_PX4_SYSTEM_ADDRESS")
     )

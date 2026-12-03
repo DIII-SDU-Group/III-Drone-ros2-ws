@@ -202,6 +202,20 @@ def test_px4_target_accepts_explicit_endpoint_only_when_runtime_matches():
     ) == (endpoint, 1)
 
 
+def test_api_px4_endpoint_is_the_px4_links_mavlink_endpoint():
+    # The Runtime API is a client of the shared PX4 link: endpoint is its gRPC address.
+    linked = {"latest": {"command_transport": {
+        "endpoint": "127.0.0.1:50051", "mavlink_endpoint": "udpin://0.0.0.0:14540",
+    }}}
+    assert module.api_px4_endpoint(linked) == "udpin://0.0.0.0:14540"
+    assert module.select_px4_target({"profile": "sim"}, module.api_px4_endpoint(linked)) == (
+        "udpin://0.0.0.0:14540", 1,
+    )
+    older = {"latest": {"command_transport": {"endpoint": "udpin://0.0.0.0:14544"}}}
+    assert module.api_px4_endpoint(older) == "udpin://0.0.0.0:14544"
+    assert module.api_px4_endpoint({}) is None
+
+
 def test_dwell_spins_until_minimum_duration_while_mode_stays_running(monkeypatch):
     import itertools
     ticks = itertools.count(0.0, 0.1)

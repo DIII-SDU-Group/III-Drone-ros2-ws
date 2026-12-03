@@ -533,6 +533,11 @@ class FlightRecorderCheck:
     def check_ground_only(self) -> None:
         p = self.pilot
         print("(g) Arm and disarm without a takeoff", flush=True)
+        # The cut of (c) stopped III (the uXRCE-DDS agent too): the pilot's
+        # commands over ROS reach PX4 only once it is started again.
+        if not self.ensure_iii_started():
+            self.report.check("(g) armed", False, "III did not start again after the cut")
+            return
         flight_id = self.watch.flight_id()
         p.arm(True)
         if not self.report.check("(g) armed", bool(p.wait(p.armed, 10)), ""):
