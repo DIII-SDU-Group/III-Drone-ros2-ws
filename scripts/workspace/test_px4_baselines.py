@@ -170,7 +170,8 @@ def test_real_baseline_takes_its_values_from_the_commissioned_snapshot():
     snapshot = parse_baseline(SNAPSHOT.read_text(encoding="utf-8"))
     for name, value in _parameters("real").items():
         if (name.startswith(TRANSPORT_PREFIXES) or name in SET_DURING_ASSEMBLY
-                or name in MEASURED_AFTER_ASSEMBLY or name in BATTERY_AFTER_ASSEMBLY):
+                or name in MEASURED_AFTER_ASSEMBLY or name in BATTERY_AFTER_ASSEMBLY
+                or name in TILT_AFTER_ASSEMBLY):
             # The transport moved to Ethernet after the snapshot.
             continue
         assert name in snapshot, name
@@ -211,6 +212,20 @@ REWIRED_AFTER_ASSEMBLY = {
 BATTERY_AFTER_ASSEMBLY = {"UAVCAN_SUB_BAT": 2, "SENS_EN_INA226": 0}
 
 
+# Tilt limits lowered from the commissioned 45/35 degrees (2026-12-03): at a
+# hover thrust of 0.80 the aircraft holds its altitude only up to about 37.
+TILT_AFTER_ASSEMBLY = {"MPC_TILTMAX_AIR": 30.0, "MPC_MAN_TILT_MAX": 25.0}
+
+
+def test_real_tilt_limits_leave_thrust_to_hold_altitude():
+    import math
+
+    real = _parameters("real")
+    for name, value in TILT_AFTER_ASSEMBLY.items():
+        assert real[name] == value, name
+        assert real["MPC_THR_HOVER"] / math.cos(math.radians(value)) < 1.0, name
+
+
 def test_the_battery_comes_from_the_dronecan_power_module():
     for profile in ("real", "opti_track"):
         parameters = _parameters(profile)
@@ -244,6 +259,7 @@ def test_the_assembled_flight_controller_is_tracked_in_full_with_the_real_baseli
             or name in REWIRED_AFTER_ASSEMBLY
             or name in MISSION_SWITCH
             or name in BATTERY_AFTER_ASSEMBLY
+            or name in TILT_AFTER_ASSEMBLY
         ):
             continue
         assert snapshot[name] == pytest.approx(value, rel=1e-6), name

@@ -54,7 +54,8 @@ and 1.0 m/s vertically for the cage, above the 0.45 m/s the stack commands at
 most (`interpolation_max_velocity_m_s`), and `real` allows 5 m/s
 horizontally, 2 m/s up and 1.5 m/s down. `opti_track` also limits the tilt to
 25 degrees in position-controlled modes and 20 degrees on the pilot's sticks
-in Altitude mode, where `real` holds the commissioned 45 and 35 degrees.
+in Altitude mode, where `real` holds 30 and 25 degrees (lowered from the
+commissioned 45 and 35 on 2026-12-03 for the hover thrust of 0.80).
 
 Deliberately outside every baseline: sensor and RC calibration, tuning and the
 geofence. Both baselines hold the airframe's measured `MPC_THR_HOVER` (0.80,

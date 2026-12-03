@@ -274,10 +274,12 @@
 1	1	MPC_Z_V_AUTO_DN	1.5	9
 1	1	MPC_TKO_SPEED	1.5	9
 
-# Tilt limits outdoors (degrees), as commissioned: in position-controlled
-# modes, and for the pilot's sticks in Altitude mode.
-1	1	MPC_TILTMAX_AIR	45.0	9
-1	1	MPC_MAN_TILT_MAX	35.0	9
+# Tilt limits outdoors (degrees): in position-controlled modes, and for the
+# pilot's sticks in Altitude mode. Lowered from the commissioned 45 and 35 on
+# 2026-12-03: at a hover thrust of 0.80 the aircraft holds its altitude only up
+# to about 37 degrees of tilt.
+1	1	MPC_TILTMAX_AIR	30.0	9
+1	1	MPC_MAN_TILT_MAX	25.0	9
 
 # GNSS receivers and magnetometer on DroneCAN (UAVCAN_ENABLE 2 = sensors with
 # dynamic node allocation).
