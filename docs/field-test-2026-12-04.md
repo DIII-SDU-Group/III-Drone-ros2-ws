@@ -39,6 +39,8 @@ These stay open in the to-do; today depends on them:
       the GUI, and CLOSED on a conducting cable (gate for P3).
 - [ ] Double-check the radar and gripper transforms against the mounting
       (gate L2).
+- [ ] The `real` parameter review (to-do C2, gate L1), including the `real`
+      cable take-off controller (gate L3), done together in the morning.
 - [ ] Read the workstation SIM results (field missions, flight data, fault
       missions, inspection, landing at 1 Hz gripper status) before flying the
       stack (gate L3).
