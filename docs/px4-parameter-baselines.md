@@ -154,6 +154,17 @@ flight: while the link is down, the flight data cut policy treats the armed
 and in-air state as unknown and does nothing, and PX4 comes back disarmed.
 When the link returns, the daemon lists PX4's logs again.
 
+The Runtime API and the GUI show the reboot as planned, not as a fault. The
+daemon's reboot status is part of the `flight_data` domain (`px4_reboot`).
+While it runs, the link's loss and return are info events, the vehicle state
+stays unknown (flight commands and runtime mutations stay refused) with a
+reason naming the reboot, and the GUI shows a "Flight controller rebooting
+(planned)" banner with the stages (requested, link dropped, heartbeat back,
+parameters readable, done or failed) and their times; the Flight page keeps
+the last reboot. A reboot that fails, or still runs after 180 s (`overdue`),
+is an operator warning, and from then on a lost link is a fault again. The GUI
+has no reboot button.
+
 `iii px4 param-baseline` through the Pi reboots through the same path, with
 the same refusals. When it may not reboot, for example because III is
 running, it still writes and checks the parameters, ends with a warning

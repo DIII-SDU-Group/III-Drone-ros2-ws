@@ -213,8 +213,12 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
 
 The daemon's status (`flight_data` in its status reply) carries the open
 flight, the last closed flight (`last_flight`), the recording, the PX4 link,
-the PX4 logs (`px4_log`) and the storage; the Runtime API and the CLI read it
-from there.
+the PX4 logs (`px4_log`), the storage and the flight controller reboot
+(`px4_reboot`); the Runtime API and the CLI read it from there. The Runtime
+API reports a lost PX4 link as a warning, except while a planned reboot runs
+within its timeout (180 s): then the loss and return are info, and the GUI
+shows the reboot's stages instead of a vehicle fault (see
+[PX4 parameter baselines](px4-parameter-baselines.md)).
 
 ## PX4 logs on demand
 
