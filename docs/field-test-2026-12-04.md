@@ -53,6 +53,13 @@ These stay open in the to-do; today depends on them:
       with QGroundControl and the telemetry radio, a tape measure, and a
       known bearing for the site (a map landmark, or a compass used away from
       the aircraft).
+- [ ] The GoPro is ready to film the flights: its SD card emptied (earlier
+      footage copied off and verified first) or swapped for a blank one,
+      formatted in the camera, the battery charged with a spare, the date and
+      time set so the footage lines up with the flight logs, and a short test
+      clip recorded and played back. Video is the only record of what the
+      aircraft looked like in the air, so it covers every flight in the ladder
+      and the power-line flights.
 
 III keeps running after each flight; the flight data system records every
 flight and leaves its PX4 log on PX4's SD card (`iii flight-data status`
