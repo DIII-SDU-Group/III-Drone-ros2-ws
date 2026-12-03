@@ -29,9 +29,10 @@ These stay open in the to-do; today depends on them:
       a decision to fly without the Pi on the network today. Without it,
       the flight data stays on the Pi and the PX4 logs on the SD card, and
       both are pulled back at the lab.
-- [ ] The battery failsafe recommendation (to-do C3, `UAVCAN_SUB_BAT` 2) is
-      either applied and checked props-off, or consciously left at 1. At 1,
-      PX4 lands at 3.55 V per cell under load.
+- [ ] The battery model (to-do C3): the baseline sets `UAVCAN_SUB_BAT` 2,
+      which takes effect after a flight controller reboot. With props off,
+      QGroundControl shows a plausible remaining charge at rest, and a
+      temporarily raised `BAT_LOW_THR` raises the low-battery warning.
 - [ ] Charged flight batteries, the transmitter (model "III2"), the laptop
       with QGroundControl and the telemetry radio, a tape measure, and a
       known bearing for the site (a map landmark, or a compass used away from
@@ -129,7 +130,7 @@ the logs are clean (to-do C7).
 | `GPS_YAW_OFFSET` (°) |  |  |
 | GNSS heading against the known bearing |  |  |
 | Geofence decision and values |  |  |
-| Battery estimator (`UAVCAN_SUB_BAT`) |  |  |
+| Battery remaining at rest and in hover (`UAVCAN_SUB_BAT` 2) |  |  |
 | Flights flown (time, battery, log names) |  |  |
 | Hover thrust outdoors |  |  |
 | Observations from the shake-down |  |  |

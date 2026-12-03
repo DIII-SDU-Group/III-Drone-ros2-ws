@@ -206,7 +206,9 @@ REWIRED_AFTER_ASSEMBLY = {
 
 # The battery is read from the DroneCAN power module, not an I2C INA226 module
 # (2026-12-03; both snapshots subscribe to no battery and enable the INA226).
-BATTERY_AFTER_ASSEMBLY = {"UAVCAN_SUB_BAT": 1, "SENS_EN_INA226": 0}
+# UAVCAN_SUB_BAT 2: PX4's own battery model filters the module's voltage and
+# current, because the module's charge follows the loaded voltage.
+BATTERY_AFTER_ASSEMBLY = {"UAVCAN_SUB_BAT": 2, "SENS_EN_INA226": 0}
 
 
 def test_the_battery_comes_from_the_dronecan_power_module():

@@ -132,11 +132,12 @@ mounts, gripper geometry, RC and battery values).
       load compensation. It drops by about 0.25 under hover load (0.83 at rest
       to 0.58 in flight). So the critical level (7 %, Land) means 3.55 V per
       cell under load and low (15 %) means 3.61 V; and since PX4 never lowers
-      a warning, a sag in a climb can latch it. Recommended: set
-      `UAVCAN_SUB_BAT` 2 (PX4 filters the voltage and current through its own
-      battery model: 6S, 3.6–4.05 V per cell, internal resistance estimated),
-      reboot, check the remaining value at rest and in a hover, and check the
-      warning on the ground by raising `BAT_LOW_THR` above the current
+      a warning, a sag in a climb can latch it. 2026-12-03: both baselines
+      set `UAVCAN_SUB_BAT` 2 (PX4 filters the voltage and current through its
+      own battery model: 6S, 3.6–4.05 V per cell, internal resistance
+      estimated). Remaining: apply the baseline and reboot the flight
+      controller, check the remaining value at rest and in a hover, and check
+      the warning on the ground by raising `BAT_LOW_THR` above the current
       remaining value for a moment (props off). Also confirm the stack's
       battery threshold (22.6 V on the Pi) against the same levels. The
       gripper/charger reading no longer needs forwarding to PX4.

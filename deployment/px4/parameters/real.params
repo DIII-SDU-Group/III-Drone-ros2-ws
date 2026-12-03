@@ -217,12 +217,17 @@
 1	1	SYS_FAILURE_EN	0	6
 
 # Battery: 6S measured by the DroneCAN power module on the POWER C1 port
-# (BAT1_SOURCE 0): PX4 takes its battery messages (UAVCAN_SUB_BAT 1); no I2C
+# (BAT1_SOURCE 0): PX4 takes its battery messages (UAVCAN_SUB_BAT 2); no I2C
 # power module is fitted, so the INA226 driver stays off. Cell voltages (V)
 # for empty and full, and the low, critical and emergency levels as
 # remaining fractions.
+# The module reports its charge as a straight line of the loaded voltage
+# (3.50-4.20 V per cell, no load compensation; flights of 2026-12-03), so
+# UAVCAN_SUB_BAT 2 takes only its voltage and current, and PX4's own battery
+# model (6S, the BAT1_ levels below, internal resistance estimated) gives the
+# filtered, load-compensated remaining charge the warnings use.
 1	1	BAT1_SOURCE	0	6
-1	1	UAVCAN_SUB_BAT	1	6
+1	1	UAVCAN_SUB_BAT	2	6
 1	1	SENS_EN_INA226	0	6
 1	1	BAT1_V_EMPTY	3.6	9
 1	1	BAT1_V_CHARGED	4.05	9
