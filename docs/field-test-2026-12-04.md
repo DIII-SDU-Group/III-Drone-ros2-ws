@@ -229,6 +229,10 @@ Pass: clean hand-overs between the modes and back to the pilot.
 
 - [ ] One hover (pilot or `field-hover`) until PX4's low-battery warning.
 
+Mission: `field-endurance-hover` takes off to 3 m (unless airborne), hovers
+3 m above the take-off point until PX4's low-battery warning (at most 30 min)
+and lands there.
+
 Record: the flight time per pack, the level at which the warning came, and
 PX4's battery voltage against the charger/gripper's reading.
 
@@ -259,6 +263,10 @@ places the conductors where they are.
 - [ ] An approach to hover below the target conductor at a safe distance,
       then the pilot takes over.
 
+Mission for the approach: `powerline-approach-experimental` (after the
+captures): Reach Cable's approach up to the hover 1.5 m below the target
+conductor, then Hold; no gripper command, no landing.
+
 Pass: captures complete, the accepted and refused starts match the geometry,
 and the approach ends below the conductor where planned.
 
@@ -283,6 +291,9 @@ Then:
 - [ ] Charger reading while on the cable.
 - [ ] Cable take-off (Leave cable): the release and the climb clear of the
       line.
+
+Mission: `reach-charge-leave-experimental` (Reach Cable, Cable Charging,
+Leave Cable, then Hold); Leave cable from the GUI ends the charge.
 
 Stop at once and let the pilot take over on any oscillation under the line,
 a perception estimate that jumps, or the gripper not reporting CLOSED within
@@ -316,11 +327,37 @@ time on the cable, and the flight ids.
 
 ### Fault-injection catalogue
 
-To be filled from the implemented missions: mission id, fallback path,
-injected fault, expected behaviour, pass criteria.
+Each mission's first mode arms its faults, holds 3 s and hands over to the
+production modes (byte-identical trees). Start the inspection exercises at
+the inspection start and the cable exercises where Reach Cable starts, from a
+steady hover; end each with Hold. The faults apply only in the mode named,
+last at most 900 s and are cleared when the run ends. They need the Mission
+package of 2026-12-03 evening on the Pi (new behaviour nodes: `iii deploy dev
+--build`). Contact: "yes" needs the P3 gates; "no" needs the P2 gates.
 
 | Mission | Fallback path | Injected fault | Expected behaviour | Pass |
 | --- | --- | --- | --- | --- |
+| `fault-start-state-retry` | Inspection start-state retry (10 tries, 0.5 s) | Vehicle state withheld for the first 5 reads | Start state stored on the 6th try; the inspection flies on | Inspection starts within about 5 s; no contact |
+| `fault-battery-topic-missing` | Stale/missing charger voltage (battery check retries) | Charger voltage withheld from 30 s into the inspection until 150 s after arming | ERROR "No charger battery voltage received"; no recharge; inspection continues; voltage returns | No recharge starts; logs show the error; no contact |
+| `fault-battery-low-recharge` | Battery-low recharge, Stay, Leave, inspection resume | 10 V charger voltage 60 s into the inspection; Stay after 1 s and Leave after 45 s on the cable | Recharge reason battery_low, landing, stays despite a full charger until Leave, take-off, inspection resumes from its resume point | One full cycle; resume where it left; contact: yes |
+| `fault-manual-recharge` | Manual recharge (Recharge now), Leave | Recharge now 60 s into the inspection; Leave after 30 s on the cable | Recharge reason manual_trigger, landing, stays until Leave, take-off, inspection resumes | One full cycle; contact: yes |
+| `fault-charger-status-missing` | Charger status missing on the cable (no timeout) | Battery-low trigger as above; charger status withheld on the cable; Leave after 60 s | WARN "Waiting for charger status" every 5 s; stays until Leave; take-off; inspection resumes | Leaves only on Leave; contact: yes |
+| `fault-powerline-not-detected` | Line detection retries (30 s hover, 24 checks) | Live line detection withheld in Reach Cable | Hover at the sensing position, 24 failed checks, mode fails, Hold there | Hold below the line, no approach; contact: no |
+| `fault-cable-yaw-unsettled` | Cable-yaw perception recovery (3 tries) | Live cable yaw never settles | 3 × (mapper reset, 30 s hover, re-detection), then the attempt fails, Hold at the sensing position | Three recoveries, then Hold; contact: no |
+| `fault-cable-landing-abort` | Aborted landing: CableTakeoff retry, gripper check, 3-attempt limit | Every landing reported accepted then aborted (no landing goal sent); gripper check never sees CLOSED | Per attempt: approach to 1.5 m below the conductor, gripper close, abort, CableTakeoff 1.5 m down (or rejected), 2 s, retry; after the third, Hold below the line | Three attempts, no climb toward the conductor, Hold; open the gripper from the GUI after; contact: no |
+| `fault-cable-takeoff-retry` | Cable take-off retry (3 tries, 0.5 s) | Leave after 20 s on the cable; first CableTakeoff rejected (no goal sent) | Push, gripper opens, first take-off rejected, retry takes off, return to the start, Hold | Clean release on the second try; contact: yes |
+
+A cable exercise whose 900 s window ends before its fault is used runs
+production behaviour (a no-contact exercise could then land): the pilot takes
+over if the vehicle climbs toward the conductor. An injected Leave that does
+not come in time is replaced by Leave cable from the GUI.
+
+Not exercised by injection: the arm and disarm retries on the cable, the
+Leave Cable push and PX4-airborne check (on failure the vehicle disarms on the
+conductor with the gripper closed, and no mission takes it off again), a
+failed gripper open command, PX4 failsafes, and Core's own landing aborts
+(V-gate, above-target, safety-zone and target-loss checks). These would touch
+arming or a safety check, or leave the aircraft on the conductor.
 
 ## Record
 

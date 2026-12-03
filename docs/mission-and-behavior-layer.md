@@ -115,7 +115,8 @@ declares the capabilities it needs:
 
 | Mission | `required_capabilities` |
 | --- | --- |
-| `inspection-production`, `reach-charge-leave-experimental`, `reach-cable-simple-test` | `payload`, `perception`, `overview` |
+| `inspection-production`, `reach-charge-leave-experimental`, `reach-cable-simple-test`, `fault-*` | `payload`, `perception`, `overview` |
+| `powerline-approach-experimental` | `perception`, `overview` |
 | `field-*`, `opti-track-*`, `ftp-*`, `up-down-test` | none |
 
 The catalog build checks the declaration: a tree that uses a node needing an
@@ -174,6 +175,36 @@ set's 0.45 m/s and at most 0.75 rad/s yaw, waypoint paths at 0.4 m/s. The
 Mission README has the per-mission geometry. In `real`, select the mission on
 the ground (selection needs a disarmed, landed vehicle); III Mission on the RC
 switch starts it only while armed.
+
+`field-endurance-hover` (F9 of the field test) takes off unless airborne,
+hovers 3 m above the take-off point until PX4 reports its low-battery warning
+(`PX4BatteryWarning`, at most 30 min) and lands there.
+`powerline-approach-experimental` (P2) flies Reach Cable's approach to the
+hover 1.5 m below the target conductor and ends in Hold, without gripper
+command or landing; it needs perception and overview only.
+
+### 5.4 Fault-Injection Exercises
+
+The `fault-*` missions (field test P4) exercise the inspection mission's
+fallbacks. Their first mode, `fault_arm`, arms software faults with the
+`InjectFault` node, holds 3 s and hands over to the production modes, whose
+trees are the production assets themselves. `FaultInjector` makes the nodes
+whose inputs a fallback reads act as if that input had failed (a low or
+missing charger voltage, a missing charger status, a line not detected, an
+unsettled cable yaw, a landing reported aborted, a gripper not CLOSED, a
+rejected cable take-off, a missing vehicle state, an operator intent).
+
+Only `fault-*` missions may inject: the catalog build refuses `InjectFault`
+elsewhere and keeps `fault-*` missions experimental or test, never a default
+and never `opti_track`; at runtime `InjectFault` fails unless a `fault-*`
+mission is selected. A fault applies only in the mode it names, for at most
+900 s, and every end of a run (completion, Hold, failure, deactivation)
+clears it. With nothing armed the nodes behave exactly as before. Faults
+never touch PX4, attitude control, arming or a safety check. The Mission
+README lists the faults; the field test plan
+([field-test-2026-12-04.md](field-test-2026-12-04.md)) lists the exercises.
+The new nodes need `iii deploy dev --build` before `iii deploy missions` can
+install these missions on a Pi.
 
 ## 6. Behavior Tree Assets
 
