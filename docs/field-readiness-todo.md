@@ -162,7 +162,9 @@ mounts, gripper geometry, RC and battery values).
       provision the Pi for `real`.
 - [ ] The flight controller runs the workspace's latest built PX4. Reflash if
       not (carried over from the lab).
-- [ ] **`iii px4 reboot`** (added 2026-12-03): reboots the flight controller
+- [x] 2026-12-03: **`iii px4 reboot`** ran successfully on the aircraft
+      (disarmed, props off). SITL try still in the workstation SIM run.
+      Reboots the flight controller
       through the Pi, refused unless it is disarmed and landed and nothing
       runs (III stopped, or `--restart-iii`); see
       [PX4 parameter baselines](px4-parameter-baselines.md). Unit-tested.
@@ -177,6 +179,8 @@ mounts, gripper geometry, RC and battery values).
       the internet off. The builder image itself was verified on 2026-10-26,
       and build-deploys from the laptop over the lab network worked many times
       from 2026-11-30 to 2026-12-03; only the offline run is missing.
+      Not needed for 2026-12-04: the field day has internet (decided
+      2026-12-03).
 - [ ] **`iii deploy missions`.** After a build-deploy, run
       `iii deploy missions --host <pi> --dry-run`, then a real install of a
       changed mission.
@@ -206,6 +210,7 @@ mounts, gripper geometry, RC and battery values).
       mode). The next profile switch over Wi-Fi on the Pi confirms it live.
 - [ ] **Clock without internet.** Set up chrony on the laptop as the Pi's time
       source (`iii host clock sync`), and test it with the internet off.
+      Not needed for 2026-12-04: the field day has internet.
 - [ ] **Commands from the root `todo`:**
   - pull rosbags from the Pi: done, now `iii flight-data pull` (one record
     per flight), with `clear` that warns about flights not pulled yet;

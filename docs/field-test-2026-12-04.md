@@ -32,10 +32,16 @@ These stay open in the to-do; today depends on them:
       ```
 
       The baseline also brings `MPC_THR_HOVER` 0.80.
-- [ ] The field network (to-do C4): how the laptop reaches the Pi on site, or
-      a decision to fly without the Pi on the network today. Without it,
-      the flight data stays on the Pi and the PX4 logs on the SD card, and
-      both are pulled back at the lab.
+- [x] 2026-12-03: The field network (to-do C4): the ground control
+      station hotspot `SDU-GCS`; the Pi is provisioned for `real` on it
+      (192.168.0.65) and the laptop reaches it. Internet is available on site.
+- [ ] In the lab before leaving: gripper open and close from the stack and
+      the GUI, and CLOSED on a conducting cable (gate for P3).
+- [ ] Double-check the radar and gripper transforms against the mounting
+      (gate L2).
+- [ ] Read the workstation SIM results (field missions, flight data, fault
+      missions, inspection, landing at 1 Hz gripper status) before flying the
+      stack (gate L3).
 - [ ] The battery model (to-do C3): the baseline sets `UAVCAN_SUB_BAT` 2,
       which takes effect after a flight controller reboot. With props off,
       QGroundControl shows a plausible remaining charge at rest, and a
