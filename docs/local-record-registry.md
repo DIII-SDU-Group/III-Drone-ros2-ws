@@ -35,6 +35,17 @@ first of `$III_HOST_ADDRESS_RECORD` (the file itself),
 workspace shell, so the installed `iii` and a workspace shell share it.
 Deleting it only removes the fallback until the name resolves again.
 
+`iii deploy dev` keeps its receipts in `$III_DEVELOPER_DEPLOY_RECEIPTS`,
+otherwise `$XDG_STATE_HOME/iii/developer-deployments` or
+`~/.local/state/iii/developer-deployments`, with each command's raw output in
+its `logs/` directory. Beside them, `cross-build-timings.json` (schema
+`iii.cross-build-timings/v1`) holds each package's duration from the last
+successful cross-build in which it was rebuilt and in which it was up to date,
+plus the Micro XRCE-DDS agent's; the live progress of `iii deploy dev --build`
+estimates the remaining time from it. Without it the estimate starts from the
+cross-builder's own colcon logs. Deleting it only removes the estimate until
+the next successful build.
+
 ## Retention
 
 Nothing prunes operation records automatically. Delete a record directory only

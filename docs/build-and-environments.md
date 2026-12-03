@@ -54,6 +54,16 @@ docker buildx build -f Dockerfile.cc --target cross-compiler \
   -t iii-arm64-cross-builder:p1 --load .
 ```
 
+While it runs, `iii deploy dev --build` shows the cross-build's phase, the
+packages done/total, the packages building now with their make/CMake
+percentage, an estimate of the remaining time from earlier builds, a line per
+finished package, and the failing package's log and first errors; the syncs
+show rsync's files and bytes, and the run ends with the total time, packages
+rebuilt vs up to date, and bytes synced. See the CLI README
+(`tools/III-Drone-CLI/README.md`, "Direct aircraft loop"). The phase markers
+come from `scripts/build/cross_compile_arm64.sh` ("Building Micro XRCE-DDS
+Agent", "Relocating install metadata"); keep them when editing that script.
+
 Mission specifications, behaviour trees and registrations need no build:
 `iii deploy missions` regenerates and installs the mission catalog alone; see
 [the mission layer](mission-and-behavior-layer.md#51-installing-missions-on-the-pi-without-a-build).

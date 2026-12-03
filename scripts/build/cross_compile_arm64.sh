@@ -127,6 +127,8 @@ docker run --rm --network none \
     # not needed by the Pi runtime; disabling them also avoids pulling a
     # network-fetched spdlog superbuild into an offline developer build.
     agent_build_dir=/out/build/uxrce-agent
+    # Phase marker read by the live progress of `iii deploy dev --build`.
+    echo "Building Micro XRCE-DDS Agent" >&2
     cmake \
       -S /home/iii/ws/src/Micro-XRCE-DDS-Agent \
       -B "$agent_build_dir" \
@@ -154,6 +156,7 @@ docker run --rm --network none \
 # The target has the same ROS distro at /opt/ros/jazzy, so make the staged
 # install relocatable before it is copied to the Pi. Binary objects are not
 # touched; only generated text metadata is rewritten.
+echo "Relocating install metadata" >&2
 while IFS= read -r -d '' metadata; do
   sed -i \
     -e 's#/opt/iii/sysroot/opt/ros/jazzy#/opt/ros/jazzy#g' \
