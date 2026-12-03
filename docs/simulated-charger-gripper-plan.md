@@ -579,7 +579,8 @@ Core:
 
 ```yaml
 /sim/charger_gripper/enabled: true
-/sim/charger_gripper/status_publish_rate_hz: 50.0
+/sim/charger_gripper/status_publish_rate_hz: 1.0   # the real board's status rate
+/sim/charger_gripper/sim_update_rate_hz: 50.0      # state and PX4's simulated charge input
 /sim/charger_gripper/px4_battery_status_topic: /fmu/out/battery_status
 /sim/charger_gripper/px4_battery_status_timeout_s: 1.0
 /sim/charger_gripper/require_px4_battery_for_charging: true
