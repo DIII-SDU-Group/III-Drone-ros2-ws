@@ -166,7 +166,7 @@ aircraft flies sideways.
 
 - [ ] Set PX4's `MPC_THR_HOVER` (QGroundControl) to the measured hover thrust
       of this configuration, and the same value in the `opti_track` and `real`
-      baselines (0.70, 2026-11-02). Measure with and without
+      baselines (0.80, 2026-12-03). Measure with and without
       the payload separately and re-measure after any payload change: every
       takeoff starts from it. Deployment never writes PX4 parameters.
 - [ ] Before the first autonomous flight, review the `real` parameter set that

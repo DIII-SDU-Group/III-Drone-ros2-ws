@@ -57,8 +57,8 @@ horizontally, 2 m/s up and 1.5 m/s down. `opti_track` also limits the tilt to
 in Altitude mode, where `real` holds the commissioned 45 and 35 degrees.
 
 Deliberately outside every baseline: sensor and RC calibration, tuning and the
-geofence. Both baselines hold the airframe's measured `MPC_THR_HOVER` (0.70,
-from a steady hover on 2026-11-02), and `opti_track` holds the measured
+geofence. Both baselines hold the airframe's measured `MPC_THR_HOVER` (0.80,
+from the steady hovers of 2026-12-01 to 2026-12-03), and `opti_track` holds the measured
 `EKF2_EV_DELAY` (15 ms); after a payload or battery change, re-measure and
 update both baselines and QGroundControl. A parameter in a
 baseline is held to its exact value at boot, so a baseline holds configuration,

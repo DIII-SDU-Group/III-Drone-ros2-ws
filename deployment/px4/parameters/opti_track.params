@@ -226,8 +226,8 @@
 1	1	MPC_TILTMAX_AIR	25.0	9
 1	1	MPC_MAN_TILT_MAX	20.0	9
 
-# Hover thrust of the airframe in its current configuration, from PX4's hover
-# thrust estimate in a steady hover on 2026-11-02 (0.70); the real baseline
-# holds the same value. Re-measure and update both baselines after any payload
+# Hover thrust of the airframe in its current configuration (0.80), from the
+# steady hovers of 2026-12-01 to 2026-12-03 (0.70 on 2026-11-02, before the
+# airframe changed); the real baseline holds the same value. Re-measure and update both baselines after any payload
 # or battery change, and set the same value in QGroundControl.
-1	1	MPC_THR_HOVER	0.70	9
+1	1	MPC_THR_HOVER	0.80	9

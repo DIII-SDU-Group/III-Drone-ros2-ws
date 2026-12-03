@@ -63,7 +63,7 @@ output, or log name).
 | Clock of the pose header stamps (Motive frame time or gateway receive time) |  |  |
 | Pose rate on the drone Pi over `OptiTrack_5G`, and Wi-Fi round-trip time to `192.168.10.1` | 120 Hz into the relay, 50 Hz out, 0 rejected; round-trip time not measured | 2026-10-09 |
 | Cage dimensions (distance from the takeoff point to the nearest net, ceiling height), for choosing mission waypoints | 3.4 m (x) × 3.9 m (y) × 2.6 m; distance to the nearest net not measured | 2026-10-09 |
-| `MPC_THR_HOVER` per payload configuration (with and without the payload) | 0.70 (lab configuration, 2026-11-02); 0.79–0.88 measured 2026-12-01 to 12-03 in the same configuration, not yet applied | flight logs 2026-11-02 and 2026-12-01 to 12-03, `hover_thrust_estimate` |
+| `MPC_THR_HOVER` per payload configuration (with and without the payload) | 0.80 in both baselines (2026-12-03), from 0.79–0.88 measured 2026-12-01 to 12-03; 0.70 on 2026-11-02 before the airframe changed | flight logs 2026-11-02 and 2026-12-01 to 12-03, `hover_thrust_estimate` |
 | Tuned `EKF2_EV_DELAY` from the first flight logs | 15 ms (vision yaw rate lags the gyro by about 10 ms) | flight log 2026-11-02 |
 
 Stop if a value is unavailable, ambiguous, or inconsistent with the Motive
@@ -259,8 +259,8 @@ vertically and 25 degrees of tilt (20 on the pilot's sticks in Altitude mode),
 and holds the airframe, motor outputs, RC mapping, arming and the
 telemetry radio's port as the `real` baseline does. No geofence is set in the lab: a breach would make PX4 take control
 from the stack's mode, and the safety pilot is the backstop. It holds the lab
-configuration's measured `MPC_THR_HOVER` (0.70) and `EKF2_EV_DELAY` (15 ms),
-both from the 2026-11-02 flight; re-measure them after a payload change. QGroundControl can also load the file by hand (Parameters,
+configuration's measured `MPC_THR_HOVER` (0.80, from the 2026-12-01 to
+2026-12-03 flights) and `EKF2_EV_DELAY` (15 ms, from the 2026-11-02 flight); re-measure them after a payload change. QGroundControl can also load the file by hand (Parameters,
 Tools, Load from file), followed by a reboot of the flight controller.
 
 From now on the Pi compares the flight controller with this baseline before

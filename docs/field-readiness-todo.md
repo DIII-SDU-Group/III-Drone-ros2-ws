@@ -8,291 +8,56 @@ record, and the frozen backlogs listed in
 verified, add the date and evidence, and delete it at the next clean-up. Last
 consolidated 2026-12-03.
 
-Order of work: **A** before lab round 2, **B** in lab round 2, **C** before the
-first outdoor flight (including the outdoor test plan, its tooling, the bench
-tests of the sensors and the charger/gripper, a manual shake-down flight, and
-the separate two-radar data acquisition),
-**D** in the outdoor acceptance stages. **E** holds non-blocking items.
+The OptiTrack lab work (sections A and B) is closed. Order of work now: **C**
+before the first outdoor flight (including the outdoor test plan, its tooling,
+the bench tests of the sensors and the charger/gripper, a manual shake-down
+flight, and the separate two-radar data acquisition), **D** in the outdoor
+acceptance stages. **E** holds non-blocking items. The on-site items for the
+first field day are in the [field test 2026-12-04](field-test-2026-12-04.md)
+document.
 
 Nothing here authorizes a flight. Flights follow the
-[OptiTrack session checklist](opti-track-lab-session-checklist.md) and the
-[field inspection operations](field-inspection-operations.md) procedure, with an
-RC safety pilot.
+[field inspection operations](field-inspection-operations.md) procedure and the
+field test document, with an RC safety pilot.
 
-## Where lab round 1 ended (2026-10-09 to 2026-11-02)
+## Where the OptiTrack lab ended (2026-10-09 to 2026-12-03)
 
-- **Done:**
-  - Rigid body 10 is in place.
-  - The Pi is on `OptiTrack_5G` (hidden SSID) with stack domain 42.
-  - The PX4 `opti_track` baseline is applied.
-  - The pose relay is ready.
-  - The body-alignment calibration was implemented and run (yaw 88.47°). It is
-    saved only in the Pi's opti_track parameter set.
-  - The Motive axes were checked by hand against PX4 local position: +x, +y and a
-    90° turn.
-- **Sideways flight and yaw instability:** one diagonal motor pair saturated at
-  100 %. After an ESC recalibration and motor-mount adjustment on 2026-11-02,
-  the pairs are balanced (0.83/0.75) and Hold is steady.
-- **Measured on 2026-11-02:** `MPC_THR_HOVER` 0.70 and `EKF2_EV_DELAY` 15 ms.
-  Both are in both baselines.
-- **GUI custom operations:** take-off, hover and land work. Fly to position was
-  rejected twice. Both were correct rejections: a −1 m step would have ended
-  below the minimum target altitude. The minimum was lowered to 0.25 m on the
-  Pi only.
-- **Built and tested on 2026-11-02 but not yet deployed:**
-  - the manoeuvre rejection reason shown in the GUI;
-  - live output for `iii system attach`/`logs`.
-- **Not yet flown:** a successful GUI position step, and missions M1–M4.
-
-## Where lab round 2 stands (2026-11-30 to 2026-12-03)
-
-- **Done:**
-  - The Pi runs the `opti_track` profile (provisioned 2026-11-30 and again
-    2026-12-02). It was deployed from the laptop several times, last on
-    2026-12-03 with the flight-data power-loss fixes. The opti_track baseline
-    matched the flight controller on 2026-12-01.
-  - The CLI output rework is on both the Pi and the laptop (2026-12-01).
+- **Round 1 (2026-10-09 to 2026-11-02):**
+  - rigid body 10, the Pi on `OptiTrack_5G` with stack domain 42, the PX4
+    `opti_track` baseline and the pose relay;
+  - the body-alignment calibration (yaw 88.47°, saved only in the Pi's
+    opti_track parameter set) and a hand check of the Motive axes;
+  - `EKF2_EV_DELAY` 15 ms measured;
+  - GUI custom operations: take-off, hover and land work; two fly-to-position
+    rejections were correct (below the minimum target altitude, lowered to
+    0.25 m on the Pi only).
+- **Round 2 (2026-11-30 to 2026-12-03):**
+  - The Pi runs the `opti_track` profile and was deployed from the laptop
+    several times, last on 2026-12-03. The CLI output rework is on both sides.
   - III Mission: the RC switch's Mission position starts the selected mission.
     It passed SIM and is deployed with the baseline applied (2026-12-01).
   - Flight data: one record per flight (rosbag, III logs, PX4 log), written by
     the system daemon and pulled with `iii flight-data pull --latest`. It
-    passed SIM qualification and is used after every lab flight. PX4 logs
-    download through the Pi at about 850 kB/s, and PX4's clock is kept on UTC.
-  - The battery now reads in PX4: the power module is DroneCAN, not INA226.
-    Set on the aircraft and in both baselines on 2026-12-03 (`a5d1c09`).
-  - Motor outputs were reassigned on the flight controller on 2026-12-01
-    (MAIN1–4 → M4, M2, M1, M3); both baselines match (`23b7d3d`).
-  - The transmitter's failing SD card was replaced (EdgeTX 2.6.0, model
-    "III2"); the old card is backed up in `~/tx16s-sd-backup-2026-11-30`.
-- **The airframe is not fit for more than short, gentle lab hovers** (see A5):
-  - Hover thrust is 0.79–0.88 (thrust-to-weight about 1.2), against 0.70 on
-    2026-11-02. Motors reach 100 % in a plain hover.
-  - On 2026-12-02, during the first M1 attempt, PX4 reset in the air and the
-    aircraft fell. The cause was a loose main battery connector, now reseated.
-  - Since that fall: the counter-clockwise pair (M1, M2) works harder (yaw
-    term +0.05 to +0.09 on 2026-12-03, against +0.02 after balancing on
-    2026-12-01), a roll wobble of about 1.3 Hz, and about twice the Y-axis and
-    roll vibration. The 2026-12-03 14:11Z flight sank about 0.75 m with thrust
-    saturated. Slipping motor clamps are suspected.
-- **Not yet flown:** M1–M4 to completion, a GUI position step, and the GUI
-  exercise.
-
-## A. Before lab round 2
-
-### A1. Commit the uncommitted lab work
-
-- [x] 2026-11-30: committed and pushed on `deployment-infrastructure-redesign`
-      (workspace `f5e4f07`, lock updated and verified), with the submodule
-      commits:
-  - Interfaces `a952130`
-  - Contracts `6b82f14`
-  - Configuration `c8a6e9f`
-  - Core `bce73a4`
-  - Mission `2c7dce6`
-  - Runtime `9dc1f0d`
-  - GC `762091e`
-  - CLI `97bbe1b`
-
-  Evidence:
-  - the devcontainer build passed;
-  - `colcon test` passed for Interfaces, Configuration, Core, Mission, Runtime,
-    GC and Supervision (1567 tests, 0 failures);
-  - the CLI (310), Contracts (46) and PX4 baseline (16) tests passed;
-  - the GUI frontend passed: vitest 165, lint, typecheck and the contracts
-    check.
-
-  The `PX4-Autopilot` paper airframe stays uncommitted.
-
-### A2. Deploy to the aircraft and the laptop (landed, disarmed)
-
-- [x] 2026-11-30: ARM64 cross-build of `f5e4f07` on the laptop. Of the 16
-      packages, these were rebuilt: Interfaces, Core, Mission and the Micro
-      XRCE-DDS agent. The install tree is in `.cache/iii/arm64-cross/install`,
-      so the deploy below only rebuilds what changes after it.
-- [x] 2026-11-30 to 2026-12-03: `iii deploy dev --host iii.local --build`
-      run from the laptop several times, last on 2026-12-03 (flight-data
-      power-loss fixes). The Pi was moved from `hil` to `opti_track` with
-      `iii host provision` (2026-11-30, again 2026-12-02).
-- [x] 2026-11-30: `python3 scripts/install_gc.py --profile deploy` installed
-      revision `f5e4f07`, and the cross-builder image is current.
-      `iii gc start` serves the new GUI, and its proxy carries the mDNS
-      discovery fix. Run `iii gc start` at the lab.
-- [ ] Confirm that the Pi-only opti_track values survived the deploy:
-      `minimum_target_altitude` 0.25 and `body_alignment_*`. Decide whether
-      `opti_track` needs its own tracked minimum altitude: it shares the `real`
-      family, where the value is 1.0.
-- [x] 2026-12-01: `iii px4 param-baseline --profile opti_track --host
-      iii.local --dry-run` reported that the flight controller already matches
-      the baseline; the baseline with `COM_FLTMODE6` 3 was applied the same day.
-      The battery parameters changed on the aircraft on 2026-12-03 and the
-      baselines followed (`a5d1c09`): run the dry run once more before the next
-      flight. `MPC_THR_HOVER` 0.70 no longer matches the aircraft (A5).
-- [ ] The flight controller runs the workspace's latest built PX4. Reflash if
-      not.
-
-### A3. Small fixes worth having in the lab
-
-- [ ] **GUI Map axes.** Without a power line, the Map draws the top-down x/y
-      position under the labels "Lateral/Vertical offset". It should switch to
-      a top-down view labelled x and y (`src/III-Drone-GC/frontend/src/components/MapView.tsx`).
-- [x] **Actionable CLI errors.** Fixed on 2026-11-30 (CLI `cf7e698`). A routed
-      command that failed showed only `III_RUNTIME_ROUTE_FAILED: … status 30`
-      (seen on 2026-10-09, 2026-10-29 and 2026-11-02, each time because the
-      system was not booted). The cause was that the Pi's output was
-      discarded on the ground computer; it is now shown. A failure without
-      output names the Pi's stderr and suggests `iii system status` on that
-      target, and every command ends with one `Result:` line. Lifecycle
-      commands report progress while they run.
-- [x] 2026-12-01: **Roll out the CLI output changes.** The Pi was deployed and
-      the laptop installed at `6063d81`; routed commands work. Live progress
-      for `iii host provision` and `iii host image write` followed on
-      2026-12-02 (`fc6f4b7`). Original step: update the Pi with
-      `iii deploy dev --host iii.local --path tools/III-Drone-CLI`, then
-      reinstall the laptop with `python3 scripts/install_gc.py --profile
-      deploy`. Do both together: routed commands require the same CLI on both
-      sides. The deploy restarts the Pi's system daemon, so do it landed and
-      disarmed, then boot and start again.
-- [ ] **`iii.local` resolution.** On 2026-11-02 mDNS did not resolve `iii.local`
-      on the lab network until retried; nmap found the Pi at `192.168.10.71`.
-      It failed again on 2026-11-30 and 2026-12-01 right after the Pi booted,
-      and resolved on a retry.
-      Document the fallback (the IP address, or `iii host inspect`), or make the
-      CLI fall back on its own.
-
-### A4. Worksheet values still to capture
-
-These come from the [readiness worksheet](opti-track-lab-readiness.md#still-to-capture-at-the-lab).
-Record them in the worksheet as they are measured.
-
-- [x] The Motive up axis and the world axes (Z-up; +x/+y checked by hand,
-      2026-10-09 and 2026-10-29). Recorded in the worksheet on 2026-12-03.
-- [x] The rigid-body axes relative to the airframe (nose about 90° CCW from
-      rigid-body x, 2026-10-29).
-- [x] The body-alignment result: residual 1.4°, uncertainty 0.26°, delay about
-      10 ms (2026-10-29).
-- [ ] Which clock stamps the pose headers.
-- [ ] The Wi-Fi round-trip time. The pose rate is known: 120 Hz into the relay,
-      50 Hz out (2026-10-09).
-- [ ] The distance from the take-off point to the nearest net. The cage is
-      3.4 × 3.9 × 2.6 m.
-- [ ] Which payload configuration the hover thrust belongs to. 2026-12-01 to
-      12-03 all flew the same configuration (0.79–0.88).
-
-### A5. Airframe fit to fly (blocking)
-
-Found in round 2; see "Where lab round 2 stands". None of B or C7 should go
-beyond short, gentle hovers until these are done.
-
-- [ ] **Thrust margin.** Hover is 0.79–0.88 of full thrust; the target is about
-      0.5–0.6 (thrust-to-weight 1.8–2). Weigh the aircraft, check propellers,
-      motors and battery against the motors' rated thrust, then reduce weight
-      or fit more thrust. A lighter, full battery gave 0.80 (2026-12-01).
-- [ ] **Hover thrust parameter.** Until the margin is fixed, set
-      `MPC_THR_HOVER` to the measured value (about 0.8) in QGroundControl and
-      in both baselines. It is still 0.70.
-- [ ] **Motor mounts.** Check every motor clamp and arm for play, paint a line
-      across each clamp and arm, and check each motor's tilt with an
-      inclinometer. Then correct the yaw imbalance (CCW pair high; lean the
-      motor tops clockwise seen from above) and re-check the roll wobble and
-      the Y vibration in the next log. Also compare the roll and pitch rate
-      gains: roll D is about 7× pitch D.
-- [ ] **Battery connector.** Powered wiggle test of the main connector after
-      the 2026-12-02 in-flight reset; consider a redundant supply through
-      POWER2.
-- [ ] **Battery reading.** Confirm the voltage appears in a flight log since
-      `a5d1c09`, and that a low value triggers PX4's failsafe (see C3).
-- [ ] **Transmitter.** Tighten the throttle stick's friction (it slid down when
-      tilted), recalibrate the sticks and QGroundControl's RC calibration,
-      set the receiver failsafe (it is "not set"), and check PX4's RC-loss
-      reaction with the props off.
-
-## B. Lab round 2: what to fly and test
-
-Continue the ladder where it stopped; the earlier rungs passed in round 1.
-Re-run the disarmed acceptance (checklist §4) once, after the deploy.
-
-- [ ] GUI custom operations from a GUI take-off at 1.2 m:
-  - Hover;
-  - Fly to position, `drone`, x = +1, then x = −1;
-  - a `world` target;
-  - a yaw step.
-- [ ] Deliberately send a target that is too low, and check that the GUI shows
-      the rejection reason.
-- [ ] M1 `opti-track-hover`. Attempted 2026-12-02: aborted about 23 s in by
-      the in-flight PX4 reset (loose battery connector).
-- [ ] M2 `opti-track-maneuvers`.
-- [ ] M3 `opti-track-cycle`, including the case where no Proceed arrives (it
-      lands after 60 s).
-- [ ] M4 `opti-track-mode-loop`: several laps; end it once from the GUI and once
-      by the pilot's stick or mode switch.
-- [ ] Hover thrust **with and without the payload**: read
-      `hover_thrust_estimate` and record both. The outdoor configuration
-      carries the payload. 2026-12-01 to 12-03: 0.79–0.88, one configuration
-      only (A5).
-
-- [ ] **RC switch Mission position (III Mission).** 2026-12-01: passed in SIM
-      on the workstation (`check_mission_switch_sim.py`: III Mission first,
-      the owned mode with the executor in charge 1.00–1.02 s later; Hold ends
-      it; nothing starts while disarmed; re-selection registers exactly one
-      replacer), deployed, and the opti_track baseline applied (PX4 shows
-      "III Mission … Replaces mode: Mission"). Remaining, in the lab: the
-      props-off switch check from the session checklist, then
-      `opti-track-hover` started airborne from the switch. On 2026-12-02 a
-      mission started in the air (`mission_started opti-track-hover`), but it
-      was not confirmed to come from the switch, and the flight ended in the
-      PX4 reset (A5).
-- [ ] **Exercise the whole GUI.** Work through every page and control the
-      `opti_track` profile offers, disarmed first and then in flight, and fix
-      what comes up:
-  - Dashboard;
-  - Runtime (boot, start, stop, restart, service actions);
-  - Flight (arm, take-off, Hold, land, calibration);
-  - Mission (select, start, Proceed, stop);
-  - Custom operations (every operation and both frames);
-  - Map;
-  - Configuration (read, edit, write gating while armed);
-  - Rosbags (recorder status and the recordings by date and segment);
-  - Logs;
-  - Payload and Perception (their empty and unavailable states without the
-    payload).
-
-  Record each defect with its page, the steps, and the expected and observed
-  results. Fix it, and check the fix in SIM before the next lab session.
-  Re-check the fixed controls in the lab. The power-line pages that need the
-  cable wait for D.
-
-Things the outdoor flights depend on that the lab can prove more cheaply:
-
-- [ ] **Pilot takeover:**
-  - RC/QGC takeover from a stack mode, from a mission and from a custom
-    operation;
-  - the stick-override threshold (see C2);
-  - Global Hold from the GUI;
-  - closing the browser or letting the lease expire during a custom operation
-    (GUI v2 acceptance, "RC/QGC takeover").
-- [ ] **Hand-over between a mission and a custom operation in flight.** It was
-      only partly tested in simulation (`custom-operation-remaining-backlog.md`).
-- [ ] **Resume after a manual takeover.** From the root `todo`: decide the
-      behaviour and implement it, then test it here first.
-- [ ] **Motion-capture outage response.** Occlude the rigid body briefly at
-      hover with the pilot ready: the relay stops, PX4 falls back, the pilot
-      lands. Never touch the lab gateway.
-- [x] 2026-12-02: **Post-flight data path.** `iii flight-data pull --latest`
-      has pulled every lab flight since 2026-12-02 (first: 75 MB, 29-topic
-      bag, PX4 log staged 83 s after landing). Still to check:
-      `iii system attach` shows live logs.
-- [ ] **Endurance.** One flight to a battery threshold: it gives the flight time
-      per pack and checks the stack's battery-voltage threshold from the
-      gripper/charger voltage.
-- [ ] **Rehearse the outdoor tests (C5) here.** Run every outdoor test that
-      needs no GNSS, cable or perception, using the outdoor tooling as it will
-      be used in the field:
-  - the transmitter-switch triggers;
-  - the result recording;
-  - the rosbag verification after every flight.
-
-  Fix what the lab finds before going outdoors. Record which outdoor tests
-  could not be rehearsed, and why.
+    passed SIM qualification, recorded every lab flight from 2026-12-02 on, and
+    survives a battery cut right after landing.
+  - The battery reads in PX4 through the DroneCAN power module (2026-12-03,
+    `a5d1c09`). The motor outputs were reassigned on 2026-12-01 (`23b7d3d`).
+  - Airframe: after the in-flight PX4 reset of 2026-12-02 (loose main battery
+    connector, reseated), the motor mounts were readjusted until the aircraft
+    flew well again. Hover needs about 0.8 of full thrust; by decision
+    (2026-12-03) we fly with this margin and expect it to behave better
+    outdoors, away from the walls and the floor. Both baselines hold
+    `MPC_THR_HOVER` 0.80.
+  - The transmitter's SD card was replaced (EdgeTX 2.6.0, model "III2"; backup
+    in `~/tx16s-sd-backup-2026-11-30`), the throttle stick fixed and the
+    receiver failsafe set.
+- **Closed without flying (2026-12-03):** a GUI position step, missions M1–M4
+  (M1 was cut short by the 2026-12-02 reset), the whole-GUI exercise, the
+  pilot-takeover and hand-over checks, the motion-capture outage, an endurance
+  flight and the outdoor rehearsal. The outdoor ones are carried into the test
+  plan (C5) and the open-area stage (D). The worksheet values not captured
+  (pose-stamp clock, Wi-Fi round-trip time, distance to the nets) are only
+  needed in the lab.
 
 ## C. Before the first outdoor flight
 
@@ -317,7 +82,8 @@ Things the outdoor flights depend on that the lab can prove more cheaply:
 
 ### C2. Real parameter set review
 
-The HIL soaks qualified the **sim** set. Adopt its system values into the
+An active to-do (2026-12-03), not a deferred review: do it before any automated
+outdoor test. The HIL soaks qualified the **sim** set. Adopt its system values into the
 `real` family, and measure only what is hardware-specific (device paths, sensor
 mounts, gripper geometry, RC and battery values).
 
@@ -355,37 +121,39 @@ mounts, gripper geometry, RC and battery values).
 
 ### C3. PX4 and airframe
 
-- [ ] **Battery voltage to PX4.** 2026-12-03: PX4 now reads the battery from
-      the DroneCAN power module (`UAVCAN_SUB_BAT` 1, `SENS_EN_INA226` 0; it
-      read 0 V since 2026-10-08 because only the INA226 driver was enabled).
-      Remaining: see the voltage in a flight log, verify that a low value
-      triggers the failsafe, and decide whether the gripper/charger reading
-      still needs forwarding outdoors. Original note: PX4 reads 0 V, because the
-      flight battery is measured by the cable gripper/charger. That makes `COM_LOW_BAT_ACT` and
-      the `BAT_*_THR` levels inert, indoors as well. Forward the voltage, and the
-      current if available, from ROS to PX4: either MAVLink `BATTERY_STATUS`
-      from the Pi, or a `/fmu/in/battery_status` DDS topic, which needs a change
-      to PX4's `dds_topics.yaml` (third-party: ask first). Verify that a low
-      value triggers the failsafe.
-- [ ] Measure the GNSS antenna and flight-controller offsets: `EKF2_GPS_POS_X/Y/Z`
-      (the midpoint of the two antennas) and `EKF2_IMU_POS_X/Y/Z`, from the
-      centre of gravity, X forward, Y right, Z down.
-- [ ] **Dual-RTK heading on the ground.** The real baseline turns the
-      magnetometer off (`EKF2_MAG_TYPE 5`) and fuses GNSS heading
-      (`EKF2_GPS_CTRL 15`, moving base). Check outdoors, disarmed, that the
-      heading is valid and correct before any flight. A wrong or absent heading
-      has no magnetometer fallback.
-- [ ] **RC-loss action.** The real baseline has `NAV_RCL_ACT 0` (no action)
-      with `COM_RC_LOSS_T` 5 s. Decide the outdoor action.
-- [ ] **Outdoor geofence.** The lab deliberately has none. Decide for outdoors
-      (it is not in any baseline).
-- [ ] Hover thrust with the outdoor payload: if it differs from 0.70, set it in
-      QGroundControl and in both baselines. It does: 0.79–0.88 measured in the
-      lab (A5).
-- [ ] Confirm the 6S battery levels in the real baseline and the stack's
-      voltage threshold.
-- [ ] Apply the real baseline (`iii px4 param-baseline --profile real`) after
-      the last lab session, and provision the Pi for `real`.
+- [ ] **Battery failsafe.** PX4 reads the battery from the DroneCAN power
+      module since 2026-12-03 (`UAVCAN_SUB_BAT` 1, `SENS_EN_INA226` 0). Checked
+      in the flight logs of 2026-12-03: always connected, 23.5–25.1 V,
+      up to 40 A, no warning. With `UAVCAN_SUB_BAT` 1 PX4 takes the module's
+      own state of charge, and the warnings compare that against `BAT_*_THR`;
+      `BAT1_N_CELLS`, `BAT1_V_EMPTY` and `BAT1_V_CHARGED` are not used. The
+      module's value is a straight line of the instantaneous voltage:
+      0 % at 3.50 V and 100 % at 4.20 V per cell (fit residual 0.3 %), with no
+      load compensation. It drops by about 0.25 under hover load (0.83 at rest
+      to 0.58 in flight). So the critical level (7 %, Land) means 3.55 V per
+      cell under load and low (15 %) means 3.61 V; and since PX4 never lowers
+      a warning, a sag in a climb can latch it. Recommended: set
+      `UAVCAN_SUB_BAT` 2 (PX4 filters the voltage and current through its own
+      battery model: 6S, 3.6–4.05 V per cell, internal resistance estimated),
+      reboot, check the remaining value at rest and in a hover, and check the
+      warning on the ground by raising `BAT_LOW_THR` above the current
+      remaining value for a moment (props off). Also confirm the stack's
+      battery threshold (22.6 V on the Pi) against the same levels. The
+      gripper/charger reading no longer needs forwarding to PX4.
+- [x] 2026-12-03: **GNSS and IMU offsets, dual-RTK heading, outdoor
+      geofence:** moved to the [field test 2026-12-04](field-test-2026-12-04.md)
+      document, to do on site.
+- [x] 2026-12-03: **RC-loss action:** decided to stay at none
+      (`NAV_RCL_ACT 0`, `COM_RC_LOSS_T` 5 s, as in the real baseline). The
+      safety pilot flies every flight.
+- [x] 2026-12-03: **Hover thrust:** `MPC_THR_HOVER` 0.80 in both baselines,
+      from the 2026-12-01 to 12-03 hovers (thrust setpoint 0.79–0.89, mean
+      motor output 0.71–0.77). The aircraft gets it with the next
+      `iii px4 param-baseline`. Re-measure if the outdoor payload differs.
+- [ ] Apply the real baseline (`iii px4 param-baseline --profile real`) and
+      provision the Pi for `real`.
+- [ ] The flight controller runs the workspace's latest built PX4. Reflash if
+      not (carried over from the lab).
 
 ### C4. Field ground computer and deployment
 
@@ -403,6 +171,9 @@ mounts, gripper geometry, RC and battery values).
 - [ ] **Field network.** Decide which network the Pi and the laptop share
       outdoors (Wi-Fi slot for `real`, or the field router), and how `iii.local`
       or the address is found there. Provision it, and test it before leaving.
+      In the lab mDNS sometimes failed to resolve `iii.local` right after the
+      Pi booted (2026-11-02, 11-30, 12-01): document the fallback (the IP
+      address, or `iii host inspect`), or make the CLI fall back on its own.
 - [ ] **Clock without internet.** Set up chrony on the laptop as the Pi's time
       source (`iii host clock sync`), and test it with the internet off.
 - [ ] **Commands from the root `todo`:**
@@ -417,8 +188,11 @@ mounts, gripper geometry, RC and battery values).
 
 ### C5. Outdoor test plan and tooling
 
-- [ ] **Write the outdoor test plan.** It lists every test from the shake-down
-      flight (C7) up to the power-line site (D). For each test it gives:
+- [ ] **Write the full outdoor test plan, and design the scripts, missions and
+      procedures behind it, so that the field days move quickly.** Priority
+      after the first field day. The plan lists every test from the
+      shake-down flight (C7) up to the power-line site (D). For each test it
+      gives:
   - its purpose and preconditions;
   - its steps;
   - its pass and stop criteria;
@@ -428,7 +202,14 @@ mounts, gripper geometry, RC and battery values).
   It takes in the GUI v2 acceptance stages, the risk-register rows, the open
   items of C1–C3, and the outdoor-only checks (GNSS heading, wind, the
   perception and the cable). Each test is either a single flight or a group of
-  flights done on one battery.
+  flights done on one battery. It also takes the lab checks that were closed
+  without flying: a GUI position step, the OptiTrack-style mission ladder
+  (hover, manoeuvres, cycle, mode loop), III Mission started airborne from the
+  switch, the whole-GUI exercise, pilot takeover (RC/QGC from a stack mode, a
+  mission and a custom operation; the stick-override threshold; Global Hold;
+  lease expiry), the mission/custom-operation hand-over, resume after a manual
+  takeover (decide the behaviour first), and an endurance flight for the
+  flight time per pack.
 - [ ] **Prepare the scripts, mission specifications and tooling** for running
       each test and recording its result: mission specs and trees per test, and
       a result record per test and flight that names the flight log, the rosbag,
@@ -449,16 +230,61 @@ mounts, gripper geometry, RC and battery values).
       battery cut right after landing (2026-12-03) lost the PX4 log and a bag's
       metadata; PX4 logs and bags are now fsynced and recovered at the next
       daemon start (`fb3824f`, `ad13365`), and the lost log was recovered from
-      the SD card. Remaining:
-  - being fixed on 2026-12-03: `flight.yaml` lists only the first bag when a
-    re-date splits the recording into `rosbag` and `rosbag_2`; a near-empty
-    pre-sync bag on every cold boot; a cut-off bag that could not be
-    reindexed;
+      the SD card. `flight.yaml` summarizes every bag, and a clock step before
+      anything ran no longer leaves a near-empty `rosbag` beside `rosbag_2`
+      (`110cda1`, `553f26d`). Remaining:
   - every topic the analysis needs is in the profile's topic list;
   - a power loss mid-flight (not just after landing) leaves a cut-off flight
     with a readable bag;
   - a post-flight check confirms each bag is complete and readable, and lists
-    any missing topics or gaps.
+    any missing topics or gaps (part of the pull report below).
+- [ ] **PX4 logs on demand instead of auto stop.** Today III stops itself after
+      every flight so the daemon can download the PX4 log, and the operator
+      must start it again. Change: no auto stop. At each cut the daemon only
+      lists PX4's log entries (about 0.1 s, no download) and records the
+      flight's PX4 logs as "on PX4" in the flight record, so `status`, `list`
+      and `info` show them. `iii flight-data pull` downloads the PX4 logs of
+      the flights it pulls, first onto the Pi, then to the laptop, refused
+      unless the aircraft is disarmed and landed; `pull --all` fetches every
+      pending log at the end of the day. Details to settle:
+  - while a download runs, III's arming check refuses arming with "PX4 log
+    download in progress" (MAVSDK cannot cancel a log download cleanly);
+  - measure the download rate with III running (850 kB/s was measured with
+    the link otherwise idle) and check that the uXRCE-DDS link does not drop
+    messages meanwhile;
+  - PX4's SD card becomes the store until a pull: check `SDLOG_DIRS_MAX` and
+    the card's free space, and flag a pending log that disappears;
+  - remove the auto stop and its keep-running list, and update the flight
+    cut (a flight still ends at a disarm with no mission running), the docs,
+    the GUI and the SIM qualification script;
+  - qualify in SIM on the workstation, then on the aircraft.
+- [ ] **Pull report.** `iii flight-data pull` ends with one line per part of
+      each flight: the rosbag (readable, duration, topics against the
+      profile's list, gaps), the III logs and each PX4 log (pulled, still on
+      PX4, or missing), and a `Result:` of WARN when anything is missing or
+      cut off. The on-demand PX4 logs above remove the usual cause, but a
+      power loss or a cut-off bag still needs to show.
+- [ ] **Live visualization and rosbag playback.** Show selected topics live
+      on the laptop over the Wi-Fi link (for example perception tests before
+      a flight), and replay pulled bags with the same views. Proposed design:
+  - visualization profiles in the workspace (for example `flight`,
+    `perception`, `powerline`), each a topic list with QoS, an optional rate
+    limit per topic, and an RViz configuration (`field_rviz.rviz` is a
+    starting point);
+  - on the Pi, `iii viz start <profile>` and `iii viz stop` run a supervised
+    `domain_bridge` that forwards only that profile's topics from the stack's
+    domain 42 to a separate visualization domain on the Wi-Fi interface, so
+    the stack's own DDS stays private. It is off by default, and
+    `iii system status` shows when it runs;
+  - images forwarded only as compressed topics, rate-limited;
+  - on the laptop, `iii viz open <profile>` starts RViz in the devcontainer
+    with the profile's configuration in the visualization domain, and
+    `iii viz play <flight> --profile <profile>` replays a pulled bag locally
+    into the same view, with no network involved;
+  - alternative considered: Foxglove (or its open fork Lichtblick) through
+    `foxglove_bridge`. It subscribes only to what is on screen and opens
+    MCAP bags directly, but it adds a second visualization tool beside the
+    RViz configurations that exist.
 
 ### C6. Sensors and charger/gripper end to end
 
@@ -482,11 +308,14 @@ mounts, gripper geometry, RC and battery values).
 
 ### C7. Manual outdoor shake-down flight
 
+Planned for 2026-12-04; see the [field test 2026-12-04](field-test-2026-12-04.md)
+document for the on-site steps.
+
 - [ ] Fly the aircraft manually outdoors, safety pilot only, without the stack
       in control. The aim is to see whether the remaining glitches seen in the
       OptiTrack cage come from wall or ground effect there.
   - Fly with the `real` baseline.
-  - Check the GNSS heading first (C3).
+  - Check the GNSS heading first (field test document, 2.2).
   - Fly a hover, gentle translations, yaw turns and climbs, at a height clear
     of ground effect, and one hover near the ground for comparison.
 - [ ] Read the flight logs against the lab flights:
@@ -597,5 +426,9 @@ template. Sign the stages in order and do not skip one:
 - **Stale sources on the Pi.** `iii deploy dev` does not delete files removed
   from the workspace unless `--mirror` is given.
 - **`mavsdk_server` port 50051** is reachable from the Pi's networks.
+- **GUI Map axes.** Without a power line, the Map draws the top-down x/y
+  position under the labels "Lateral/Vertical offset". It should switch to a
+  top-down view labelled x and y
+  (`src/III-Drone-GC/frontend/src/components/MapView.tsx`).
 - **Paper figures.** Switch the wind figure from run 45 to run 47
   (`scripts/paper/sim_soak/runs.yaml`).

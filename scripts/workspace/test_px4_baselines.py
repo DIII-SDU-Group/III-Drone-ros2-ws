@@ -95,7 +95,7 @@ def test_opti_track_baseline_is_vision_only():
     assert isinstance(parameters["EKF2_EV_DELAY"], float)
     assert parameters["EKF2_EV_DELAY"] == 15.0
     # The airframe's measured hover thrust, held by both baselines.
-    assert parameters["MPC_THR_HOVER"] == pytest.approx(0.70)
+    assert parameters["MPC_THR_HOVER"] == pytest.approx(0.80)
     assert _parameters("real")["MPC_THR_HOVER"] == parameters["MPC_THR_HOVER"]
 
 
@@ -170,7 +170,7 @@ def test_real_baseline_takes_its_values_from_the_commissioned_snapshot():
     snapshot = parse_baseline(SNAPSHOT.read_text(encoding="utf-8"))
     for name, value in _parameters("real").items():
         if (name.startswith(TRANSPORT_PREFIXES) or name in SET_DURING_ASSEMBLY
-                or name in MEASURED_AFTER_ASSEMBLY):
+                or name in MEASURED_AFTER_ASSEMBLY or name in BATTERY_AFTER_ASSEMBLY):
             # The transport moved to Ethernet after the snapshot.
             continue
         assert name in snapshot, name
@@ -181,8 +181,8 @@ def test_real_baseline_takes_its_values_from_the_commissioned_snapshot():
 # The transmitter calibration of 2026-10-29 put throttle on channel 2 and pitch
 # on channel 3 (the assembly snapshot has them the other way round).
 RECALIBRATED_AFTER_ASSEMBLY = {"RC_MAP_PITCH": 3, "RC_MAP_THROTTLE": 2}
-# Measured in the steady hover of 2026-11-02.
-MEASURED_AFTER_ASSEMBLY = {"MPC_THR_HOVER": 0.70}
+# Measured in the steady hovers of 2026-12-01 to 2026-12-03.
+MEASURED_AFTER_ASSEMBLY = {"MPC_THR_HOVER": 0.80}
 # The mode switch's third position: PX4's Mission mode, which the selected
 # mission's owned mode replaces (2026-12-01; assembly had External Mode 1).
 MISSION_SWITCH = {"COM_FLTMODE1": 2, "COM_FLTMODE4": 4, "COM_FLTMODE6": 3}
@@ -202,6 +202,18 @@ REWIRED_AFTER_ASSEMBLY = {
     "PWM_MAIN_FUNC3": 101,
     "PWM_MAIN_FUNC4": 103,
 }
+
+
+# The battery is read from the DroneCAN power module, not an I2C INA226 module
+# (2026-12-03; both snapshots subscribe to no battery and enable the INA226).
+BATTERY_AFTER_ASSEMBLY = {"UAVCAN_SUB_BAT": 1, "SENS_EN_INA226": 0}
+
+
+def test_the_battery_comes_from_the_dronecan_power_module():
+    for profile in ("real", "opti_track"):
+        parameters = _parameters(profile)
+        for name, value in BATTERY_AFTER_ASSEMBLY.items():
+            assert parameters[name] == value, (profile, name)
 
 
 def test_the_motor_outputs_follow_the_latest_assignment():
@@ -229,6 +241,7 @@ def test_the_assembled_flight_controller_is_tracked_in_full_with_the_real_baseli
             or name in MEASURED_AFTER_ASSEMBLY
             or name in REWIRED_AFTER_ASSEMBLY
             or name in MISSION_SWITCH
+            or name in BATTERY_AFTER_ASSEMBLY
         ):
             continue
         assert snapshot[name] == pytest.approx(value, rel=1e-6), name

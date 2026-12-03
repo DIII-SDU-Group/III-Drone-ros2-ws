@@ -290,9 +290,11 @@
 1	1	RTL_RETURN_ALT	30.0	9
 1	1	RTL_DESCEND_ALT	10.0	9
 
-# Hover thrust of the airframe in its current configuration, from PX4's hover
-# thrust estimate in a steady hover on 2026-11-02 (0.70). It is the same
+# Hover thrust of the airframe in its current configuration (0.80). Steady
+# hovers from 2026-12-01 to 2026-12-03 measured 0.71-0.77 mean motor output
+# and 0.79-0.89 thrust setpoint (PX4's hover estimate 0.87 on 2026-12-01);
+# 2026-11-02 measured 0.70 before the airframe changed. It is the same
 # airframe as in the lab, so the opti_track baseline holds the same value.
 # Re-measure and update both baselines after any payload or battery change,
 # and set the same value in QGroundControl.
-1	1	MPC_THR_HOVER	0.70	9
+1	1	MPC_THR_HOVER	0.80	9

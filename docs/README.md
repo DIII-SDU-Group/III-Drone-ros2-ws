@@ -23,6 +23,8 @@ Core runtime documentation remains in the package and subsystem guides:
   field ground-computer install, pins, paths, and runtime routing.
 - `host-development-commands.md` for everyday workstation commands.
 - `field-readiness-todo.md` for the open items to close before field flights.
+- `field-test-2026-12-04.md` for the first field day's on-site checks and the
+  manual shake-down flight.
 - `local-record-registry.md` for where the CLI, configuration, and ground-control
   companion keep local operation records.
 - `adr/0010-developer-field-deployment.md` for the deployment decision.
