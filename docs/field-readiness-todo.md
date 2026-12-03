@@ -106,10 +106,17 @@ mounts, gripper geometry, RC and battery values).
   - the mapper gates.
 - [ ] Lower `/mission/manual_stick_input_threshold` (real 0.35, sim 0.1). It
       must stay below PX4's own 30 % stick override.
-- [ ] **Payload status rate.** The real `charger_gripper_node` runs a 100 Hz
-      timer that reads one serial byte per tick, about 11 frames/s in practice.
-      Target 10–20 Hz in both the real and the sim node, and drain every
-      available byte per tick.
+- [x] 2026-12-03: **Payload status rate.** The charger/gripper board sends one
+      status frame per second, by design; the node reads every byte it gets.
+      `/inspection_demo/battery_topic_timeout_s` is 3.5 s in `real` (was
+      2.0 s, which one late frame turned stale).
+- [ ] **Gripper status at 1 Hz in SIM.** The stack learns of a cable capture
+      or release up to about 1 s late, and gripper commands go out every
+      500 ms. SIM qualified the cable landing and take-off with the simulated
+      charger/gripper at 50 Hz. Set the simulated node to 1 Hz, as the real
+      board, and re-qualify the cable landing and take-off in SIM before any
+      cable work. Optionally lower `battery_voltage_avg_filter_size` and
+      `charging_power_avg_filter_size` (10 samples = 10 s at 1 Hz).
 - [ ] Decide the SIM battery and charger model values against the real pack and
       charger (`simulated-charger-gripper-plan.md`): capacity, efficiency and
       charge power. They drive the recharge thresholds.
