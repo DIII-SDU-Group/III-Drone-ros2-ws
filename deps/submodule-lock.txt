@@ -48,7 +48,7 @@ src/III-Drone-Mission 40f5b56f5887eef7e82839992b962c51785068b4
 src/III-Drone-Runtime 771bfa08874ae4aacb49509fa0fb3beba43fbc03
 src/III-Drone-Simulation a7d5cd06ca7f6810fe87a13dedbafd98435a0bca
 src/III-Drone-Simulation/Gazebo-simulation-assets db33988f6b97d90de196593395e7a82fde6e98b1
-src/III-Drone-Supervision 732d22b970b188920d2cd5cc8deb2f2f9ee265c0
+src/III-Drone-Supervision f094580a44f86ea0b99d36ed94a8223b92dd7fcb
 src/Micro-XRCE-DDS-Agent 73622810d984349b80bbac0ef55fc0b694d62222
 src/dynamic_message_introspection 5ad2f03ec713818dafe0926c81225d6351d65268
 src/iwr6843aop-ROS2-pkg a735032b48fc009cb575863156f00283e0c753d3
