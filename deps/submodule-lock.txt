@@ -39,12 +39,12 @@ PX4-Autopilot/src/modules/uxrce_dds_client/Micro-XRCE-DDS-Client 711aef423edd182
 PX4-Autopilot/src/modules/zenoh/zenoh-pico f093aa7955bb24dfa3e626de084583711e3bac5c
 src/BehaviorTree.CPP 3ff6a32ba0497a08519c77a1436e3b81eff1bcd6
 src/BehaviorTree.ROS2 c72596242684ed6f03796665908d337269afb4b3
-src/III-Drone-Configuration 3056ad912b83d550f11a70a67b4d95cdeb88a27e
+src/III-Drone-Configuration b89c773f0812f360b321598cc622b56ac5f83b59
 src/III-Drone-Contracts 55b83d1dd6d1ee86278e76b4a994dc42d891668d
-src/III-Drone-Core b558ac6a015b48e1259ec29ea3448a492c8596f7
+src/III-Drone-Core 6482bec3c964403d028578889e91946d67bbd8f7
 src/III-Drone-GC 4272cf792b05a6b3237506bae26393505bc713fa
 src/III-Drone-Interfaces 9e640761785f11bcf0ba85d9fbd13e94a17c6d40
-src/III-Drone-Mission 9e520c9ca10d8ccc5429ea6fbff7ed359dc1204a
+src/III-Drone-Mission 66c1bc71b586429d82f18499d5e3ed097a0cfb74
 src/III-Drone-Runtime 1127e20f34db2b977a7151a68ef0a7b260545d4d
 src/III-Drone-Simulation 395df3ec583355e1351255d9c36cc7f721ce26d8
 src/III-Drone-Simulation/Gazebo-simulation-assets db33988f6b97d90de196593395e7a82fde6e98b1
