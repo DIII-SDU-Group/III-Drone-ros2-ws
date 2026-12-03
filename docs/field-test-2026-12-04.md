@@ -33,6 +33,15 @@ These stay open in the to-do; today depends on them:
       which takes effect after a flight controller reboot. With props off,
       QGroundControl shows a plausible remaining charge at rest, and a
       temporarily raised `BAT_LOW_THR` raises the low-battery warning.
+- [ ] Sensors mounted and verified in the lab (to-do C6): the mmWave radar
+      and the cable camera publish at their expected rates, their transforms
+      (`/tf/drone_to_mmwave` and the camera's) match the mounting, and their
+      data is plausible (radar points at known distances, a focused camera
+      image with sensible exposure). Record the rates and transforms.
+- [ ] Charger/gripper connected and verified in the lab (to-do C6): the
+      serial link and its status rate, gripper open and close from the stack
+      and the GUI, the latch and status feedback, and the battery voltage and
+      current it reports.
 - [ ] Charged flight batteries, the transmitter (model "III2"), the laptop
       with QGroundControl and the telemetry radio, a tape measure, and a
       known bearing for the site (a map landmark, or a compass used away from
