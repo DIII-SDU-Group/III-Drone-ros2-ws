@@ -137,6 +137,8 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `node_started`, `node_stopped` | `node`, (`reason`) |
 | `recording_started`, `recording_stopped` | `bag`, (`error`) |
 | `px4_log_listed`, `px4_log_missing` | `file`, `size`, (`listed`) |
+| `px4_log_listing` | `reason`, `result` (`listed`, `failed`), `tries`, (`logs`, `new`, `sd_card_error`, `error`) |
+| `px4_sd_card` | `reason`, `result` (`read`, `failed`), `tries`, (`error`); only after a failed SD card read |
 | `px4_log_download_started`, `px4_log_pulled`, `px4_log_download_failed` | `file`, `size`, (`downloaded_as`, `seconds`, `error`) |
 | `px4_log_torn` | `file`, `size`, `found_size`, `listed_as` |
 | `flight_closed` | `reason` |
@@ -172,7 +174,10 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   same lines. The Runtime API's and the daemon's journals are copied into
   `logs/journal/` about every 30 s and at each cut.
 - **PX4 clock.** It keeps PX4's clock on UTC without GPS (`real`,
-  `opti_track`).
+  `opti_track`): 5 s after the link connects, then every 30 s. A check that
+  cannot read PX4's time (PX4's shell not answering yet after a reboot) is
+  tried again after 2, 5 and 8 s while disarmed, then the 30 s rhythm
+  resumes.
 - **PX4 logs** ("PX4 logs on demand" below): listed at each cut, downloaded
   on request.
 - **Refusals.** While a PX4 log downloads (or PX4 still sends a cancelled
@@ -191,9 +196,10 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   timeline gets `px4_reboot` and `px4_reboot_completed` or
   `px4_reboot_failed`. The link loss does not cut the flight (a lost link
   makes armed and in-air unknown, which fires nothing), the PX4 logs are
-  listed again when the link returns, and the clock keeper checks PX4's
-  clock at once; a setting from before the reboot does not hold back a new
-  one.
+  listed again when the link returns (tried again while PX4's logger comes
+  up, below) and once more when PX4's parameters answer unless that listing
+  succeeded, and the clock keeper checks PX4's clock at once; a setting from
+  before the reboot does not hold back a new one.
 - **Retention.** Whole flights, oldest first, beyond `III_FLIGHT_DATA_MAX_BYTES`
   (default 40 GB) or when free space drops below `III_FLIGHT_DATA_MIN_FREE_BYTES`
   (default 15 GB); never the open flight. Both come from the environment
@@ -234,6 +240,19 @@ PX4's SD card holds every PX4 log until `iii flight-data pull` asks for it.
   flight (before this tree existed) is only counted (`unattributed_count`)
   and never downloaded. A log a flight lists as `on_px4` that PX4 no longer
   lists is `missing` (`px4_log_missing`).
+- **Failed listings.** A listing that fails (right after a reboot PX4's
+  logger and SD card may not answer yet; a MAVLink timeout) is tried again
+  after 2, 5, 8 and 15 s: five tries over about 30 s. The tries run on the
+  downloader's own schedule, so nothing else waits for them and the PX4
+  link's lock is free between them. No try runs while the aircraft is armed,
+  the link is down or the clock is not trusted; the tries go on once it is
+  disarmed again. A new listing (a cut, the link connecting again) starts
+  afresh. The daemon's journal has one line per failed try and one for the
+  listing; the open flight's timeline gets the outcome (`px4_log_listing`
+  with `tries`). A listing whose tries all fail is one error
+  (`px4_log.last_error`, `result: failed` on the timeline) and waits for
+  the next cut, link connect or pull. A failed SD card read (`sd_card.error`)
+  is tried again the same way without listing again (`px4_sd_card`).
 - **PX4's log rotation.** Each listing also reads `SDLOG_DIRS_MAX` and the SD
   card's size and free space (`STORAGE_INFORMATION`). PX4's logger deletes its
   oldest log folders (one per UTC day) at boot while there are more than
