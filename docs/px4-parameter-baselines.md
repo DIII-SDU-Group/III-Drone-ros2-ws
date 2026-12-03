@@ -103,6 +103,63 @@ It reaches the flight controller in one of two ways:
 With neither path the command fails and names both reasons. `iii deploy dev`
 and `iii host provision` never write PX4 parameters.
 
+## Reboot the flight controller
+
+Some parameters take effect only after a reboot of the flight controller, for
+example `UAVCAN_SUB_BAT`, or the offsets set in QGroundControl on site.
+`iii px4 reboot` reboots it through the Pi, without QGroundControl or a power
+cycle:
+
+```bash
+iii px4 reboot --host <pi> --dry-run      # would it go ahead? nothing is sent
+iii px4 reboot --host <pi>
+iii px4 reboot --host <pi> --restart-iii  # III running: stop it, reboot, start it again
+```
+
+The Pi's system daemon owns the PX4 link (`iii-px4-link`), so it sends the
+reboot through that link (MAVSDK `Action.reboot`,
+`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`). The command asks the Pi's Runtime API
+(`POST /cli/px4/reboot`), which passes the request on to the daemon. It
+refuses (exit 20) and names the reason and the way to resolve it, unless all
+of these hold, read on the Pi right before sending:
+
+- PX4 reports the aircraft disarmed and landed, and the Runtime API's vehicle
+  state agrees. `--force` proceeds only when that state cannot be read (PX4
+  has not reported it, or the Runtime API's sources are stale or disagree).
+  It never proceeds when the aircraft reads armed or in flight, and never
+  without a PX4 heartbeat on the link: then nothing can carry the reboot.
+- No mission or custom operation is active.
+- No PX4 log is downloading (`iii flight-data pull`), and no
+  `iii px4 param-baseline` write is in progress.
+- No lifecycle command (boot, start, stop, restart, shutdown) is running or
+  queued on the system daemon.
+- III's flight stack is stopped. A reboot drops PX4's uXRCE-DDS link and
+  unregisters III's PX4 modes, so `iii px4 reboot` refuses while III runs.
+  Stop it first (`iii system stop`), or pass `--restart-iii`, which stops III,
+  reboots, waits for PX4 and then starts III again (`iii system start`, with
+  its own checks, including the baseline check). If III cannot be started
+  again, the command ends with a partial result and says so.
+
+While the flight controller reboots, the daemon refuses `boot`, `start` and
+`restart`. The command then follows the reboot with one line per stage: PX4's
+link drops, its heartbeat returns, and its parameters can be read through the
+link again. It reports how long each stage took (`--timeout`, default 180 s).
+The daemon checks PX4's clock at once afterwards (`real`, `opti_track`) and
+the report shows the result.
+
+The open flight's timeline records `px4_reboot`, and then
+`px4_reboot_completed` (`seconds`) or `px4_reboot_failed` (`error`), which
+explains the gap in the flight's PX4 data. The lost link does not cut the
+flight: while the link is down, the flight data cut policy treats the armed
+and in-air state as unknown and does nothing, and PX4 comes back disarmed.
+When the link returns, the daemon lists PX4's logs again.
+
+`iii px4 param-baseline` through the Pi reboots through the same path, with
+the same refusals. When it may not reboot, for example because III is
+running, it still writes and checks the parameters, ends with a warning
+(exit 10), and names `iii px4 reboot` as the next action (with
+`--restart-iii` when III runs). The USB path reboots over USB as before.
+
 ## Check at boot and start
 
 On `real` and `opti_track` the Pi compares the flight controller with the

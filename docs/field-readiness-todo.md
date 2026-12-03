@@ -162,6 +162,13 @@ mounts, gripper geometry, RC and battery values).
       provision the Pi for `real`.
 - [ ] The flight controller runs the workspace's latest built PX4. Reflash if
       not (carried over from the lab).
+- [ ] **`iii px4 reboot`** (added 2026-12-03): reboots the flight controller
+      through the Pi, refused unless it is disarmed and landed and nothing
+      runs (III stopped, or `--restart-iii`); see
+      [PX4 parameter baselines](px4-parameter-baselines.md). Unit-tested.
+      Remaining: try it against SITL on the workstation, then once on the
+      aircraft (disarmed, props off) after the next deploy, for the
+      `UAVCAN_SUB_BAT` change above and the on-site offsets.
 
 ### C4. Field ground computer and deployment
 

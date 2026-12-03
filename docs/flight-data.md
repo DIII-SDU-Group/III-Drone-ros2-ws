@@ -141,6 +141,8 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `px4_log_torn` | `file`, `size`, `found_size`, `listed_as` |
 | `flight_closed` | `reason` |
 | `clock_unsynchronized`, `clock_synchronized` | `detail`, (`corrected_seconds`) |
+| `px4_reboot` | `forced`, (`overridden`) |
+| `px4_reboot_completed`, `px4_reboot_failed` | `seconds`, (`heartbeat_after_seconds`, `error`) |
 | `flight_renamed` | `previous_id` |
 | `error` | `detail` |
 
@@ -179,7 +181,19 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   III's PX4 arming check, which keeps the aircraft on the ground meanwhile);
   `iii deploy dev`, `iii deploy missions`, `iii host provision`, `iii px4
   param-baseline`, a flight controller reboot and a mission start read the
-  same state (`px4_log.blocking`) and refuse too.
+  same state (`px4_log.blocking`) and refuse too. While the flight controller
+  reboots, `boot`, `start` and `restart` are refused (`PX4_REBOOT_IN_PROGRESS`).
+- **Flight controller reboot** (`iii px4 reboot`, daemon command
+  `px4_reboot`, see [PX4 parameter baselines](px4-parameter-baselines.md)):
+  sent through the PX4 link, refused unless PX4 reports disarmed and landed,
+  no mission or custom operation is active, no PX4 log downloads, no
+  lifecycle command runs and III's flight stack is stopped. The open flight's
+  timeline gets `px4_reboot` and `px4_reboot_completed` or
+  `px4_reboot_failed`. The link loss does not cut the flight (a lost link
+  makes armed and in-air unknown, which fires nothing), the PX4 logs are
+  listed again when the link returns, and the clock keeper checks PX4's
+  clock at once; a setting from before the reboot does not hold back a new
+  one.
 - **Retention.** Whole flights, oldest first, beyond `III_FLIGHT_DATA_MAX_BYTES`
   (default 40 GB) or when free space drops below `III_FLIGHT_DATA_MIN_FREE_BYTES`
   (default 15 GB); never the open flight. Both come from the environment
