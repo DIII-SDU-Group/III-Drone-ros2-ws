@@ -243,8 +243,13 @@ def wait_until(predicate: Callable[[], Any], timeout: float, step: float = 0.25,
 
 
 def iii(*args: str, timeout: float = 300.0) -> subprocess.CompletedProcess[str]:
+    """Run a read-only ``iii`` command (``flight-data pull``) without prompts.
+
+    The CLI refuses operation controls (``--confirm``) on a read-only
+    command with a usage error, so only ``--non-interactive`` is passed.
+    """
     executable = shutil.which("iii") or str(ROOT / "tools" / "III-Drone-CLI" / "bin" / "iii")
-    return subprocess.run([executable, *args, "--confirm", "--non-interactive"],
+    return subprocess.run([executable, *args, "--non-interactive"],
                           capture_output=True, text=True, timeout=timeout, check=False)
 
 

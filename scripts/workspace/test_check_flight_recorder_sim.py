@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -95,3 +96,16 @@ def test_report_collects_failures(capsys) -> None:
     report.skip("(f) z", "not in SIM")
     assert report.failed == ["(b) y"]
     assert capsys.readouterr().out.splitlines() == ["PASS (a) x: fine", "FAIL (b) y: broken", "SKIP (f) z: not in SIM"]
+
+
+def test_iii_passes_no_operation_controls_to_read_only_pulls(monkeypatch):
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, "Result: OK", "")
+
+    monkeypatch.setattr(check.subprocess, "run", run)
+    check.iii("flight-data", "pull", "--latest")
+    assert seen[0][1:] == ["flight-data", "pull", "--latest", "--non-interactive"]
+    assert "--confirm" not in seen[0]
