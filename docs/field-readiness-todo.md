@@ -363,6 +363,15 @@ mounts, gripper geometry, RC and battery values).
 
 ### C6. Sensors and charger/gripper end to end
 
+2026-12-03, bench in the lab on `real`: all three devices verified through the
+stack (radar 20.7 Hz with plausible points, also live in RViz through
+`iii viz`; camera 9.1 Hz; charger/gripper status at 1 Hz, battery 23.03 V
+against PX4's 23.09 V; perception chain active). Fixed on the way: the radar
+board was in flashing mode (SOP switch); usb_cam mis-resolved the
+`/dev/iii/cable-camera` link (Supervision `f094580`). Remaining below:
+the transforms, detection against a real cable, gripper commands and CLOSED
+on a cable, charging.
+
 - [ ] **Sensors, end to end, on the real aircraft.** Test the mmWave radar and
       the cable camera through the perception chain to the conductor estimate
       and the power-line map, against a real cable or a mock-up:

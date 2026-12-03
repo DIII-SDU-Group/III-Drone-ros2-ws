@@ -40,15 +40,17 @@ These stay open in the to-do; today depends on them:
       which takes effect after a flight controller reboot. With props off,
       QGroundControl shows a plausible remaining charge at rest, and a
       temporarily raised `BAT_LOW_THR` raises the low-battery warning.
-- [ ] Sensors mounted and verified in the lab (to-do C6): the mmWave radar
-      and the cable camera publish at their expected rates, their transforms
-      (`/tf/drone_to_mmwave` and the camera's) match the mounting, and their
-      data is plausible (radar points at known distances, a focused camera
-      image with sensible exposure). Record the rates and transforms.
-- [ ] Charger/gripper connected and verified in the lab (to-do C6): the
-      serial link and its status rate, gripper open and close from the stack
-      and the GUI, the latch and status feedback, and the battery voltage and
-      current it reports.
+- [x] 2026-12-03: Sensors mounted and verified in the lab through the stack
+      (`real`, nothing degraded): radar `/sensor/mmwave/points` 20.7 Hz
+      (`points_full` 24 Hz), points at 0.25–3.46 m in frame `mmwave`, shown in
+      RViz through `iii viz` (perception profile); camera 640×480 at 9.1 Hz;
+      the perception chain active. The radar transform is not measured yet
+      (gate L2).
+- [x] 2026-12-03: Charger/gripper connected and verified in the lab through
+      the stack: status at 1 Hz (the board's rate), battery 23.03 V against
+      PX4's 23.09 V, gripper OPEN, charger DISABLED (off the cable). Not done:
+      gripper open/close commands from the stack and the GUI, and the CLOSED
+      status on a conducting cable (gate for P3).
 - [ ] Charged flight batteries, the transmitter (model "III2"), the laptop
       with QGroundControl and the telemetry radio, a tape measure, and a
       known bearing for the site (a map landmark, or a compass used away from

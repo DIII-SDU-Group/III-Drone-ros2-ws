@@ -78,6 +78,12 @@ Pi: stack domain (ROS_DOMAIN_ID, 42)     viz domain (III_VIZ_DOMAIN_ID, 43)     
 
 ## Live view before a flight
 
+Firewall: the laptop must accept UDP from the Pi on the visualization
+domain's ports (DDS domain 43 = UDP 18150–18399). With ufw active, RViz lists
+the topics but receives no data until this is allowed, once per network:
+`sudo ufw allow proto udp from <network>/24 to any port 18150:18399 comment 'iii viz domain 43'`
+(2026-12-03: added for the ground station hotspot, 192.168.0.0/24).
+
 Prerequisites: the laptop is on the Pi's Wi-Fi, the system is booted on the
 Pi (`iii system boot`), the devcontainer runs on the laptop
 (`./iii-dev container up`), and you are logged in to the laptop's desktop
