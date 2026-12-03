@@ -136,13 +136,16 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `cut_held` | `reason` (`mission`, `gripper_on_cable`) |
 | `node_started`, `node_stopped` | `node`, (`reason`) |
 | `recording_started`, `recording_stopped` | `bag`, (`error`) |
+| `recording_dropped` | `bag`, `reason` |
 | `px4_log_listed`, `px4_log_missing` | `file`, `size`, (`listed`) |
 | `px4_log_listing` | `reason`, `result` (`listed`, `failed`), `tries`, (`logs`, `new`, `sd_card_error`, `error`) |
 | `px4_sd_card` | `reason`, `result` (`read`, `failed`), `tries`, (`error`); only after a failed SD card read |
-| `px4_log_download_started`, `px4_log_pulled`, `px4_log_download_failed` | `file`, `size`, (`downloaded_as`, `seconds`, `error`) |
+| `px4_log_download_started`, `px4_log_pulled`, `px4_log_download_failed` | `file`, `size`, (`downloaded_as`, `seconds`, `error`, `cancelled`) |
 | `px4_log_torn` | `file`, `size`, `found_size`, `listed_as` |
+| `px4_log_renamed` | `file`, `size`, `renamed_from` |
 | `flight_closed` | `reason` |
 | `clock_unsynchronized`, `clock_synchronized` | `detail`, (`corrected_seconds`) |
+| `px4_clock_set` | `set_at`, `offset_seconds`, `detail` |
 | `px4_reboot` | `forced`, (`overridden`) |
 | `px4_reboot_completed`, `px4_reboot_failed` | `seconds`, (`heartbeat_after_seconds`, `error`) |
 | `flight_renamed` | `previous_id` |
@@ -150,7 +153,14 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 
 The CLI and the GUI build the flight's segments from it: ground before the
 first arm, each airborne stretch (takeoff to landing), each mission run, each
-custom operation.
+custom operation. `iii flight-data info` and the MCP `flight_data` timeline
+show every other event as a one-line instant (the MCP segment carries its
+`event` and `fields`), for example `PX4 rebooted (planned) in 41 s`, `PX4 logs
+listed after 3 tries (link connected): 12 on PX4, 1 new`, `PX4 log listing
+failed after 5 tries (cut): ...`, `PX4 SD card read after 2 tries`.
+Consecutive node starts or stops for the same reason are one instant
+(`4 nodes started (system start)`); `flight_opened` and `flight_closed` are
+the record's start and end.
 
 ## The system daemon's flight data module
 

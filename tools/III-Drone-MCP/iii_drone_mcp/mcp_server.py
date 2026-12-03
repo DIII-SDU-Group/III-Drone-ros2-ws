@@ -1142,7 +1142,10 @@ class DroneMcpServer:
                 "III_FLIGHT_DATA_ROOT or the workspace's flight-data/; profile to this host's runtime profile, "
                 "else all) for flights overlapping a UTC window (since/until), optionally flown only or with a "
                 "mission id. timeline returns one flight's record, events and derived segments (flight_id: an id, "
-                "<profile>/<date>/<id>, 'latest' = newest flown, or 'open').",
+                "<profile>/<date>/<id>, 'latest' = newest flown, or 'open'); segments are ground, airborne, mission "
+                "and custom operation stretches plus instants (end null, with event, fields and a readable detail): "
+                "arming, gripper, PX4 logs, PX4 reboots (px4_reboot*), PX4 log listings and SD card reads "
+                "(result, tries), clocks, recording, grouped node starts/stops and errors.",
                 _object_schema(
                     {
                         "command": {"type": "string", "enum": ["status", "list", "timeline"]},

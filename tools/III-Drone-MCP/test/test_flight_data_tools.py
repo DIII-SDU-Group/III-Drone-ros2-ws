@@ -112,6 +112,93 @@ def test_segments_from_the_timeline():
     assert segments[0]["end"] == "2026-12-01T10:01:00+00:00"
 
 
+REBOOT_EVENTS = [
+    {"t": "2026-12-01T10:00:00.000Z", "event": "flight_opened", "reason": "daemon_start", "previous": None},
+    {"t": "2026-12-01T10:00:01.000Z", "event": "recording_started", "bag": "rosbag"},
+    {"t": "2026-12-01T10:01:00.000Z", "event": "node_started", "node": "micro_xrce_dds_agent", "reason": "system start"},
+    {"t": "2026-12-01T10:01:00.100Z", "event": "node_started", "node": "mission_executor", "reason": "system start"},
+    {"t": "2026-12-01T10:02:00.000Z", "event": "node_stopped", "node": "mission_executor", "reason": "system stop"},
+    {"t": "2026-12-01T10:02:10.000Z", "event": "px4_reboot", "forced": False},
+    {"t": "2026-12-01T10:02:51.000Z", "event": "px4_reboot_completed", "seconds": 41.2, "heartbeat_after_seconds": 18.4},
+    {"t": "2026-12-01T10:03:00.000Z", "event": "px4_log_listing", "reason": "link connected", "result": "listed",
+     "tries": 3, "logs": 12, "new": 1},
+    {"t": "2026-12-01T10:03:30.000Z", "event": "px4_sd_card", "reason": "link connected", "result": "read", "tries": 2},
+    {"t": "2026-12-01T10:04:00.000Z", "event": "px4_reboot", "forced": True, "overridden": ["px4_log_blocking"]},
+    {"t": "2026-12-01T10:07:00.000Z", "event": "px4_reboot_failed", "seconds": 180.0, "error": "no heartbeat"},
+    {"t": "2026-12-01T10:08:00.000Z", "event": "px4_log_listing", "reason": "cut", "result": "failed", "tries": 5,
+     "error": "MAVLink timeout"},
+    {"t": "2026-12-01T10:08:30.000Z", "event": "px4_sd_card", "reason": "cut", "result": "failed", "tries": 5,
+     "error": "no STORAGE_INFORMATION"},
+    {"t": "2026-12-01T10:08:40.000Z", "event": "px4_clock_set", "offset_seconds": -3.2,
+     "detail": "PX4 clock set from the onboard computer (it was 3 s behind UTC; no GPS time)"},
+    {"t": "2026-12-01T10:08:50.000Z", "event": "clock_synchronized", "detail": "synced", "corrected_seconds": 75.0},
+    {"t": "2026-12-01T10:08:55.000Z", "event": "px4_log_started_before_flight", "log_start": "2026-12-01T09:59:00Z",
+     "file": "2026-12-01_09-59-00Z.ulg"},
+    {"t": "2026-12-01T10:09:00.000Z", "event": "armed"},
+    {"t": "2026-12-01T10:09:05.000Z", "event": "gripper_closed"},
+    {"t": "2026-12-01T10:09:10.000Z", "event": "disarmed"},
+    {"t": "2026-12-01T10:09:11.000Z", "event": "recording_stopped", "bag": "rosbag", "error": "exit 1"},
+    {"t": "2026-12-01T10:09:11.000Z", "event": "flight_closed", "reason": "cut"},
+]
+
+
+def test_segments_show_reboots_listings_and_the_other_events():
+    record = {"started_at": "2026-12-01T10:00:00Z", "ended_at": "2026-12-01T10:09:11Z"}
+
+    segments = flight_layout.segments(record, REBOOT_EVENTS)
+
+    ground = next(s for s in segments if s["kind"] == "ground")
+    assert "event" not in ground and ground["end"] == "2026-12-01T10:09:00+00:00"
+    by_event = {}
+    for segment in segments:
+        if segment is ground:
+            continue
+        assert segment["end"] is None
+        by_event.setdefault(segment["event"], []).append(segment)
+    assert [(s["kind"], s["detail"]) for s in by_event["px4_reboot"]] == [
+        ("PX4", "reboot requested (iii px4 reboot)"),
+        ("PX4", "reboot requested (iii px4 reboot), forced, overriding px4_log_blocking"),
+    ]
+    assert by_event["px4_reboot"][1]["fields"] == {"forced": True, "overridden": ["px4_log_blocking"]}
+    completed = by_event["px4_reboot_completed"][0]
+    assert completed["detail"] == "rebooted (planned) in 41 s; heartbeat back after 18 s"
+    assert completed["fields"]["seconds"] == 41.2
+    assert by_event["px4_reboot_failed"][0]["detail"] == "reboot failed after 3 min 0 s: no heartbeat"
+    listed, failed = by_event["px4_log_listing"]
+    assert listed["detail"] == "logs listed after 3 tries (link connected): 12 on PX4, 1 new"
+    assert (listed["fields"]["result"], listed["fields"]["tries"]) == ("listed", 3)
+    assert failed["detail"] == "log listing failed after 5 tries (cut): MAVLink timeout"
+    assert (failed["fields"]["result"], failed["fields"]["tries"]) == ("failed", 5)
+    read, unread = by_event["px4_sd_card"]
+    assert read["detail"] == "SD card read after 2 tries (link connected)"
+    assert unread["detail"] == "SD card read failed after 5 tries (cut): no STORAGE_INFORMATION"
+    assert by_event["px4_clock_set"][0]["detail"].startswith("clock set from the onboard computer")
+    assert by_event["clock_synchronized"][0]["detail"] == "onboard clock synchronized; times before corrected by 1 min 15 s"
+    before = by_event["px4_log_started_before_flight"][0]
+    # Placed at the PX4 log's start, before the flight's.
+    assert before["start"] == "2026-12-01T09:59:00+00:00" and segments[0] is before and segments[1] is ground
+    started, stopped = by_event["node_started"][0], by_event["node_stopped"][0]
+    assert started["detail"] == "micro_xrce_dds_agent, mission_executor started (system start)"
+    assert started["fields"] == {"nodes": ["micro_xrce_dds_agent", "mission_executor"], "reason": "system start"}
+    assert stopped["detail"] == "mission_executor stopped (system stop)"
+    assert [s["detail"] for s in by_event["armed"] + by_event["gripper_closed"] + by_event["disarmed"]] == [
+        "armed", "closed", "disarmed"]
+    assert by_event["recording_stopped"][0]["detail"] == "rosbag recording stopped: exit 1"
+    assert "flight_opened" not in by_event and "flight_closed" not in by_event
+
+
+def test_tool_timeline_carries_the_reboot_events(tmp_path):
+    _flight(tmp_path, "hil", "2026-12-01_10-00-00Z", events=REBOOT_EVENTS,
+            record={"ended_at": "2026-12-01T10:09:11Z", "end_reason": "cut"})
+
+    timeline = _tools().flight_data("timeline", root=str(tmp_path), profile="hil", flight_id="2026-12-01_10-00-00Z")
+
+    assert timeline.success
+    events = [s.get("event") for s in timeline.data["segments"]]
+    for name in ("px4_reboot", "px4_reboot_completed", "px4_reboot_failed", "px4_log_listing", "px4_sd_card"):
+        assert name in events
+
+
 def test_default_root_prefers_the_environment(monkeypatch, tmp_path):
     monkeypatch.setenv("III_FLIGHT_DATA_ROOT", str(tmp_path))
     assert flight_layout.default_root() == tmp_path

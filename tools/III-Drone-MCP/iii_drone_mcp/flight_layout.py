@@ -307,26 +307,177 @@ def find_flight(rows: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
 # ----------------------------------------------------------------- timeline
 
 
+def _duration(value: Any) -> str:
+    """Seconds as ``41 s``, ``3 min 5 s`` or ``2 h 4 min`` (as ``iii flight-data``)."""
+    try:
+        seconds = max(0, int(round(float(value))))
+    except (TypeError, ValueError):
+        return "?"
+    if seconds < 60:
+        return f"{seconds} s"
+    minutes, seconds = divmod(seconds, 60)
+    if minutes < 60:
+        return f"{minutes} min {seconds} s"
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours} h {minutes} min"
+
+
+def _tries(event: dict[str, Any]) -> str:
+    tries = int(event.get("tries") or 1)
+    return f" after {tries} tries" if tries > 1 else ""
+
+
+def _reason(event: dict[str, Any]) -> str:
+    return f" ({event['reason']})" if event.get("reason") else ""
+
+
+def _px4_reboot_note(name: str, event: dict[str, Any]) -> str:
+    if name == "px4_reboot":
+        detail = "reboot requested (iii px4 reboot)"
+        if event.get("forced"):
+            detail += ", forced"
+        if event.get("overridden"):
+            detail += ", overriding " + ", ".join(str(o) for o in event["overridden"])
+        return detail
+    if name == "px4_reboot_completed":
+        detail = f"rebooted (planned) in {_duration(event.get('seconds'))}"
+        if event.get("heartbeat_after_seconds") is not None:
+            detail += f"; heartbeat back after {_duration(event['heartbeat_after_seconds'])}"
+        return detail
+    return f"reboot failed after {_duration(event.get('seconds'))}: {event.get('error') or 'no error given'}"
+
+
+def _px4_listing_note(event: dict[str, Any]) -> str:
+    if event.get("result") == "failed":
+        return f"log listing failed{_tries(event)}{_reason(event)}: {event.get('error') or 'no error given'}"
+    detail = f"logs listed{_tries(event)}{_reason(event)}"
+    if event.get("logs") is not None:
+        detail += f": {event['logs']} on PX4, {int(event.get('new') or 0)} new"
+    if event.get("sd_card_error"):
+        detail += f"; SD card not read: {event['sd_card_error']}"
+    return detail
+
+
+def _px4_sd_card_note(event: dict[str, Any]) -> str:
+    if event.get("result") == "failed":
+        return f"SD card read failed{_tries(event)}{_reason(event)}: {event.get('error') or 'no error given'}"
+    return f"SD card read{_tries(event)}{_reason(event)}"
+
+
+PX4_LOG_EVENTS = ("px4_log_listed", "px4_log_pulled", "px4_log_staged", "px4_log_missing", "px4_log_download_started",
+                  "px4_log_download_failed", "px4_log_torn", "px4_log_renamed")
+
+
+def _px4_log_note(name: str, event: dict[str, Any]) -> str:
+    file = event.get("file")
+    if name == "px4_log_download_failed":
+        return f"{file} download failed: {event.get('error')}"
+    if name == "px4_log_torn":
+        return (f"{file} torn ({event.get('found_size')} of {event.get('size')} bytes), deleted; "
+                f"on PX4 again as {event.get('listed_as')}")
+    if name == "px4_log_renamed":
+        return f"{file} renamed from {event.get('renamed_from')}"
+    return f"{file} " + {"px4_log_listed": "on PX4", "px4_log_pulled": "pulled", "px4_log_staged": "pulled",
+                         "px4_log_missing": "missing (PX4 no longer has it)",
+                         "px4_log_download_started": "downloading"}[name]
+
+
+def event_note(event: dict[str, Any]) -> tuple[str, str] | None:
+    """An instant on the timeline as (kind, detail), as ``iii flight-data info`` shows it.
+
+    None for events shown otherwise: ``flight_opened`` and ``flight_closed``
+    are the record's start and end; takeoffs, landings, missions and custom
+    operations are segments; ``segments`` groups ``node_started`` and
+    ``node_stopped``.
+    """
+    name = str(event.get("event"))
+    if name in ("armed", "disarmed"):
+        return "vehicle", name
+    if name in ("gripper_closed", "gripper_opened"):
+        return "gripper", name.split("_", 1)[1]
+    if name == "cut_held":
+        return "held open", str(event.get("reason") or "").replace("_", " ")
+    if name in PX4_LOG_EVENTS:
+        return "PX4 log", _px4_log_note(name, event)
+    if name == "px4_log_started_before_flight":
+        return "PX4 log", "started before this flight (PX4 booted before III)"
+    if name in ("px4_reboot", "px4_reboot_completed", "px4_reboot_failed"):
+        return "PX4", _px4_reboot_note(name, event)
+    if name == "px4_log_listing":
+        return "PX4", _px4_listing_note(event)
+    if name == "px4_sd_card":
+        return "PX4", _px4_sd_card_note(event)
+    if name == "px4_clock_set":
+        detail = str(event.get("detail") or "")
+        detail = detail[4:] if detail.startswith("PX4 ") else detail
+        return "PX4", detail or f"clock set ({event.get('offset_seconds')} s off UTC)"
+    if name == "clock_unsynchronized":
+        return "clock", "onboard clock not synchronized" + (f": {event['detail']}" if event.get("detail") else "")
+    if name == "clock_synchronized":
+        corrected = float(event.get("corrected_seconds") or 0.0)
+        return "clock", "onboard clock synchronized" + (
+            f"; times before corrected by {_duration(abs(corrected))}" if corrected else "")
+    if name == "flight_renamed":
+        return "flight", f"renamed from {event.get('previous_id')} (clock step)"
+    if name == "recording_started":
+        return "rosbag", f"{event.get('bag') or 'rosbag'} recording started"
+    if name == "recording_stopped":
+        return "rosbag", f"{event.get('bag') or 'rosbag'} recording stopped" + (
+            f": {event['error']}" if event.get("error") else "")
+    if name == "recording_dropped":
+        return "rosbag", f"{event.get('bag') or 'rosbag'} dropped" + _reason(event)
+    if name == "error":
+        return "error", str(event.get("detail") or "")
+    return None
+
+
+def _fields(event: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in event.items() if key not in ("t", "event")}
+
+
 def segments(record: dict[str, Any], events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """Ground before the first arm, each airborne stretch, each mission run, each custom operation.
 
-    The same reading of the timeline as ``iii flight-data info``; plus PX4 logs
-    (listed on PX4, pulled, missing), held cuts and errors as instants (``end``
-    None).
+    The same reading of the timeline as ``iii flight-data info``; every other
+    event shown is an instant (``end`` None) with its ``event`` name, its
+    ``fields`` and a readable ``detail`` (``event_note``): arming, the
+    gripper, held cuts, PX4 logs, PX4 reboots, PX4 log listings and SD card
+    reads (``result``, ``tries``), the clocks, the recording and errors.
+    Consecutive node starts or stops for the same reason are one instant
+    (``kind`` ``nodes``, ``fields.nodes``).
     """
     events = list(events)
     started = parse_utc(record.get("started_at"))
     ended = parse_utc(record.get("ended_at"))
     out: list[tuple[datetime | None, dict[str, Any]]] = []
 
-    def add(kind: str, start: datetime | None, end: datetime | None, detail: str = "") -> None:
-        out.append((start, {"kind": kind, "start": _iso(start), "end": _iso(end), "detail": detail}))
+    def add(kind: str, start: datetime | None, end: datetime | None, detail: str = "", **extra: Any) -> None:
+        out.append((start, {"kind": kind, "start": _iso(start), "end": _iso(end), "detail": detail, **extra}))
 
     first_arm = next((parse_utc(e.get("t")) for e in events if e.get("event") == "armed"), None)
     add("ground", started, first_arm or ended, "before the first arm" if first_arm else "never armed")
     open_since: dict[str, tuple[datetime | None, str]] = {}
+    nodes: list[Any] = []  # [event name, reason, first time, [node, ...]] of the open group
+
+    def close_nodes() -> None:
+        if nodes:
+            name, reason, when, names = nodes
+            verb = "started" if name == "node_started" else "stopped"
+            who = ", ".join(names) if len(names) <= 3 else f"{len(names)} nodes"
+            add("nodes", when, None, f"{who} {verb}" + (f" ({reason})" if reason else ""), event=name,
+                fields={"nodes": list(names), "reason": reason or None})
+            nodes.clear()
+
     for event in events:
         name, when = str(event.get("event")), parse_utc(event.get("t"))
+        if name in ("node_started", "node_stopped"):
+            reason = str(event.get("reason") or "")
+            if not nodes or nodes[0] != name or nodes[1] != reason:
+                close_nodes()
+                nodes.extend([name, reason, when, []])
+            nodes[3].append(str(event.get("node") or "?"))
+            continue
+        close_nodes()
         if name == "takeoff":
             open_since["airborne"] = (when, "")
         elif name == "landed" and "airborne" in open_since:
@@ -341,15 +492,13 @@ def segments(record: dict[str, Any], events: Iterable[dict[str, Any]]) -> list[d
         elif name == "custom_operation_ended" and "custom operation" in open_since:
             since, operation = open_since.pop("custom operation")
             add("custom operation", since, when, operation)
-        elif name == "cut_held":
-            add("held open", when, None, str(event.get("reason") or "").replace("_", " "))
-        elif name in ("px4_log_listed", "px4_log_pulled", "px4_log_staged", "px4_log_missing",
-                      "px4_log_download_failed"):
-            what = {"px4_log_listed": "on PX4", "px4_log_pulled": "pulled", "px4_log_staged": "pulled",
-                    "px4_log_missing": "missing (PX4 no longer has it)"}.get(name) or f"failed: {event.get('error')}"
-            add("PX4 log", when, None, f"{event.get('file')} {what}")
-        elif name == "error":
-            add("error", when, None, str(event.get("detail") or ""))
+        else:
+            note = event_note(event)
+            if note is not None:
+                if name == "px4_log_started_before_flight":
+                    when = parse_utc(event.get("log_start") or event.get("px4_boot")) or when
+                add(note[0], when, None, note[1], event=name, fields=_fields(event))
+    close_nodes()
     for kind, (since, detail) in open_since.items():
         add(kind, since, None, (detail + " (no end recorded)").strip())
     floor = datetime.min.replace(tzinfo=timezone.utc)
