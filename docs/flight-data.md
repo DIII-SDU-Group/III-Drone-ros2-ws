@@ -36,6 +36,11 @@ PX4 logs from boot until the first disarm, then from each arm until disarm
 disarm). If PX4 booted before III, the first flight's PX4 log starts before
 the flight; the timeline says so.
 
+III keeps running after a flight: a cut changes nothing in the running
+system. PX4's SD card is the store for PX4 logs: at each cut the daemon only
+lists them (no download) and the flight names its log(s) `on_px4`; `iii
+flight-data pull` downloads them (see "PX4 logs on demand").
+
 A daemon restart (deploy) or a power loss ends the open flight as cut off;
 the next daemon start opens a new flight.
 
@@ -52,8 +57,8 @@ recording takes `rosbag/`. Otherwise it is kept and the recording continues in
 `rosbag_2/`. Once chrony reports the clock synchronized the flight
 gets `clock_synchronized: true`. Bag message stamps and node log lines
 written before the step keep the stale clock (`clock_corrected_seconds` is
-the step). PX4 logs are not downloaded until the clock is trusted, since
-they are matched to flights by time. Each such flight keeps its
+the step). PX4 logs are not listed or downloaded until the clock is trusted,
+since they are matched to flights by time. Each such flight keeps its
 `clock_reference` (the boot id, wall minus monotonic time), so a daemon
 restarted before the clock synchronizes re-dates the flights the previous
 one left, the cut-off one included. A flight of an earlier boot (power lost
@@ -104,8 +109,11 @@ takeoffs: 1
 airborne_seconds: 412.0
 missions: [opti-track-hover]            # catalog ids run in the flight, in order
 custom_operations: 0
-px4_logs:                               # filled as PX4 logs are staged into px4/
-  - {file: 2026-12-02_14-03-01Z.ulg, size: 16009415, state: staged}   # pending | downloading | staged
+px4_logs:                               # listed at each cut, pulled on 'iii flight-data pull'
+  - {file: 2026-12-02_14-03-01Z.ulg, size: 16009415, state: pulled, listed: 2026-12-02T14:12:41Z}
+  - {file: 2026-12-02_14-25-12Z.ulg, size: 9123300, state: on_px4, listed: 2026-12-02T14:25:12Z}
+    # on_px4 | downloading | pulled | missing (older daemons: pending = on_px4, staged = pulled).
+    # file: PX4's listed (last-written) time while on PX4, the creation time once pulled.
 rosbag: {directories: [rosbag], size_bytes: 0, topic_count: 31, manifest: opti_track}   # every bag folder (rosbag_2, ... after a recorder restart)
 clock_synchronized: true                # only on flights opened before the clock was synchronized
 clock_corrected_seconds: 4419332.2      # the clock step their times were corrected by
@@ -127,9 +135,10 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `gripper_closed`, `gripper_opened` | |
 | `cut_held` | `reason` (`mission`, `gripper_on_cable`) |
 | `node_started`, `node_stopped` | `node`, (`reason`) |
-| `auto_stop` | `stopped` [nodes], `kept` [nodes] |
 | `recording_started`, `recording_stopped` | `bag`, (`error`) |
-| `px4_log_download_started`, `px4_log_staged`, `px4_log_download_failed` | `file`, `size`, (`error`) |
+| `px4_log_listed`, `px4_log_missing` | `file`, `size`, (`listed`) |
+| `px4_log_download_started`, `px4_log_pulled`, `px4_log_download_failed` | `file`, `size`, (`downloaded_as`, `seconds`, `error`) |
+| `px4_log_torn` | `file`, `size`, `found_size`, `listed_as` |
 | `flight_closed` | `reason` |
 | `clock_unsynchronized`, `clock_synchronized` | `detail`, (`corrected_seconds`) |
 | `flight_renamed` | `previous_id` |
@@ -160,35 +169,17 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   disabled (`--disable-external-lib-logs`); the captured output holds the
   same lines. The Runtime API's and the daemon's journals are copied into
   `logs/journal/` about every 30 s and at each cut.
-- **Auto stop.** At a cut, on `real` and `opti_track`, it stops every III node
-  and service except the profile's keep-running list (`keep_running_on_auto_stop`
-  in the system spec), default: `configuration_server`, `tf`, `charger_gripper`,
-  `hough_transformer`, `pl_dir_computer`, `pl_mapper`,
-  `powerline_overview_provider`, `pylon_overview_provider`, `cable_camera`,
-  `mmwave`. `iii system start` brings the rest back.
 - **PX4 clock.** It keeps PX4's clock on UTC without GPS (`real`,
   `opti_track`).
-- **PX4 logs.** It downloads PX4's logs into the flights' `px4/` folders:
-  first the log PX4 closed at the cut (always first), then the back-fill of
-  older closed logs not staged anywhere (newest first; a log goes into the
-  flight in which it ended, by PX4's listed last-write time a few seconds
-  back, since PX4 closes the log a moment after the cut; else
-  `unknown/px4/`). If the newest log cannot be listed or downloaded after
-  three attempts, the flight's timeline gets an `error` and the back-fill
-  takes it. On `real` and
-  `opti_track` it downloads only while disarmed and with the link nodes
-  stopped; on `sim` and `hil` whenever disarmed; on every profile only once
-  the onboard clock is trusted (`waiting_for_clock`). Downloads go to `.part`
-  files renamed when complete and checked against PX4's size; arming
-  cancels a download (it resumes after the next cut).
-- **Refusals.** While the newest log downloads, the daemon refuses `boot`,
-  `start`, `restart`, `shutdown` and `kill-session` with the file, progress
-  and time left; `iii deploy dev`, `iii deploy missions`, `iii host
-  provision`, `iii px4 param-baseline`, a flight controller reboot and a
-  mission start read the same state and refuse too. The newest log also
-  waits (and commands stay refused) while PX4 finishes sending a cancelled
-  download, which MAVSDK cannot stop; the refusal says so. The back-fill
-  never blocks: a refused command pauses it and is then allowed.
+- **PX4 logs** ("PX4 logs on demand" below): listed at each cut, downloaded
+  on request.
+- **Refusals.** While a PX4 log downloads (or PX4 still sends a cancelled
+  one), the daemon refuses `boot`, `start`, `restart`, `shutdown` and
+  `kill-session` with the file, progress and time left (they would stop
+  III's PX4 arming check, which keeps the aircraft on the ground meanwhile);
+  `iii deploy dev`, `iii deploy missions`, `iii host provision`, `iii px4
+  param-baseline`, a flight controller reboot and a mission start read the
+  same state (`px4_log.blocking`) and refuse too.
 - **Retention.** Whole flights, oldest first, beyond `III_FLIGHT_DATA_MAX_BYTES`
   (default 40 GB) or when free space drops below `III_FLIGHT_DATA_MIN_FREE_BYTES`
   (default 15 GB); never the open flight. Both come from the environment
@@ -197,18 +188,76 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
 - **Power loss.** The Pi is powered off at the battery, so everything is
   written as it happens and fsynced: the active bag every 5 s and a stopped
   bag (its `metadata.yaml` included) at once, and a downloaded PX4 log before
-  it is renamed into place and noted as staged. Without the fsync, ext4 keeps
+  it is renamed into place and noted as pulled. Without the fsync, ext4 keeps
   a rename across a power loss but not the file's data, which leaves an empty
   file. At the next start the daemon closes the previous open flight as cut
   off. It reindexes (`ros2 bag reindex`) any flight's bag that has recorded
   data but no `metadata.yaml`, or an empty one, and deletes stale `.part`
-  downloads. A staged PX4 log whose file differs from the size the ledger
-  noted is deleted and downloaded again from PX4 (`px4_log_torn` in the
-  flight's timeline).
+  downloads. A pulled PX4 log whose file differs from the size the ledger
+  noted is deleted, the ledger notes the removal and the flight lists it as
+  `on_px4` again (`px4_log_torn`); the next pull downloads it again.
 
 The daemon's status (`flight_data` in its status reply) carries the open
-flight, the last closed flight (`last_flight`), the recording, the PX4 link, the PX4 log download, the auto stop and
-the storage; the Runtime API and the CLI read it from there.
+flight, the last closed flight (`last_flight`), the recording, the PX4 link,
+the PX4 logs (`px4_log`) and the storage; the Runtime API and the CLI read it
+from there.
+
+## PX4 logs on demand
+
+PX4's SD card holds every PX4 log until `iii flight-data pull` asks for it.
+
+- **Listing.** At each cut (and at daemon start, and whenever the PX4 link
+  comes back, e.g. after a PX4 reboot), while disarmed and once the onboard
+  clock is trusted, the daemon lists PX4's logs (about a second of MAVLink
+  traffic, no download) until the newest one holds still, and notes every log
+  no flight knows yet in the flight in which it ended (`px4_log_listed`,
+  state `on_px4`): by PX4's listed last-write time a few seconds back, since
+  PX4 closes the log a moment after the cut. A log that ended outside every
+  flight (before this tree existed) is only counted (`unattributed_count`)
+  and never downloaded. A log a flight lists as `on_px4` that PX4 no longer
+  lists is `missing` (`px4_log_missing`).
+- **PX4's log rotation.** Each listing also reads `SDLOG_DIRS_MAX` and the SD
+  card's size and free space (`STORAGE_INFORMATION`). PX4's logger deletes its
+  oldest log folders (one per UTC day) at boot while there are more than
+  `SDLOG_DIRS_MAX` (0: no limit) or less than 300 MB (at most 10 % of the
+  card) free. The logs still on PX4 that the next boots may delete (counting
+  a new day's folder and one more flight like the largest log) are `at_risk`
+  and `px4_log.warning` says so; `iii flight-data status` shows it as a
+  problem.
+- **Download.** `iii flight-data pull` asks the daemon (Runtime API `POST
+  /cli/flight-data/px4-download`, daemon command `flight_data_px4_download`)
+  to download the selected flights' `on_px4` logs into their `px4/` folders.
+  It is refused unless the PX4 link is up, the aircraft is disarmed and
+  landed and the onboard clock is trusted (`PX4_LOG_DOWNLOAD_REFUSED` with
+  the reason). The daemon lists PX4's logs again, engages the arming lock
+  (below) and downloads one log at a time to `.part` files renamed when
+  complete and checked against PX4's size, named by creation (PX4's listed
+  time minus the log's span). `px4_log.request` follows it (state,
+  done/total, error); the CLI polls it.
+- **Arming lock.** MAVSDK cannot stop a log download: closing the stream only
+  stops the progress reports, `mavsdk_server` keeps requesting the rest from
+  PX4, and an orphaned transfer crosses the next one's retries. So a download
+  must never overlap a flight: the mission executor registers a generic PX4
+  arming check (no mode: it blocks arming in every mode) that refuses arming
+  ("PX4 log download in progress") while the daemon holds the lock. The
+  daemon publishes the lock token on
+  `/supervision/flight_data/px4_log_download` (`std_msgs/UInt32`, about every
+  0.5 s; a lock not refreshed for 3 s counts as released, so a dead daemon
+  never keeps the aircraft on the ground); each time PX4 asks for its arming
+  checks (every 3 s) the check publishes the token it refused arming for on
+  `/mission/px4_log_download_arming_check`. A download starts only once that
+  confirmation arrived (within 10 s), and the confirmations must keep coming
+  before each further log. QGC may show only a generic arming-check failure
+  (PX4 has no text for III's event id); the GUI and `iii flight-data status`
+  say "arming refused" while `px4_log.blocking`.
+- **III not running.** Without III's mission executor there is no arming
+  check: the daemon then refuses to download ("III's PX4 arming check did not
+  confirm ..."), and the logs stay on PX4 until III runs. If the aircraft
+  arms during a download anyway (the mission executor stopped mid-download),
+  the daemon stops following the download, moves its `.part` aside and
+  watches it until PX4 has finished sending it (`draining`; lifecycle
+  commands stay refused), and the log stays `on_px4` for the next pull. The
+  PX4 link is never restarted, armed or not.
 
 ## The PX4 link
 
@@ -228,17 +277,34 @@ iii --runtime-target opti_track --host iii.local flight-data pull --latest
 `iii flight-data`:
 
 - `status`: the open flight, the last closed flight (right after a cut the
-  open flight is the new, empty one), recording, PX4 link, PX4 log download
-  (file, progress, time left, back-fill left), auto stop, storage.
+  open flight is the new, empty one), recording, PX4 link, PX4 logs (how many
+  are still on PX4 or missing, the download in progress with file, progress
+  and time left, whether arming is refused, PX4's SD card and the rotation
+  warning), storage.
 - `list`: one line per flight: start, length, flown or not, airborne time,
-  missions, PX4 logs (staged or still downloading), size, here or not.
-- `info <flight>`: the record and its timeline as segments.
-- `pull`: copies flights to the same path under `flight-data/` here
-  (`--latest`: the newest flown flight; `--since`; `--all` includes not-flown
-  flights). A flight whose PX4 log is still downloading is pulled and says
-  so; a later pull completes it.
+  missions, PX4 logs (pulled, on PX4, missing), size, here or not.
+- `info <flight>`: the record (each PX4 log's state) and its timeline as
+  segments.
+- `pull`: first has the daemon download the selected flights' PX4 logs still
+  on PX4 onto the runtime host (refused unless the aircraft is disarmed and
+  landed: the pull then copies nothing and says why; `--skip-px4-download`
+  copies without them), then copies the flights to the same path under
+  `flight-data/` here (`--latest`: the newest flown flight; `--since`;
+  `--all`: every closed flight, flown or not, for the end of the day). It
+  ends with a report, one line per part of each flight: the rosbag
+  (readable, duration, topics against the profile's topic list, gaps between
+  bags, cut off), the III logs (node logs, journal) and each PX4 log
+  (pulled, still on PX4, missing), each OK or WARN; the closing `Result:` is
+  a warning when anything is missing or cut off. Ctrl-C leaves a running PX4
+  log download to finish on the runtime host.
 - `clear`: deletes flights on the host after one confirmation that names
   every flight not here yet; never the open flight.
 
 In SIM the devcontainer's `/home/iii/ws` is the checkout, so SIM flights land
-directly in `flight-data/sim/`.
+directly in `flight-data/sim/`; `pull` there downloads the PX4 logs and
+reports without copying.
+
+The runtime host is reached by its name (`--host`, default `iii.local`). When
+a `.local` name does not resolve, `iii flight-data` uses its last known
+address like every other host command (`iii.host_resolution`: one note line,
+SSH host-key checking kept strict through `HostKeyAlias`).

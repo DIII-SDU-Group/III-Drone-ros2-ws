@@ -191,7 +191,11 @@ def flight_row(root: Path, flight_dir: Path) -> dict[str, Any]:
         "missions": [str(m) for m in (record.get("missions") or [])],
         "custom_operations": int(record.get("custom_operations") or 0),
         "px4_logs": px4_logs,
-        "px4_log_downloading": partial or any(e.get("state") in ("pending", "downloading") for e in px4_logs),
+        "px4_log_downloading": partial or any(e.get("state") == "downloading" for e in px4_logs),
+        # PX4's SD card is the store: logs a flight names on_px4 are downloaded
+        # by 'iii flight-data pull' (pending: an older daemon's on_px4).
+        "px4_logs_on_px4": sum(1 for e in px4_logs if e.get("state") in ("on_px4", "pending", "downloading")),
+        "px4_logs_missing": sum(1 for e in px4_logs if e.get("state") == "missing"),
         "rosbag": rosbag_summary(flight_dir),
         "has_record": bool(record),
         "open": False,
@@ -306,8 +310,9 @@ def find_flight(rows: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
 def segments(record: dict[str, Any], events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """Ground before the first arm, each airborne stretch, each mission run, each custom operation.
 
-    The same reading of the timeline as ``iii flight-data info``; plus PX4 log
-    staging, held cuts, auto stop and errors as instants (``end`` None).
+    The same reading of the timeline as ``iii flight-data info``; plus PX4 logs
+    (listed on PX4, pulled, missing), held cuts and errors as instants (``end``
+    None).
     """
     events = list(events)
     started = parse_utc(record.get("started_at"))
@@ -338,11 +343,11 @@ def segments(record: dict[str, Any], events: Iterable[dict[str, Any]]) -> list[d
             add("custom operation", since, when, operation)
         elif name == "cut_held":
             add("held open", when, None, str(event.get("reason") or "").replace("_", " "))
-        elif name in ("px4_log_staged", "px4_log_download_failed"):
-            what = "staged" if name == "px4_log_staged" else f"failed: {event.get('error')}"
+        elif name in ("px4_log_listed", "px4_log_pulled", "px4_log_staged", "px4_log_missing",
+                      "px4_log_download_failed"):
+            what = {"px4_log_listed": "on PX4", "px4_log_pulled": "pulled", "px4_log_staged": "pulled",
+                    "px4_log_missing": "missing (PX4 no longer has it)"}.get(name) or f"failed: {event.get('error')}"
             add("PX4 log", when, None, f"{event.get('file')} {what}")
-        elif name == "auto_stop":
-            add("auto stop", when, None, f"stopped {len(event.get('stopped') or [])} nodes")
         elif name == "error":
             add("error", when, None, str(event.get("detail") or ""))
     for kind, (since, detail) in open_since.items():
@@ -402,6 +407,12 @@ def summarize_status(state: dict[str, Any]) -> str:
         if px4_log.get("file"):
             line += f" {px4_log['file']}"
         if px4_log.get("blocking"):
-            line += " (blocking)"
+            line += " (arming refused while it downloads)"
         parts.append(line)
+    if px4_log.get("pending_count"):
+        parts.append(f"{px4_log['pending_count']} PX4 log(s) on PX4 not pulled")
+    if px4_log.get("missing_count"):
+        parts.append(f"{px4_log['missing_count']} PX4 log(s) missing")
+    if px4_log.get("warning"):
+        parts.append(str(px4_log["warning"]))
     return "; ".join(parts)

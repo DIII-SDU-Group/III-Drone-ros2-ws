@@ -45,26 +45,35 @@ iii --runtime-target opti_track --host iii.local flight-data list
 iii --runtime-target opti_track --host iii.local flight-data pull --latest
 ```
 
-- `status`: the open flight, recording, PX4 link, the PX4 log download (file,
-  progress, time left, older logs still to back-fill), auto stop, storage.
+- `status`: the open flight, recording, PX4 link, PX4 logs (still on PX4,
+  missing, the download in progress with file, progress and time left,
+  whether arming is refused, PX4's SD card and the rotation warning), storage.
 - `list`: one line per flight: length, flown or not, airborne time, missions,
-  PX4 logs (staged or still downloading), size, and whether it is here.
+  PX4 logs (pulled, on PX4, missing), size, and whether it is here.
 - `info [flight]`: the record and its timeline as segments (ground before the
   first arm, airborne stretches, mission runs, custom operations, PX4 logs);
   the newest flown flight by default.
-- `pull`: copies closed flights to the same path under `flight-data/` here;
-  `--latest` the newest flown flight, `--all` includes not-flown ones,
-  `--since`, `--repull`, `--dest`. A flight whose PX4 log is still downloading
-  is pulled and says so; pull again later to complete it.
+- `pull`: first has the Pi download the selected flights' PX4 logs from PX4
+  (refused, and nothing copied, unless the aircraft is disarmed and landed;
+  `--skip-px4-download` copies without them), then copies closed flights to
+  the same path under `flight-data/` here; `--latest` the newest flown
+  flight, `--all` every closed flight (the end of the day), `--since`,
+  `--repull`, `--dest`. It ends with a report: one line per part of each
+  flight (rosbag, III logs, each PX4 log), OK or WARN, and a warning result
+  when anything is missing or cut off.
 - `clear`: deletes flights on the Pi after one confirmation that names every
   flight not complete here; never the open flight. `--not-flown` only those.
 
-At the end of a flight, on `real` and `opti_track`, the system daemon stops
-III except its keep-running nodes and downloads the flight's PX4 log into it
-(about 850 kB/s over the Pi's Ethernet link to PX4). While that download runs,
-`iii system boot|start|restart|shutdown`, `iii deploy dev|missions`,
-`iii host provision`, `iii px4 param-baseline` and a mission start wait for
-it with a message; arming cancels it. The Pi keeps whole flights within
+III keeps running after a flight. At each cut the system daemon only lists
+PX4's logs and the flight names its log(s) "on PX4"; PX4's SD card keeps them
+until `iii flight-data pull` downloads them (about 850 kB/s over the Pi's
+Ethernet link to PX4; `pull --all` at the end of the day). While a download
+runs, III's PX4 arming check refuses arming ("PX4 log download in progress";
+QGC may show only a generic arming-check failure), and `iii system
+boot|start|restart|shutdown`, `iii deploy dev|missions`, `iii host
+provision`, `iii px4 param-baseline` and a mission start wait for it with a
+message. `iii flight-data status` warns when PX4's log rotation
+(`SDLOG_DIRS_MAX`, SD card free space) may delete logs still on PX4. The Pi keeps whole flights within
 40 GB and at least 15 GB free (`III_FLIGHT_DATA_MAX_BYTES`,
 `III_FLIGHT_DATA_MIN_FREE_BYTES` in `/etc/iii/runtime.env`).
 

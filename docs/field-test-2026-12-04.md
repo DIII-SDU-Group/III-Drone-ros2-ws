@@ -47,9 +47,12 @@ These stay open in the to-do; today depends on them:
       known bearing for the site (a map landmark, or a compass used away from
       the aircraft).
 
-Since the flight data system stops III after each flight (auto stop, to-do C5),
-run `iii system start` again before each flight if the flight should be
-recorded by the stack. The PX4 log on the SD card is kept either way.
+III keeps running after each flight; the flight data system records every
+flight and leaves its PX4 log on PX4's SD card (`iii flight-data status`
+shows it "on PX4"). Pull with `iii flight-data pull --latest` between flights
+when needed (disarmed and landed: arming is refused while the PX4 log
+downloads) and `iii flight-data pull --all` at the end of the day; check that
+each pull report ends OK.
 
 ## 2. On site, disarmed
 

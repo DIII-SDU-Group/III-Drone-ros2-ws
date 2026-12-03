@@ -47,7 +47,7 @@ def _tree(root: Path) -> None:
     _flight(root, "sim", "2026-12-01_10-00-00Z", events=MISSION_EVENTS, record={
         "start_reason": "cut", "ended_at": "2026-12-01T10:06:02Z", "end_reason": "cut", "flown": True,
         "takeoffs": 1, "missions": ["inspection-production"],
-        "px4_logs": [{"file": "2026-12-01_10-01-00Z.ulg", "size": 10, "state": "staged"}]})
+        "px4_logs": [{"file": "2026-12-01_10-01-00Z.ulg", "size": 10, "state": "pulled"}]})
     _flight(root, "sim", "2026-12-01_10-06-02Z", record={
         "start_reason": "cut", "ended_at": "2026-12-01T10:07:00Z", "end_reason": "cut", "flown": False})
     _flight(root, "sim", "2026-12-01_10-07-00Z", record={"start_reason": "cut"}, bag=False)
@@ -155,7 +155,7 @@ def test_tool_status_reads_the_runtime_api_then_the_daemon(monkeypatch):
     result = tools.flight_data("status")
 
     assert result.success and result.data["source"] == "runtime_api"
-    assert "flight F open" in result.message and "(blocking)" in result.message
+    assert "flight F open" in result.message and "(arming refused while it downloads)" in result.message
 
     def unavailable(url, timeout_sec):
         raise RuntimeError("Runtime API unavailable")

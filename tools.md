@@ -37,7 +37,7 @@ Use these MCP tools instead of shelling into the container:
   - list topics, list endpoints, record seconds, or record message counts
 - Flight data: `mcp__iii_drone__.flight_data`
   - recording is automatic: the system daemon keeps one record per flight (III boot or the previous cut to the next cut) at `<root>/<profile>/<UTC date>/<UTC start>Z/` with `flight.yaml`, `timeline.jsonl`, `rosbag/`, `px4/` and `logs/<node>/output.log` (`root` = `/home/iii/ws/flight-data`, or `III_FLIGHT_DATA_ROOT`); there is no start or stop. See [`docs/flight-data.md`](docs/flight-data.md)
-  - `status` reads the daemon's flight data state (open flight, recording, PX4 link, PX4 log download, auto stop, storage) from the Runtime API `GET /cli/flight-data/status`, else from the daemon
+  - `status` reads the daemon's flight data state (open flight, recording, PX4 link, PX4 logs on PX4/downloading/missing, storage) from the Runtime API `GET /cli/flight-data/status`, else from the daemon
   - `list` scans this host's flights overlapping a UTC window (`since`/`until`), optionally `flown_only` or by `mission_id`; `timeline` returns one flight's record, events and segments (`flight_id`: an id, `latest` or `open`)
 - Gazebo observation: `mcp__iii_drone__.gazebo` and `sim_observation_timeline`
   - set external camera pose, save rendered snapshots, inspect observation timelines

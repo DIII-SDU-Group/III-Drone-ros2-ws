@@ -1,24 +1,17 @@
 #!/usr/bin/env python3
-"""SIM check: the system daemon keeps one flight record per flight (docs/flight-data.md).
+"""SIM check: one flight record per flight, PX4 logs on demand (docs/flight-data.md).
 
-Run inside the devcontainer from the workspace root, with:
-
-- a SIM stack booted and started (PX4 SITL with the III runtime, ``iii system
-  boot`` and ``iii system start``), the vehicle landed and disarmed;
-- a mission selected in the mission catalog;
-- optionally ``III_AUTO_STOP_AFTER_FLIGHT=1`` in the system daemon's
-  environment (``sudo systemctl set-environment III_AUTO_STOP_AFTER_FLIGHT=1``
-  then restart ``iii-system-daemon``), which makes SIM stop III at each cut as
-  ``real`` and ``opti_track`` do. Without it the check stops III itself
-  (``iii system stop``) once the flight is cut, as the auto stop would.
-
-::
+Run inside the devcontainer from the workspace root, with a SIM stack booted
+and started (PX4 SITL with the III runtime, ``iii system boot`` and ``iii
+system start``), the vehicle landed and disarmed, and a mission selected in
+the mission catalog::
 
     python3 scripts/workspace/check_flight_recorder_sim.py [--mission-disarm-timeout SEC]
 
 It flies the simulated vehicle like a pilot, over ROS 2 (uXRCE-DDS,
-``/fmu/in/vehicle_command``), and reads the daemon's flight data state from the
-Runtime API (``GET /cli/flight-data/status``) and the flights on disk:
+``/fmu/in/vehicle_command``), reads the daemon's flight data state from the
+Runtime API (``GET /cli/flight-data/status``) and the flights on disk, and
+runs ``iii flight-data pull``. III is never stopped or restarted:
 
 (a) a flight is open from boot: flight.yaml, timeline flight_opened;
 (b) arming alone keeps the same flight;
@@ -26,20 +19,30 @@ Runtime API (``GET /cli/flight-data/status``) and the flights on disk:
     disarm: the flight is cut once disarmed with no mission; its record says
     cut, flown, 1 takeoff, the mission; its timeline has armed, takeoff,
     mission_started/ended, landed, disarmed, flight_closed; a new flight
-    opened at the cut (start_reason cut, previous = the old flight);
+    opened at the cut (start_reason cut, previous = the old flight); III keeps
+    running (the mission executor still reports);
 (d) the old flight's rosbag/ has metadata.yaml and mcap files, and
     logs/<node>/output.log exists for the running nodes;
-(e) PX4's log of the flight is staged into its px4/ within --px4-log-timeout
-    of the cut, and the status reported the download as blocking meanwhile;
-(g) arming and disarming without a takeoff cuts a flight marked not flown;
+(e) PX4's log of the flight is listed in its record as on_px4 after the cut,
+    and nothing was downloaded;
+(g) a second flown flight right after, without restarting III: cut, its PX4
+    log listed as on_px4;
+(h) arming and disarming without a takeoff cuts a flight marked not flown;
+(i) ``iii flight-data pull --latest`` downloads the newest flown flight's PX4
+    log and its report ends OK; the log is pulled in the record and on disk;
+(j) while the daemon downloads a PX4 log (flight (c)'s, requested through the
+    Runtime API) PX4 refuses to arm (III's PX4 arming check); SKIP when the
+    log downloaded before an arming attempt could be made;
+(k) ``iii flight-data pull`` while armed is refused and pulls nothing;
+(l) ``iii flight-data pull --all --since <check start>`` downloads every
+    remaining PX4 log of this run's flights and reports OK;
 (f) a disarm while the mission is active does not cut (needs a mission that
     lands and disarms mid-mission in SIM, e.g. on the line: pass
     --mission-disarm-timeout; skipped otherwise).
 
-III is started again at the end unless --leave-stopped. Prints PASS, FAIL or
-SKIP per check and a RESULT line; exit status 0 when nothing failed, 1 on a
-failed check, 2 when a precondition is not met. It flies the simulated vehicle
-only.
+Prints PASS, FAIL or SKIP per check and a RESULT line; exit status 0 when
+nothing failed, 1 on a failed check, 2 when a precondition is not met. It
+flies the simulated vehicle only.
 """
 
 from __future__ import annotations
@@ -117,16 +120,22 @@ def opened_at_cut_problems(record: dict[str, Any], events: Sequence[dict[str, An
     return problems
 
 
-def staged_px4_logs(record: dict[str, Any], flight_dir: Path) -> list[str]:
-    """The PX4 logs the record says are staged and whose file is complete in px4/."""
-    staged = []
+def pulled_px4_logs(record: dict[str, Any], flight_dir: Path) -> list[str]:
+    """The PX4 logs the record says are pulled and whose file is complete in px4/."""
+    pulled = []
     for entry in record.get("px4_logs") or []:
-        if not isinstance(entry, dict) or entry.get("state") != "staged":
+        if not isinstance(entry, dict) or entry.get("state") not in ("pulled", "staged"):
             continue
         path = flight_dir / "px4" / str(entry.get("file"))
         if path.is_file() and (entry.get("size") in (None, path.stat().st_size)):
-            staged.append(str(entry.get("file")))
-    return staged
+            pulled.append(str(entry.get("file")))
+    return pulled
+
+
+def on_px4_logs(record: dict[str, Any]) -> list[str]:
+    """The PX4 logs the record lists as still on PX4."""
+    return [str(entry.get("file")) for entry in record.get("px4_logs") or []
+            if isinstance(entry, dict) and entry.get("state") in ("on_px4", "pending")]
 
 
 def entity_directory_name(entity_id: str) -> str:
@@ -239,6 +248,24 @@ def iii(*args: str, timeout: float = 300.0) -> subprocess.CompletedProcess[str]:
                           capture_output=True, text=True, timeout=timeout, check=False)
 
 
+def result_line(output: str) -> str:
+    """The CLI's closing 'Result: ...' line."""
+    return next((line.strip() for line in reversed(output.splitlines()) if line.strip().startswith("Result:")), "")
+
+
+def request_px4_download(url: str | None, flights: list[str]) -> dict[str, Any]:
+    """POST /cli/flight-data/px4-download (what 'iii flight-data pull' asks)."""
+    import json
+    import os
+    from urllib.request import Request, urlopen
+
+    base = (url or os.environ.get("III_RUNTIME_API_URL") or "http://127.0.0.1:8765").rstrip("/")
+    request = Request(f"{base}/cli/flight-data/px4-download", data=json.dumps({"flights": flights}).encode(),
+                      headers={"Content-Type": "application/json"}, method="POST")
+    with urlopen(request, timeout=10.0) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
 def daemon_runtime_status() -> dict[str, Any]:
     try:
         from iii_drone_runtime.daemon.client import DaemonClient
@@ -336,9 +363,8 @@ class FlightRecorderCheck:
         self.report = Report()
         self.root = Path(str(state.get("root") or flight_layout.default_root()))
         self.profile = str(state.get("profile") or "sim")
-        self.auto_stop = bool((state.get("auto_stop") or {}).get("enabled"))
-        self.iii_stopped = False
         self.cut_at: dict[str, float] = {}  # flight id -> when its disarm was seen
+        self.started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 5))
 
     # -- helpers
 
@@ -387,28 +413,12 @@ class FlightRecorderCheck:
         return new_id
 
     def _after_cut(self, label: str, old_id: str, new_id: str) -> None:
-        if self.auto_stop:
-            found = wait_until(lambda: any(e.get("event") == "auto_stop"
-                                           for e in self.timeline(old_id) + self.timeline(new_id)),
-                               30.0, spin=self.pilot.spin)
-            self.report.check(f"{label} auto stop at the cut", bool(found),
-                              "auto_stop on the timeline" if found else "no auto_stop event within 30 s")
-            self.iii_stopped = True
-        elif not self.iii_stopped:
-            result = iii("system", "stop", timeout=120.0)
-            self.iii_stopped = result.returncode == 0
-            print(f"  III stopped after the cut (auto stop is off): exit {result.returncode}", flush=True)
-
-    def ensure_iii_started(self) -> bool:
-        if not self.iii_stopped:
-            return True
-        if not self.wait_download_idle(self.args.px4_log_timeout):
-            print("  note: a PX4 log still downloads; iii system start will wait for it", flush=True)
-        self.pilot.mission = None  # wait for the restarted executor's own status
-        result = iii("system", "start", timeout=360.0)
-        print(f"  iii system start: exit {result.returncode}", flush=True)
-        self.iii_stopped = result.returncode != 0
-        return result.returncode == 0
+        # III keeps running after a flight: the mission executor still reports.
+        self.pilot.mission = None
+        alive = self.pilot.wait(lambda: self.pilot.mission is not None, 10)
+        self.report.check(f"{label} III keeps running", bool(alive),
+                          "the mission executor still publishes /mission/status" if alive
+                          else "no /mission/status within 10 s of the cut")
 
     def take_off(self) -> bool:
         p = self.pilot
@@ -432,15 +442,19 @@ class FlightRecorderCheck:
             return
         entities = running_entities(daemon_runtime_status())
         mission_id = self.pilot.mission_id()
-        old_id = self.check_mission_flight(flight_id, mission_id)
-        if old_id is None:
+        first = self.check_mission_flight(flight_id, mission_id)
+        if first is None:
             return
-        self.check_recording(old_id, entities)
-        self.check_px4_log(old_id)
+        self.check_recording(first, entities)
+        self.check_px4_listed("(e)", first)
+        second = self.check_second_flight()
         self.check_ground_only()
+        if second is not None:
+            self.check_pull_latest(second)
+        self.check_arming_refused(first)
+        self.check_pull_refused_while_armed()
+        self.check_pull_all()
         self.check_mission_disarm()
-        if not self.args.leave_stopped:
-            self.ensure_iii_started()
 
     def check_open_from_boot(self) -> str | None:
         print("(a) A flight is open from boot", flush=True)
@@ -491,6 +505,20 @@ class FlightRecorderCheck:
         self.report.check("(c) timeline", not missing, f"lacks {missing}" if missing else "armed .. flight_closed in order")
         return flight_id if new_id else None
 
+    def check_second_flight(self) -> str | None:
+        print("(g) A second flight right after, without restarting III", flush=True)
+        flight_id = self.watch.flight_id()
+        if not self.report.check("(g) takeoff", self.take_off(), "in Hold after PX4's takeoff"):
+            return None
+        self.pilot.spin(5.0)
+        if not self.report.check("(g) landed and disarmed", self.land(), ""):
+            return None
+        new_id = self.disarmed_and_cut("(g)", flight_id, flown=True, takeoffs=1, mission_id=None)
+        if new_id is None:
+            return None
+        self.check_px4_listed("(g)", flight_id)
+        return flight_id
+
     def check_recording(self, flight_id: str, entities: list[str]) -> None:
         print("(d) The flight's bag and node logs", flush=True)
         directory = self.flight_dir(flight_id)
@@ -511,48 +539,120 @@ class FlightRecorderCheck:
                           f"missing logs/<node>/output.log for {missing}" if missing
                           else f"{len(logged)} node log(s) for {len(entities)} running node(s)")
 
-    def check_px4_log(self, flight_id: str) -> None:
-        print(f"(e) PX4's log staged within {self.args.px4_log_timeout:.0f} s", flush=True)
-        cut_at = self.cut_at.get(flight_id, time.time())
-        directory = self.flight_dir(flight_id)
-        left = max(5.0, self.args.px4_log_timeout - (time.time() - cut_at))
-        staged = wait_until(lambda: staged_px4_logs(self.record(flight_id), directory),
-                            left, step=1.0, spin=self.pilot.spin)
-        self.report.check("(e) PX4 log staged", bool(staged),
-                          f"{staged} in {directory / 'px4'}" if staged else f"none within {self.args.px4_log_timeout:.0f} s")
-        # The daemon may see the disarm (and start the download) before this
-        # check does; a log that blocks belongs to a cut, so a margin is safe.
-        samples = self.watch.since(cut_at - 10.0)
-        blocking = [s.get("px4_log") for s in samples if (s.get("px4_log") or {}).get("blocking")]
-        self.report.check("(e) download reported as blocking", bool(blocking),
-                          f"{len(blocking)} status sample(s) with px4_log.blocking" if blocking
-                          else "px4_log.blocking was never true while polling every "
-                               f"{self.watch.period_s:.1f} s" + (f" ({self.watch.last_error})" if self.watch.last_error else ""))
-        self.wait_download_idle(self.args.px4_log_timeout)
+    def check_px4_listed(self, label: str, flight_id: str) -> None:
+        print(f"{label} PX4's log listed as on PX4, nothing downloaded", flush=True)
+        listed = wait_until(lambda: on_px4_logs(self.record(flight_id)), 60.0, step=1.0, spin=self.pilot.spin)
+        self.report.check(f"{label} PX4 log on PX4", bool(listed),
+                          f"{listed} listed in flight.yaml" if listed else "no on_px4 entry within 60 s of the cut")
+        downloaded = sorted((self.flight_dir(flight_id) / "px4").glob("*.ulg*"))
+        downloading = [s for s in self.watch.since(self.cut_at.get(flight_id, time.time()))
+                       if (s.get("px4_log") or {}).get("state") == "downloading"]
+        self.report.check(f"{label} no download at the cut", not downloaded and not downloading,
+                          "px4/ empty, never downloading" if not downloaded and not downloading
+                          else f"{[p.name for p in downloaded]} in px4/, {len(downloading)} downloading sample(s)")
+
+    def check_pull_latest(self, flight_id: str) -> None:
+        print("(i) iii flight-data pull --latest", flush=True)
+        since = time.time()
+        result = iii("flight-data", "pull", "--latest", timeout=900.0)
+        output = result.stdout + result.stderr
+        self.report.check("(i) pull --latest OK", result.returncode == 0 and result_line(output).startswith("Result: OK")
+                          and "WARN " not in output,
+                          f"exit {result.returncode}; {result_line(output) or output.strip()[-300:]}")
+        pulled = pulled_px4_logs(self.record(flight_id), self.flight_dir(flight_id))
+        self.report.check("(i) PX4 log pulled", bool(pulled) and not on_px4_logs(self.record(flight_id)),
+                          f"{pulled} in {self.flight_dir(flight_id) / 'px4'}" if pulled else "nothing pulled")
+        held = [s for s in self.watch.since(since) if (s.get("px4_log") or {}).get("blocking")]
+        self.report.check("(i) arming refused while it downloaded", bool(held),
+                          f"{len(held)} status sample(s) with px4_log.blocking" if held
+                          else "px4_log.blocking was never seen (the download may have been shorter than the poll)")
+
+    def check_arming_refused(self, flight_id: str) -> None:
+        p = self.pilot
+        label = "(j) arming refused while a PX4 log downloads"
+        print(label, flush=True)
+        if not on_px4_logs(self.record(flight_id)):
+            self.report.skip(label, f"flight {flight_id} has no log left on PX4")
+            return
+        try:
+            reply = request_px4_download(self.args.runtime_api, [flight_id])
+        except Exception as exc:  # noqa: BLE001
+            self.report.check(label, False, f"the download request failed: {exc}")
+            return
+        if not self.report.check("(j) download accepted", bool(reply.get("ok")), str(reply)[:300]):
+            return
+        downloading = wait_until(lambda: (self.watch.latest().get("px4_log") or {}).get("state") == "downloading",
+                                 30.0, step=0.05, spin=self.pilot.spin)
+        if not downloading:
+            self.report.skip(label, "the log downloaded before an arming attempt could be made")
+            return
+        lock = (self.watch.latest().get("px4_log") or {}).get("arming_lock") or {}
+        self.report.check("(j) arming check confirmed", bool(lock.get("acknowledged")), str(lock))
+        p.arm(True)
+        armed = p.wait(p.armed, 5)
+        if armed:
+            p.arm(False)
+            p.wait(lambda: not p.armed(), 10)
+        still = (self.watch.latest().get("px4_log") or {}).get("blocking")
+        self.report.check(label, not armed, "PX4 refused to arm" + ("" if still else " (the download had ended)")
+                          if not armed else "PX4 ARMED during the download")
+        wait_until(lambda: ((self.watch.latest().get("px4_log") or {}).get("request") or {}).get("state")
+                   in ("done", "failed"), self.args.px4_log_timeout, step=0.5, spin=self.pilot.spin)
+        request = (self.watch.latest().get("px4_log") or {}).get("request") or {}
+        self.report.check("(j) download done", request.get("state") == "done", str(request.get("detail")))
+        if armed:  # the arm cancelled it: the flight data now has a cut to clean up
+            self.wait_cut(self.watch.flight_id() or "")
+
+    def check_pull_refused_while_armed(self) -> None:
+        p = self.pilot
+        label = "(k) pull refused while armed"
+        print(label, flush=True)
+        flight_id = self.watch.flight_id()
+        p.arm(True)
+        if not p.wait(p.armed, 10):
+            self.report.check(label, False, "could not arm")
+            return
+        result = iii("flight-data", "pull", "--all", "--since", self.started_at, timeout=120.0)
+        output = result.stdout + result.stderr
+        p.arm(False)
+        p.wait(lambda: not p.armed(), 10)
+        refused = result.returncode == 20 and "armed" in output
+        self.report.check(label, refused, f"exit {result.returncode}; {result_line(output)}")
+        if flight_id:
+            self.disarmed_and_cut("(k)", flight_id, flown=False, takeoffs=0, mission_id=None)
+
+    def check_pull_all(self) -> None:
+        print("(l) iii flight-data pull --all (this run's flights)", flush=True)
+        result = iii("flight-data", "pull", "--all", "--since", self.started_at, timeout=1800.0)
+        output = result.stdout + result.stderr
+        print("\n".join("  " + line for line in output.splitlines() if line.strip().startswith(("rosbag", "III logs",
+                                                                                                  "PX4 log", "20"))),
+              flush=True)
+        self.report.check("(l) pull --all OK", result.returncode == 0 and result_line(output).startswith("Result: OK"),
+                          f"exit {result.returncode}; {result_line(output)}")
+        first_id = self.started_at.replace(":", "-").replace("T", "_")
+        left = [row["id"] for row in flight_layout.list_flights(self.root, self.profile)
+                if row["id"] >= first_id and row["id"] != self.watch.flight_id()
+                and on_px4_logs(self.record(row["id"]))]
+        self.report.check("(l) nothing left on PX4", not left, f"still on PX4: {left}" if left else "")
 
     def check_ground_only(self) -> None:
         p = self.pilot
-        print("(g) Arm and disarm without a takeoff", flush=True)
-        # The cut of (c) stopped III (the uXRCE-DDS agent too): the pilot's
-        # commands over ROS reach PX4 only once it is started again.
-        if not self.ensure_iii_started():
-            self.report.check("(g) armed", False, "III did not start again after the cut")
-            return
+        print("(h) Arm and disarm without a takeoff", flush=True)
         flight_id = self.watch.flight_id()
         p.arm(True)
-        if not self.report.check("(g) armed", bool(p.wait(p.armed, 10)), ""):
+        if not self.report.check("(h) armed", bool(p.wait(p.armed, 10)), ""):
             return
         p.spin(3.0)
         p.arm(False)
-        if not self.report.check("(g) disarmed", bool(p.wait(lambda: not p.armed(), 10)), ""):
+        if not self.report.check("(h) disarmed", bool(p.wait(lambda: not p.armed(), 10)), ""):
             return
-        self.disarmed_and_cut("(g)", flight_id, flown=False, takeoffs=0, mission_id=None)
+        self.disarmed_and_cut("(h)", flight_id, flown=False, takeoffs=0, mission_id=None)
         events = self.timeline(flight_id)
         problems = missing_in_order(events, ["armed", "disarmed", "flight_closed"])
         if any(e.get("event") == "takeoff" for e in events):
             problems.append("a takeoff event")
-        self.report.check("(g) timeline", not problems, f"{problems}" if problems else "armed, disarmed, flight_closed")
-        self.wait_download_idle(self.args.px4_log_timeout)
+        self.report.check("(h) timeline", not problems, f"{problems}" if problems else "armed, disarmed, flight_closed")
 
     def check_mission_disarm(self) -> None:
         p = self.pilot
@@ -562,8 +662,8 @@ class FlightRecorderCheck:
                                     "line); pass --mission-disarm-timeout SEC for such a mission")
             return
         print("(f) Disarm while the mission is active", flush=True)
-        if not self.ensure_iii_started() or not p.wait(lambda: p.mission_id() and not p.mission_active(), 120):
-            self.report.check(label, False, "III or the mission executor did not come back")
+        if not p.wait(lambda: p.mission_id() and not p.mission_active(), 120):
+            self.report.check(label, False, "the mission executor is not ready")
             return
         flight_id = self.watch.flight_id()
         if not self.take_off():
@@ -600,10 +700,10 @@ class FlightRecorderCheck:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--runtime-api", default=None, help="Runtime API URL (default: III_RUNTIME_API_URL or 127.0.0.1:8765)")
-    parser.add_argument("--px4-log-timeout", type=float, default=120.0)
+    parser.add_argument("--px4-log-timeout", type=float, default=300.0,
+                        help="seconds a PX4 log download may take")
     parser.add_argument("--mission-disarm-timeout", type=float, default=0.0,
                         help="seconds to wait for the selected mission to disarm mid-mission, and then to end; 0 skips (f)")
-    parser.add_argument("--leave-stopped", action="store_true", help="do not start III again at the end")
     args = parser.parse_args(argv)
 
     try:
@@ -624,8 +724,7 @@ def main(argv: list[str] | None = None) -> int:
             print("PRECONDITION: select a mission (none selected, or one is active)", flush=True)
             return 2
         check = FlightRecorderCheck(args, pilot, watch, state)
-        print(f"Flights in {check.root / check.profile}; mission {pilot.mission_id()}; "
-              f"auto stop {'on' if check.auto_stop else 'off (the check stops III after the cut)'}", flush=True)
+        print(f"Flights in {check.root / check.profile}; mission {pilot.mission_id()}", flush=True)
         check.run()
     finally:
         watch.stop()

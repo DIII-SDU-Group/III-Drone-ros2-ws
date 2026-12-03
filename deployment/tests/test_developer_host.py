@@ -158,20 +158,17 @@ def test_provisioning_installs_and_enables_the_px4_link() -> None:
 
 
 def test_runtime_environment_carries_px4_link_and_flight_data_settings() -> None:
-    expected = {
-        "hil": ("0", "disarmed", "14544"),
-        "real": ("1", "link_nodes_stopped", "14540"),
-        "opti_track": ("1", "link_nodes_stopped", "14540"),
-    }
-    for profile, (auto_stop, download_when, port) in expected.items():
+    expected = {"hil": "14544", "real": "14540", "opti_track": "14540"}
+    for profile, port in expected.items():
         environment = _runtime_environment(profile)
         assert environment["III_PX4_LINK_ENDPOINT"] == f"udpin://0.0.0.0:{port}"
         assert environment["III_PX4_LINK_ENDPOINT"] == environment["III_RUNTIME_API_PX4_MAVLINK_ENDPOINT"]
         assert environment["III_PX4_LINK_GRPC_PORT"] == "50051"
         assert environment["III_FLIGHT_DATA_MAX_BYTES"] == "40000000000"
         assert environment["III_FLIGHT_DATA_MIN_FREE_BYTES"] == "15000000000"
-        assert environment["III_AUTO_STOP_AFTER_FLIGHT"] == auto_stop, profile
-        assert environment["III_PX4_LOG_DOWNLOAD_WHEN"] == download_when, profile
+        # III keeps running after a flight; PX4 logs are downloaded on demand.
+        assert "III_AUTO_STOP_AFTER_FLIGHT" not in environment, profile
+        assert "III_PX4_LOG_DOWNLOAD_WHEN" not in environment, profile
 
 
 def test_px4_link_launcher_and_dev_installer() -> None:

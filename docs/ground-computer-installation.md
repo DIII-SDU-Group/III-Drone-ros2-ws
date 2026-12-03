@@ -148,8 +148,8 @@ SSH host-key checking stays strict: SSH connects to that address with
 remembered address the command is refused (`III_HOST_UNRESOLVED`); retry with
 `iii host inspect --host iii.local` once the Pi answers, or pass the Pi's IPv4
 address with `--host` (find it with the router or `nmap -p 22 <subnet>`; SSH
-then checks the key recorded for that address). `iii flight-data` commands do
-not use the fallback yet; pass the address with `--host` there. The record is
+then checks the key recorded for that address). `iii flight-data` uses the
+same fallback for its SSH, rsync and Runtime API calls. The record is
 described in [Local Operation Records](local-record-registry.md).
 
 When logged into the devcontainer or Pi, source its local `setup/` runtime

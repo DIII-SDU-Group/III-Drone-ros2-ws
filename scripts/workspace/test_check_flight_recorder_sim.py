@@ -52,16 +52,23 @@ def test_opened_at_cut_problems() -> None:
         "its timeline has no flight_opened (cut) naming the previous flight"]
 
 
-def test_staged_px4_logs_need_a_complete_file(tmp_path: Path) -> None:
+def test_pulled_px4_logs_need_a_complete_file(tmp_path: Path) -> None:
     (tmp_path / "px4").mkdir()
     (tmp_path / "px4" / "a.ulg").write_bytes(b"x" * 10)
     (tmp_path / "px4" / "b.ulg").write_bytes(b"x" * 5)
-    record = {"px4_logs": [{"file": "a.ulg", "size": 10, "state": "staged"},
-                           {"file": "b.ulg", "size": 10, "state": "staged"},  # short
-                           {"file": "c.ulg", "size": 10, "state": "downloading"},
-                           {"file": "d.ulg", "state": "staged"}]}  # absent
-    assert check.staged_px4_logs(record, tmp_path) == ["a.ulg"]
-    assert check.staged_px4_logs({}, tmp_path) == []
+    record = {"px4_logs": [{"file": "a.ulg", "size": 10, "state": "pulled"},
+                           {"file": "b.ulg", "size": 10, "state": "pulled"},  # short
+                           {"file": "c.ulg", "size": 10, "state": "on_px4"},
+                           {"file": "d.ulg", "state": "pulled"}]}  # absent
+    assert check.pulled_px4_logs(record, tmp_path) == ["a.ulg"]
+    assert check.pulled_px4_logs({}, tmp_path) == []
+    assert check.on_px4_logs(record) == ["c.ulg"]
+
+
+def test_result_line_is_the_closing_result() -> None:
+    output = "Report:\n  x\n    rosbag OK\n\nResult: OK — iii flight-data pull\n"
+    assert check.result_line(output) == "Result: OK — iii flight-data pull"
+    assert check.result_line("nothing") == ""
 
 
 def test_node_logs_and_running_entities(tmp_path: Path) -> None:
