@@ -106,6 +106,22 @@ mounts, gripper geometry, RC and battery values).
   - the mapper gates.
 - [ ] Lower `/mission/manual_stick_input_threshold` (real 0.35, sim 0.1). It
       must stay below PX4's own 30 % stick override.
+- [ ] **`cable_landing_max_retries` is not used** (found 2026-12-03). It is
+      `mission/continuous_mission_orchestrator/cable_landing_max_retries: 3`
+      in `III-Drone-Configuration/config/_params.yaml` and in
+      `config/parameters_icra.yaml`, for the removed
+      `ContinuousMissionOrchestrator` node. Neither file is loaded, the
+      parameter is not in `config/parameters/parameters.yaml` nor in the `real`
+      or `sim` set, and no code reads it (only stale Doxygen HTML under
+      `III-Drone-Core/docs/html` names it). The real limit of three landing
+      attempts is `num_attempts="3"` on `RetryUntilSuccessfulOnAborted`
+      (`landing_maneuver_retry_until_successful_on_aborted`) in
+      `III-Drone-Mission/behavior_trees/reach_cable_tree.xml`; it counts only
+      landings Core accepted and then aborted. Decide: (a) wire the tree limit to
+      a real parameter (add it to the parameter model and both sets, and have
+      the decorator read it through the configuration), or (b) retire the
+      parameter (delete it from the two legacy files) and keep the limit in the
+      tree, documented there. Nothing was changed for 2026-12-04.
 - [x] 2026-12-03: **Payload status rate.** The charger/gripper board sends one
       status frame per second, by design; the node reads every byte it gets.
       `/inspection_demo/battery_topic_timeout_s` is 3.5 s in `real` (was
@@ -394,6 +410,14 @@ on a cable, charging.
   - Check the stack's recharge decisions against the readings.
   - Run the failure cases: a serial link loss, and a gripper that does not
     close.
+  - Close the gripper with nothing in it and check the status the board
+    reports (found 2026-12-03, not verified). Reach Cable commands the gripper
+    closed before CableLanding. With `use_gripper_status_condition` true, Core
+    marks the vehicle on the cable whenever the status is CLOSED, CableTakeoff
+    requires the gripper open, and after an aborted landing the tree accepts
+    `VerifyGripperClosed` as a landing. The stack is correct only if the board
+    reports CLOSED for a latched conductor, not for jaws closed on air (the SIM
+    model reports CLOSED only on a confirmed latch).
 
 ### C7. Manual outdoor shake-down flight
 
