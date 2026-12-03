@@ -306,27 +306,41 @@ mounts, gripper geometry, RC and battery values).
       on PX4, missing), each OK or WARN, and the closing `Result:` is a
       warning when anything is missing or cut off. Remaining: see it on the
       workstation SIM run and the first field pull.
-- [ ] **Live visualization and rosbag playback.** Show selected topics live
+- [x] **Live visualization and rosbag playback.** Show selected topics live
       on the laptop over the Wi-Fi link (for example perception tests before
-      a flight), and replay pulled bags with the same views. Proposed design:
-  - visualization profiles in the workspace (for example `flight`,
-    `perception`, `powerline`), each a topic list with QoS, an optional rate
-    limit per topic, and an RViz configuration (`field_rviz.rviz` is a
-    starting point);
-  - on the Pi, `iii viz start <profile>` and `iii viz stop` run a supervised
-    `domain_bridge` that forwards only that profile's topics from the stack's
-    domain 42 to a separate visualization domain on the Wi-Fi interface, so
-    the stack's own DDS stays private. It is off by default, and
-    `iii system status` shows when it runs;
-  - images forwarded only as compressed topics, rate-limited;
+      a flight), and replay pulled bags with the same views. 2026-12-03:
+      done as designed ([live visualization](live-visualization.md)):
+  - visualization profiles `flight`, `perception` and `powerline` in
+    III-Drone-Supervision `config/visualization/`, each a topic list with
+    QoS, rate limits and an RViz configuration (from `field_rviz.rviz`);
+    the tests check every topic name against the publishing code and every
+    RViz display against its profile;
+  - on the Pi, `iii viz start <profile>`, `iii viz stop` and `iii viz status`
+    run the system daemon's supervised `viz_bridge` (off by default): a
+    `domain_bridge` from the provisioned stack domain (42) into the
+    visualization domain (`iii_viz_ros_domain_id`, 43), and a lazy rate
+    limiter for point clouds, the compressed camera image and fast poses
+    (raw images are refused). `iii system status` shows when it forwards.
+    `iii host provision` installs `ros-jazzy-domain-bridge` (a binary
+    package; nothing builds on the Pi);
   - on the laptop, `iii viz open <profile>` starts RViz in the devcontainer
-    with the profile's configuration in the visualization domain, and
-    `iii viz play <flight> --profile <profile>` replays a pulled bag locally
-    into the same view, with no network involved;
-  - alternative considered: Foxglove (or its open fork Lichtblick) through
-    `foxglove_bridge`. It subscribes only to what is on screen and opens
-    MCAP bags directly, but it adds a second visualization tool beside the
-    RViz configurations that exist.
+    in the visualization domain (unicast discovery to the Pi), and
+    `iii viz play <flight> --profile <profile>` replays a pulled flight's
+    bag folders one after another into a local-only domain;
+  - evidence: in the devcontainer a stand-in stack in one domain and the
+    bridge with the perception profile delivered only the profile's topics
+    (TF at 50 Hz, the radar limited from 30 to at most 10 Hz, the camera
+    from 10 to at most 5 Hz; neither the raw image nor an unlisted topic
+    arrived; `test_visualization_bridge.py`), and `iii viz play` of a
+    generated two-folder MCAP flight delivered the profile's topics and
+    nothing else (CLI `test_viz.py`).
+  Remaining, with the user on the Pi:
+  - measure the Wi-Fi bandwidth and the Pi's CPU with the `perception`
+    profile forwarded and RViz watching (lower the profile's `max_rate_hz`
+    if needed), after `iii host provision` and `iii deploy dev`;
+  - open RViz once on the field laptop against the Pi (`iii viz open`).
+  The Runtime API and GUI do not show the forwarding yet; `iii system status`
+  and `iii viz status` do. Stop forwarding before flight.
 
 ### C6. Sensors and charger/gripper end to end
 

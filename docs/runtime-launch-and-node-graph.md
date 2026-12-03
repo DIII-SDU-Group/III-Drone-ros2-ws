@@ -26,6 +26,9 @@ Important distinction:
 - The system daemon records flight data on every profile: one rosbag per flight,
   plus the flight's III and PX4 logs. There is no recorder node in the graph; see
   [Flight data](flight-data.md).
+- The system daemon also owns live visualization forwarding (`iii viz start`,
+  off by default): a supervised `domain_bridge` and rate limiter outside the
+  managed graph. See [Live visualization](live-visualization.md).
 - Supervision logic orchestrates lifecycle transitions and dependency ordering.
 - tmux is an operator view derived from the system specification family, not the process-spawn source of truth.
 

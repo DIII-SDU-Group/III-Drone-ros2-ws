@@ -24,6 +24,10 @@ iii_hil_px4_system_id: 8
 # The flight controller's UXRCE_DDS_DOM_ID must equal it. Override per run with
 # `iii host provision --ros-domain-id N`.
 iii_ros_domain_id: 42
+# ROS 2 domain `iii viz start` forwards a visualization profile into for the
+# ground computer's RViz (docs/live-visualization.md). Must differ from the
+# stack domain and from the OptiTrack lab domain 0.
+iii_viz_ros_domain_id: 43
 # Optional Wi-Fi client (for example the OptiTrack lab network). The SSID and
 # passphrase are supplied only at provision time by `iii host provision
 # --wifi-ssid ...` through a private extra-vars file; never set them here.
@@ -75,6 +79,9 @@ iii_ros_packages:
   - ros-jazzy-ros-base
   - ros-jazzy-rmw-cyclonedds-cpp
   - ros-jazzy-usb-cam
+  # iii viz start: forwards a visualization profile's topics (binary arm64
+  # package; nothing is built on the Pi).
+  - ros-jazzy-domain-bridge
 iii_runtime_supplementary_groups:
   - dialout
   - render

@@ -16,6 +16,9 @@ Core runtime documentation remains in the package and subsystem guides:
 - `field-inspection-operations.md` for physical flight operation.
 - `flight-data.md` for the per-flight records (rosbag, III logs, PX4 logs), the
   system daemon's flight data module and `iii flight-data`.
+- `live-visualization.md` for `iii viz`: forwarding a visualization profile's
+  topics from the Pi over Wi-Fi to RViz on the laptop, and replaying pulled
+  flights with the same views.
 - `host-provisioning.md` for the editable Pi workflow.
 - `deployment-hardware-roles.md` for the Pi, PX4, Wi-Fi, and OptiTrack links
   and the stack ROS domain.

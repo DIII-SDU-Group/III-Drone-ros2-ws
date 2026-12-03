@@ -16,7 +16,13 @@
       - (iii_ros_domain_id | string) is match('^[0-9]{1,3}$')
       - (iii_ros_domain_id | int) <= 101
       - iii_profile != 'opti_track' or (iii_ros_domain_id | int) != 0
+      - (iii_viz_ros_domain_id | string) is match('^[0-9]{1,3}$')
+      - (iii_viz_ros_domain_id | int) <= 101
+      - (iii_viz_ros_domain_id | int) != (iii_ros_domain_id | int)
+      - (iii_viz_ros_domain_id | int) != 0
     fail_msg: >-
       iii_profile must be hil, real, or opti_track, and iii_ros_domain_id must
       be within 0..101 (and not the OptiTrack lab domain 0 for opti_track).
+      iii_viz_ros_domain_id (iii viz) must be within 1..101 and differ from
+      iii_ros_domain_id.
     quiet: true

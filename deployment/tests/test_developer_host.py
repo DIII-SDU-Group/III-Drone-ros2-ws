@@ -201,3 +201,21 @@ def test_px4_link_launcher_and_dev_installer() -> None:
     assert "tools/systemd/iii-px4-link.service" in installer.stdout
     assert "systemctl enable iii-px4-link.service" in installer.stdout
     assert "./scripts/systemd/install_px4_link_service.sh" in _read(".devcontainer/post_start.sh")
+
+
+def test_live_visualization_is_provisioned() -> None:
+    """iii viz (docs/live-visualization.md): domain_bridge from apt and the
+    visualization domain in runtime.env, distinct from the stack's."""
+    yaml = __import__("pytest").importorskip("yaml")
+    values = yaml.safe_load(_read("deployment/ansible/vars/raspberry-pi-5-noble-arm64.yml"))
+    assert "ros-jazzy-domain-bridge" in values["iii_ros_packages"]
+    assert values["iii_viz_ros_domain_id"] == 43 != values["iii_ros_domain_id"]
+    for profile in ("hil", "real", "opti_track"):
+        environment = _runtime_environment(profile)
+        assert environment["III_VIZ_DOMAIN_ID"] == "43"
+        assert environment["III_VIZ_DOMAIN_ID"] != environment["ROS_DOMAIN_ID"]
+    preflight = _read("deployment/ansible/roles/preflight/tasks/main.yml")
+    assert "(iii_viz_ros_domain_id | int) != (iii_ros_domain_id | int)" in preflight
+    assert "(iii_viz_ros_domain_id | int) != 0" in preflight
+    # A binary package: the ARM64 deployment builds nothing on the Pi for it.
+    assert "domain_bridge" not in _read("scripts/build/cross_compile_arm64.sh")
