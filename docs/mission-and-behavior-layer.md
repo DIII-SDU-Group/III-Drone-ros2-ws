@@ -222,10 +222,76 @@ The trees encode robust patterns:
 - mapper mode changes (start/pause/freeze/stop)
 - gripper state handling
 
+### Gripper safety on the cable
+
+The magnetic gripper is armed by the close command: the charger/gripper board
+keeps reporting OPEN until a conductor enters and the gripper latches, then
+CLOSED. The board reports at 1 Hz without a stamp, so the stack judges it by
+receive time. **Latched** means a CLOSED frame received at most 2.5 s ago
+(two and a half board periods); a missing or older status is unknown and never
+latched. Core publishes it in `CombinedDroneAwareness.gripper_latched` (with
+`gripper_status_age_s`), uses it for the on-cable location and for the cable
+landing's success; Mission's `VerifyGripperClosed` applies the same rule. The
+charger/gripper node publishes the state it commands on
+`/payload/charger_gripper/gripper_commanded`; a commanded CLOSE counts from a
+fresh (at most 2.5 s old) republished sample only.
+
+The rules, enforced in the trees (lint: `test/test_gripper_safety_tree_lint.py`
+in the Mission package), in Core and in the mode executor:
+
+| Rule | Where |
+| --- | --- |
+| R1 the close (arm) command is sent and verified before every cable landing | Reach Cable sends `GripperCommand` close, then `VerifyGripperCommanded` (the node commands CLOSE, fresh) before `CableLanding`; Core refuses a cable landing without a fresh commanded CLOSE and a fresh board frame (the goal rejection names the reason); the custom-operation `cable_landing` is refused for the same reason |
+| R2 no disarm until the gripper for sure reports CLOSED, only through a normal PX4 landing | a fresh `VerifyGripperClosed` immediately before PX4 Land and before any disarm step; no forced disarm anywhere (the tree node and the executor refuse `force_disarm`); the executor sends a disarm only while PX4 reports landed or maybe landed and Core reports the gripper latched (or the vehicle on the ground), and PX4 itself accepts it only when landed |
+| R3 the gripper never opens before the aircraft flies with upward thrust | `CableReleaseGate` before the open on the cable; `GripperUnlatchedInFlight` before the open after a failed landing; the charger/gripper node's own OPEN gate |
+| R4 after the gripper opens the aircraft descends slowly | CableTakeoff: one jerk-bounded quintic 1.5 m down (`/behavior/target_cable_distance`) at most 0.45 m/s, 0.5 m/s^2, 1 m/s^3 (the trajectory interpolator limits) |
+| R5 never disarmed with the gripper open | the disarm rule above; after the open, `GuardCableRelease` re-closes and holds, never disarms |
+
+### Landing on the cable
+
+`reach_cable_tree.xml`, per landing attempt: approach (FlyToObject,
+HoverByObject 1.5 m below the conductor), `GripperCommand` close,
+`VerifyGripperCommanded` close (3 s), `CableLanding`.
+
+`CableLanding` (line PID) ascends at `cable_landing_line_pid_ascent_velocity`
+(0.2 m/s, a vertical velocity setpoint) and keeps pushing up against the
+conductor until the board reports CLOSED; it succeeds only on a fresh latched
+CLOSED. The push is bounded in time from contact: once the gripper reaches
+capture height (the frozen conductor estimate within
+`cable_landing_gripper_capture_z` of the gripper), the latch must be reported
+within 8 s (SIM reports CLOSED up to 1.9 s after contact; four times that for
+the real gripper's push), and within 15 s of entering the landing's 0.5 m
+near-conductor zone if capture height is never seen; the whole landing is
+bounded at 60 s. Then the landing aborts, the abort branch runs its
+CableTakeoff retry and the next attempt sends close again. A fresh commanded
+OPEN or UNKNOWN during the landing aborts it too (a stale commanded state does
+not).
+
+After CLOSED, Core keeps a hover-on-cable reference that pushes up at
+`hover_on_cable_default_z_velocity` (0.1 m/s), and the tree's `HoverOnCable`
+continues at `/behavior/hover_on_cable_target_z_velocity` (0.1 m/s) to seat
+the gripper, through a 1 s wait and a fresh `VerifyGripperClosed`, until PX4
+Land takes over. PX4 Land completes when its land detector reports landed (the
+gripper holds the vehicle); PX4 disarms on its own after `COM_DISARM_LAND`,
+and the tree may add a non-forced disarm (PX4 accepts it only when landed),
+only after another fresh `VerifyGripperClosed`. Reach Cable ends only disarmed
+with the gripper latched: a vehicle whose gripper let go comes down to the
+ground under PX4 Land, PX4 disarms it there, and Reach Cable fails instead of
+handing over to Cable Charging. Not latched before Land: no Land on the cable,
+the mode fails into Hold.
+
+A failed landing (after the last attempt, or any failure of the landing
+subtree) disarms (opens) the gripper only when the board has reported OPEN for
+two board periods over at least two frames without a CLOSED frame and PX4
+reports the vehicle in flight with at least 0.8x the hover thrust
+(`GripperUnlatchedInFlight`); otherwise the gripper stays armed. The mode then
+fails into Hold.
+
 ### Leaving the cable
 
-`leave_cable_tree.xml` arms the vehicle while the gripper still holds the
-conductor, then pushes it up against the conductor before opening the gripper:
+`leave_cable_tree.xml` arms the vehicle only with a fresh latched CLOSED, while
+the gripper still holds the conductor, then pushes it up against the conductor
+before opening the gripper:
 
 1. `HoverOnCable` with `cable_release_push="true"` commands the vertical axis as
    an upward acceleration, `/behavior/cable_release_push_acceleration`
@@ -241,16 +307,37 @@ conductor, then pushes it up against the conductor before opening the gripper:
    reports airborne as soon as it arms, while its spool-up still commands zero
    thrust, so the land detector alone is not enough. The sustained action
    succeeds when the push is established (Core logs the hover thrust PX4
-   assumes), and the push then continues until CableTakeoff takes over. It
-   fails if PX4 does not apply it within `cable_push_start_timeout_s` or stops
-   applying it.
-2. `WaitForPX4Airborne` requires PX4's land detector to report not landed, not
-   maybe landed and no ground contact, and PX4 to command thrust, without
-   interruption for 1 s (samples older than 2.5 s and 1 s count as unknown).
-3. Only then does `GripperCommand` open the gripper, and `CableTakeoff` starts.
+   assumes), and the push then continues until CableTakeoff takes over (its
+   reference is kept up to 20 s). It fails if PX4 does not apply it within
+   `cable_push_start_timeout_s` or stops applying it. Pressed against the
+   conductor the vehicle does not move; once nothing holds it (the gripper
+   opened, or it slipped off), a rise faster than 0.3 m/s for 0.1 s or 0.3 m
+   above the push start turns the push into a zero vertical velocity hold for
+   the rest of the push (`CablePushRiseGuard`), so it never accelerates upward
+   without bound; a rise before the push is established fails it.
+2. `CableReleaseGate` requires, without interruption for 1 s (10 s timeout):
+   PX4 armed; its land detector not landed, maybe landed, ground contact or
+   free fall; its thrust at least 0.8x the hover thrust (Core's measurement in
+   `CombinedDroneAwareness.measured_hover_thrust`, else the hover thrust PX4
+   assumes) and at least 0.15; and at least 5 s since PX4 armed and took off
+   (`COM_LKDOWN_TKO` 3 s + `COM_SPOOLUP_TIME` 1 s + 1 s: PX4's failure detector
+   may disarm within its lockdown after takeoff). PX4 does not publish
+   parameters over uXRCE-DDS: these are PX4's defaults, which the real and
+   opti_track baselines do not override. Samples older than 2.5 s (land
+   detector, vehicle status) and 1 s (thrust) count as unknown.
+3. Only then does `GripperCommand` open the gripper (the charger/gripper node
+   gates OPEN again), and CableTakeoff starts. Until a take-off is accepted,
+   `GuardCableRelease` checks PX4 before every tick: disarmed, landed, maybe
+   landed, ground contact, thrust below 0.8x hover or stale samples for 0.25 s
+   halt the take-off attempts, re-close (arm) the gripper and fail Leave Cable
+   into Hold. Nothing disarms. A take-off that is never accepted re-closes and
+   holds the same way.
 
-If step 1 or 2 fails, the gripper stays closed, the vehicle is force-disarmed on
-the conductor and Leave Cable fails.
+If step 1 or 2 fails, or the open is refused, the gripper stays closed (CLOSE
+is re-sent); with a fresh latched CLOSED the vehicle lands on the conductor
+under PX4 Land and is disarmed by PX4's land detector (or a disarm PX4 accepts
+only when landed), and Leave Cable fails. Not latched: no Land and no disarm;
+Leave Cable fails into Hold.
 
 PX4 cannot declare the vehicle landed during the push: from takeoff it needs
 thrust near idle plus a commanded descent, and the push commands neither.
