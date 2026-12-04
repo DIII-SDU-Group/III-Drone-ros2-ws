@@ -70,3 +70,43 @@ No `rose during the cable push` in any run. Charger/gripper log lines:
 `OPERATOR OVERRIDE` only for run 2's GUI Open; no `OPEN withdrawn` and no
 `not confirmed` anywhere. The release judge flags only the deliberately
 faulted releases of runs 4 (no take-off to measure) and 5 (re-latched).
+
+## Flight-data retention: never an unpulled flight (item 5)
+
+Retention on the aircraft profiles (`real`, `opti_track`, `hil`) deletes only
+flights `iii flight-data pull` has copied (`.pulled.json`, written by the host
+helper only while the flight's files match the copy's fingerprint). Unpulled
+flights over the limits are kept with a storage warning; below 2 GB free
+(`III_FLIGHT_DATA_HARD_FLOOR_BYTES`) the bag stops and no new bag starts,
+and recording resumes above 2.5 GB. `sim` keeps only the size budget. See
+[flight-data.md](flight-data.md) "Retention".
+
+Live SIM check: the SIM system daemon with its flight data on a 3 GB tmpfs
+(a temporary systemd drop-in, `III_FLIGHT_DATA_MAX_BYTES=150000000`), a
+1.3 GB filler file outside `flight-data/` standing in for another process,
+and arm/disarm cuts. The drop-in and tmpfs were removed afterwards, and the
+daemon runs on the workspace tree with the 40 GB budget again.
+
+| Step | Result | Evidence |
+|---|---|---|
+| Free space below 15 GB in `sim` | pass | `iii flight-data status`: "Retention: size budget only (nothing to pull here)", Problem "3.2 GB free on this computer, below 15.0 GB; sim flight data is not deleted for free space; recording stops below 2.0 GB free"; no flight deleted for free space |
+| Size budget in `sim` | pass | The boot flight (about 3.5 min, over 150 MB) was deleted at the next flight open; later the closed flights 15-23-55Z (58 MB) and 15-24-55Z (165 MB) went when the open flight pushed the total over 150 MB; the open flight never |
+| Filler: free 1.69 GB, below the hard floor | pass | 5.9 s after the fill: timeline `recording_stopped`, `error` "recording stopped: 1.69 GB free on the flight data disk, below the hard floor of 2.0 GB; …; recording resumes above 2.5 GB free", `storage_warning` kind `floor`; status `recording.blocked`; preflight "Recording storage" and "Flight recorder" failed with that reason, preflight not ready; GUI banner "Recording stopped: flight data storage full" on the Dashboard and status bar "not recording / storage full / 1.6 GiB free" (alert) |
+| Cut while blocked | pass | Flight 2026-12-04_15-30-05Z opened with no bag and the timeline `error` "not recording flight 2026-12-04_15-30-05Z: recording stopped: 1.67 GB free …" |
+| Filler removed | pass | Recording resumed in the open flight within 3 s (`recording_started` into `rosbag_2` of 15-24-55Z the first time, into `rosbag` of 15-30-05Z the second); the warning returned to kind `low_space` |
+
+Aircraft-profile check (isolated, `log/fd_check/hil_check.py`): the real
+`FlightDataController` with profile `hil`, real retention and `statvfs` on
+the tmpfs, three of today's SIM flights copied in as `hil` flights, and the
+real CLI host helper; only the recorder and PX4 link are stand-ins.
+
+| Step | Result | Evidence |
+|---|---|---|
+| 2.6 GB free (below the 15 GB floor), nothing pulled | pass | All three flights kept; warning "Flight data storage is short (2.6 GB free, below the 15.0 GB kept free) and the 3 oldest flights (0.6 GB) are not pulled, so nothing is deleted. Pull them (iii flight-data pull --all); recording continues down to 2.0 GB free, then stops"; timeline `storage_warning` kind `unpulled`; recording continued |
+| One flight rsynced and noted by the helper | pass | Helper `marked` it; `list` reports it pulled and the others not; the next retention pass deleted exactly that flight; 2 unpulled kept |
+| A second flight noted, then a PX4 log written into it | pass | Its files no longer match `.pulled.json`: kept as unpulled |
+| Free 1.50 GB | pass | Bag stopped, `recording.blocked`, warning kind `floor` "… no unpulled flight is deleted: pull the flights (iii flight-data pull --all) or free space …"; no flight deleted. Space back to 2.35 GB (below the 2.5 GB resume level): still stopped, as intended |
+
+Tests: Supervision 357, CLI 536, Runtime 673 (new preflight test),
+Contracts 58, GUI 223 (two new FlightDataPage tests), deployment 13; the
+TypeScript contract check and `tsc` are clean.

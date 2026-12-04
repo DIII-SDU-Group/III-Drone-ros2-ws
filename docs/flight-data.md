@@ -212,9 +212,33 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   before the reboot does not hold back a new one.
 - **Retention.** Whole flights, oldest first, beyond `III_FLIGHT_DATA_MAX_BYTES`
   (default 40 GB) or when free space drops below `III_FLIGHT_DATA_MIN_FREE_BYTES`
-  (default 15 GB); never the open flight. Both come from the environment
+  (default 15 GB); never the open flight. The limits come from the environment
   (`/etc/iii/runtime.env` on the Pi, rendered by `iii host provision`;
   `setup/paths.bash` for the devcontainer).
+  - **Only pulled flights go** on the aircraft profiles (`real`, `opti_track`,
+    `hil`). After a pull, `iii flight-data pull` fingerprints each complete
+    copy and the host writes `.pulled.json` (the flight's files and sizes)
+    into every flight whose files still match; `unknown/.pulled.json` covers
+    the unclaimed PX4 logs. A flight counts as pulled while its files match
+    that list, so a PX4 log downloaded into it later makes it unpulled again
+    until the next pull. The marker is neither copied nor listed.
+  - **Storage warning.** When the limits would delete flights that were not
+    pulled, they are kept and the daemon raises a warning (`storage.warning`,
+    kind `unpulled`; a `storage_warning` timeline event; a banner on every
+    GUI page; a problem in `iii flight-data status`); retention then runs
+    every minute, so a pull frees space soon. Recording continues.
+  - **Hard floor.** Below `III_FLIGHT_DATA_HARD_FLOOR_BYTES` free (default
+    2 GB) the bag stops and no new bag starts, with an `error` in the
+    timeline, `recording.blocked` and `recording.error`, warning kind `floor`
+    and a failed "Recording storage" preflight item; nothing unpulled is
+    deleted. Above the floor plus 0.5 GB recording resumes in the open
+    flight (`rosbag_2`, ...). Checked every 5 s.
+  - **SIM** (a workstation; nothing to pull): only the size budget deletes
+    flights, oldest first, pulled or not. Free space never deletes a flight
+    (`min_free_bytes` is null); below 15 GB free the warning kind is
+    `low_space`; the hard floor still stops recording.
+  - Other processes filling the disk therefore never delete flight data
+    that was not pulled.
 - **Power loss.** The Pi is powered off at the battery, so everything is
   written as it happens and fsynced: the active bag every 5 s and a stopped
   bag (its `metadata.yaml` included) at once, and a downloaded PX4 log before

@@ -166,6 +166,7 @@ def test_runtime_environment_carries_px4_link_and_flight_data_settings() -> None
         assert environment["III_PX4_LINK_GRPC_PORT"] == "50051"
         assert environment["III_FLIGHT_DATA_MAX_BYTES"] == "40000000000"
         assert environment["III_FLIGHT_DATA_MIN_FREE_BYTES"] == "15000000000"
+        assert environment["III_FLIGHT_DATA_HARD_FLOOR_BYTES"] == "2000000000"
         # III keeps running after a flight; PX4 logs are downloaded on demand.
         assert "III_AUTO_STOP_AFTER_FLIGHT" not in environment, profile
         assert "III_PX4_LOG_DOWNLOAD_WHEN" not in environment, profile

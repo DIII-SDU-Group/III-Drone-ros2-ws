@@ -161,7 +161,9 @@ provision`, `iii px4 param-baseline` and a mission start wait for it with a
 message. `iii flight-data status` warns when PX4's log rotation
 (`SDLOG_DIRS_MAX`, SD card free space) may delete logs still on PX4. The Pi keeps whole flights within
 40 GB and at least 15 GB free (`III_FLIGHT_DATA_MAX_BYTES`,
-`III_FLIGHT_DATA_MIN_FREE_BYTES` in `/etc/iii/runtime.env`).
+`III_FLIGHT_DATA_MIN_FREE_BYTES` in `/etc/iii/runtime.env`) by deleting only
+flights a pull has copied; flights not pulled are kept with a storage warning,
+and below 2 GB free (`III_FLIGHT_DATA_HARD_FLOOR_BYTES`) recording stops.
 
 - Log dates and names are PX4's clock, in UTC (PX4 has no time zone;
   `SDLOG_UTC_OFFSET` is 0), and the CLI shows them in UTC. With a GPS fix PX4
