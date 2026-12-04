@@ -11,7 +11,7 @@ workspace="$(cd -- "${script_dir}/../.." && pwd)"
 image="${III_CROSS_BUILDER_IMAGE:-iii-arm64-cross-builder:p1}"
 cache_root="${III_CROSS_CACHE_DIR:-${XDG_CACHE_HOME:-${TMPDIR:-/tmp}}/iii/arm64-cross}"
 output_dir="${III_CROSS_OUTPUT_DIR:-${workspace}/.cache/iii/arm64-cross}"
-parallel_workers="${III_CROSS_PARALLEL_WORKERS:-}"
+parallel_workers="${III_CROSS_PARALLEL_WORKERS:-2}"
 
 usage() {
   cat >&2 <<'EOF'
@@ -102,13 +102,20 @@ if [[ -n "${parallel_workers}" ]]; then
   colcon_args+=(--parallel-workers "${parallel_workers}")
 fi
 
-echo "Cross-building ARM64 runtime with ${image}" >&2
+# Resource caps, so a deploy cannot starve the ground computer (the field
+# laptop froze twice under parallel builds on 2026-12-04). Override with
+# III_CROSS_BUILD_CPUS / III_CROSS_BUILD_MEMORY.
+cross_cpus="${III_CROSS_BUILD_CPUS:-$(( $(nproc) / 2 > 2 ? $(nproc) / 2 : 2 ))}"
+cross_memory="${III_CROSS_BUILD_MEMORY:-7g}"
+echo "Cross-building ARM64 runtime with ${image} (at most ${cross_cpus} CPUs, ${cross_memory} memory)" >&2
 docker run --rm --network none \
+  --cpus "${cross_cpus}" --memory "${cross_memory}" --memory-swap "${cross_memory}" \
+  -e MAKEFLAGS="-j$(( cross_cpus / 2 > 1 ? cross_cpus / 2 : 1 ))" -e CMAKE_BUILD_PARALLEL_LEVEL="$(( cross_cpus / 2 > 1 ? cross_cpus / 2 : 1 ))" \
   --user "$(id -u):$(id -g)" \
   -e HOME=/tmp \
   -e CCACHE_DIR=/cache/ccache \
   -e III_TARGET_INSTALL=/home/iii/ws/install \
-  -e III_CROSS_PARALLEL_WORKERS="${parallel_workers:-8}" \
+  -e III_CROSS_PARALLEL_WORKERS="${parallel_workers:-2}" \
   --entrypoint /entrypoint.sh \
   -v "${workspace}:/home/iii/ws" \
   -v "${workspace}/cc_ws/run-target-emulated.sh:/usr/local/bin/iii-run-target-emulated:ro" \
