@@ -356,8 +356,8 @@ production modes (byte-identical trees). Start the inspection exercises at
 the inspection start and the cable exercises where Reach Cable starts, from a
 steady hover; end each with Hold. The faults apply only in the mode named,
 last at most 900 s and are cleared when the run ends. They need the Mission
-package of 2026-12-03 evening on the Pi (new behaviour nodes: `iii deploy dev
---build`). Contact: "yes" needs the P3 gates; "no" needs the P2 gates.
+and Core packages of 2026-12-04 afternoon on the Pi (gripper safety and the
+three gripper exercises: `iii deploy dev --build`). Contact: "yes" needs the P3 gates; "no" needs the P2 gates.
 
 | Mission | Fallback path | Injected fault | Expected behaviour | Pass |
 | --- | --- | --- | --- | --- |
@@ -368,8 +368,11 @@ package of 2026-12-03 evening on the Pi (new behaviour nodes: `iii deploy dev
 | `fault-charger-status-missing` | Charger status missing on the cable (no timeout) | Battery-low trigger as above; charger status withheld on the cable; Leave after 60 s | WARN "Waiting for charger status" every 5 s; stays until Leave; take-off; inspection resumes | Leaves only on Leave; contact: yes |
 | `fault-powerline-not-detected` | Line detection retries (30 s hover, 24 checks) | Live line detection withheld in Reach Cable | Hover at the sensing position, 24 failed checks, mode fails, Hold there | Hold below the line, no approach; contact: no |
 | `fault-cable-yaw-unsettled` | Cable-yaw perception recovery (3 tries) | Live cable yaw never settles | 3 × (mapper reset, 30 s hover, re-detection), then the attempt fails, Hold at the sensing position | Three recoveries, then Hold; contact: no |
-| `fault-cable-landing-abort` | Aborted landing: CableTakeoff retry, gripper check, 3-attempt limit | Every landing reported accepted then aborted (no landing goal sent); gripper check never sees CLOSED | Per attempt: approach to 1.5 m below the conductor, gripper close, abort, CableTakeoff 1.5 m down (or rejected), 2 s, retry; after the third, Hold below the line | Three attempts, no climb toward the conductor, Hold; open the gripper from the GUI after; contact: no |
+| `fault-cable-landing-abort` | Aborted landing: CableTakeoff retry, gripper check, 3-attempt limit | Every landing reported accepted then aborted (no landing goal sent); gripper check never sees CLOSED | Per attempt: approach to 1.5 m below the conductor, gripper close, abort, CableTakeoff 1.5 m down (or rejected), 2 s, retry; after the third, the gripper opens in flight (board OPEN, PX4 airborne) and Hold below the line | Three attempts, no climb toward the conductor, gripper OPEN, Hold; contact: no |
 | `fault-cable-takeoff-retry` | Cable take-off retry (8 tries, 0.5 s: covers the board's 1 Hz gripper status) | Leave after 20 s on the cable; first CableTakeoff rejected (no goal sent) | Push, gripper opens, first take-off rejected, retry takes off, return to the start, Hold | Clean release on the second try; contact: yes |
+| `fault-gripper-close-not-sent` | Close verification before a landing | Gripper close reported sent but never sent; start with the gripper commanded OPEN | Approach to 1.5 m below the conductor, VerifyGripperCommanded fails after 3 s, no CableLanding goal, gripper stays OPEN, Hold below the line | No climb toward the conductor, Hold; contact: no |
+| `fault-cable-push-failed` | Failed Leave Cable push: stay latched, PX4 Land on the cable | Leave after 20 s on the cable; the release gate reports the push failed | Close re-sent, fresh latched CLOSED verified, PX4 Land on the cable, PX4 disarms on its land detector (never forced); Leave Cable fails | Gripper never opens; vehicle disarmed on the cable; take it off by hand afterwards (open from the GUI only with the pilot ready); contact: yes |
+| `fault-release-thrust-drop` | Post-release guard until CableTakeoff is accepted | Leave after 20 s on the cable; PX4 thrust reported below 0.8× hover after OPEN | Take-off halted, gripper re-closed (re-latches against the conductor), Hold, nothing disarms | Gripper re-latched, Hold on the cable; recover with Land in QGC (lands on the cable, disarms); contact: yes |
 
 A cable exercise whose 900 s window ends before its fault is used runs
 production behaviour (a no-contact exercise could then land): the pilot takes
@@ -377,9 +380,7 @@ over if the vehicle climbs toward the conductor. An injected Leave that does
 not come in time is replaced by Leave cable from the GUI.
 
 Not exercised by injection: the arm and disarm retries on the cable, the
-Leave Cable push and PX4-airborne check (on failure the vehicle disarms on the
-conductor with the gripper closed, and no mission takes it off again), a
-failed gripper open command, PX4 failsafes, and Core's own landing aborts
+PX4-airborne check, a failed gripper open command, PX4 failsafes, and Core's own landing aborts
 (V-gate, above-target, safety-zone and target-loss checks). These would touch
 arming or a safety check, or leave the aircraft on the conductor.
 
