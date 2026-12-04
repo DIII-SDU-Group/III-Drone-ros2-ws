@@ -75,3 +75,20 @@ Not fixed (with evidence):
 User decisions needed: none.
 
 Gate L3 verdict (cable landing/take-off at 1 Hz board status): PASS in SIM. Six 1 Hz cable landings (four reach-charge-leave, fault-cable-takeoff-retry, inspection-production) plus one at 1.0 m/s wind: every landing latched, CLOSED within ≤1.9 s and on-cable within ≤2.1 s, push ≤0.17 m, release and climb-down clean (off-cable ≤0.52 s after OPEN, 1.5 m descent at about −0.37 m/s). The first CableTakeoff loses the race with the 1 Hz status in about half of the runs. The real board's open service returns at once, so this race exists on the aircraft too; the 8 × 0.5 s retries cover it with margin (retry always accepted on the second try). fault-cable-landing-abort at 1 Hz holds below the line after 3 attempts. SIM does not model the real line, wind gusts or the real board's latencies, so L3 in the field still depends on the plan's per-landing gates.
+
+## Follow-up fixes (night of 2026-12-03/04)
+
+Every open item above was fixed and qualified in SIM in isolation.
+
+| Item | Commits | SIM evidence |
+|---|---|---|
+| mission_active during native Land/Takeoff | Runtime 1127e20; superproject 356e47c | 2026-12-03_22-51-41Z: mission_active true from activation through the native Land onto the cable (nav land, executor 1), charging, cable take-off and resumed inspection; false at Hold with "no PX4 mode executor in charge (nav hold)" |
+| Recharge reason logged; Recharge-now served by a battery-low recharge | Mission 9e520c9; superproject 68f07cf | 23-18-33Z: "Recharge starts: reason manual_trigger (Recharge now)". 23-25-32Z and 23-46-38Z: "Recharge starts: reason battery_low", then the Recharge-now sent 1 s later is "served by the battery_low recharge already under way"; its intent status ends completed with that detail; one recharge |
+| SIM battery drains below 20 % | Gazebo-simulation-assets 3062502, Simulation 6be613f; superproject a498f25 | SIM_BAT_MIN_PCT 10 on the D4S SITL airframe (the paper airframe keeps 20 %). 23-58-25Z: field-endurance-hover from 100 % hovers at 3.02 m, PX4 low-battery warning at +258 s (15 %, 21.99 V), lands 0.03 m from the take-off point |
+| Flaky Core test | Core 6482bec, Mission 66c1bc7, Configuration b89c773; superproject 641fe0f | Not timing: run directly, the test inherited domain 0 and the live SIM's maneuver controller reached it (3/6 failures beside the SIM). Every C++ test init now isolates its domain unless ctest's runner did. 20/20 direct runs on domain 0 beside the SIM |
+| Wrapper re-read (Supervision 4be6ba4) | none needed | Warm restart of custom_operation after editing its installed YAML: "Process management command changed since the previous load", new command running (marker in its environment). --cold: the wrapper process is recreated and loads the new file fresh (no "changed since the previous load" line, since there is no previous load); the new command runs. File restored |
+
+Remaining notes:
+- SITL refuses every PX4 reboot, so the reboot/return path is qualified on HIL or hardware only.
+- A take-off whose battery crosses PX4's low warning in its first second (a run started at 30 %) held PX4's Takeoff at about 2 m without completing. PX4 refuses to arm with that warning, so a field ground start cannot reach this.
+- The devcontainer image predates domain_bridge in Dockerfile.dev; it was installed by hand, and a container rebuild makes it permanent.
