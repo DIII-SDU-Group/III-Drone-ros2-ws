@@ -86,7 +86,11 @@
 # disturbed, and the heading comes from GNSS. EKF2_HGT_REF 1 = GNSS, with the
 # barometer as well. No external vision.
 1	1	SYS_HAS_GPS	1	6
-1	1	SYS_HAS_MAG	1	6
+# No magnetometer is required or checked (SYS_HAS_MAG 0): the heading is the
+# dual-antenna GNSS heading and the magnetometer is not fused, so PX4's
+# compass consistency check ("Compasses inconsistent") would only block
+# arming (2026-12-04, field).
+1	1	SYS_HAS_MAG	0	6
 1	1	SYS_HAS_BARO	1	6
 1	1	EKF2_GPS_CTRL	15	6
 1	1	EKF2_HGT_REF	1	6

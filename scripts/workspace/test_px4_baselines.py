@@ -116,8 +116,9 @@ def test_real_baseline_is_a_dual_rtk_gnss_aircraft():
     assert parameters["GPS_UBX_MODE"] == 1
     assert parameters["SENS_GPS_MASK"] == 7
     # GNSS position, altitude, velocity and dual-antenna heading; the
-    # magnetometer is present but not fused near the conductors.
-    assert parameters["SYS_HAS_GPS"] == 1 and parameters["SYS_HAS_MAG"] == 1
+    # magnetometer is neither fused nor required (its consistency check would
+    # only block arming, 2026-12-04).
+    assert parameters["SYS_HAS_GPS"] == 1 and parameters["SYS_HAS_MAG"] == 0
     assert parameters["EKF2_GPS_CTRL"] == 15
     assert parameters["EKF2_HGT_REF"] == 1
     assert parameters["EKF2_MAG_TYPE"] == 5
@@ -136,7 +137,7 @@ def test_real_baseline_undoes_everything_the_opti_track_baseline_changes():
     }
     changed = {name for name, value in estimator_and_failsafes.items() if real[name] != value}
     # The lab's estimator sources and failsafes all differ from the outdoor ones.
-    assert {"EKF2_EV_CTRL", "EKF2_GPS_CTRL", "EKF2_HGT_REF", "SYS_HAS_GPS", "SYS_HAS_MAG",
+    assert {"EKF2_EV_CTRL", "EKF2_GPS_CTRL", "EKF2_HGT_REF", "SYS_HAS_GPS",
             "EKF2_NOAID_TOUT", "NAV_RCL_ACT", "COM_ARM_WO_GPS", "MPC_XY_VEL_MAX"} <= changed
 
 
@@ -171,7 +172,7 @@ def test_real_baseline_takes_its_values_from_the_commissioned_snapshot():
     for name, value in _parameters("real").items():
         if (name.startswith(TRANSPORT_PREFIXES) or name in SET_DURING_ASSEMBLY
                 or name in MEASURED_AFTER_ASSEMBLY or name in BATTERY_AFTER_ASSEMBLY
-                or name in TILT_AFTER_ASSEMBLY):
+                or name in TILT_AFTER_ASSEMBLY or name in SET_IN_THE_FIELD):
             # The transport moved to Ethernet after the snapshot.
             continue
         assert name in snapshot, name
@@ -215,6 +216,9 @@ BATTERY_AFTER_ASSEMBLY = {"UAVCAN_SUB_BAT": 2, "SENS_EN_INA226": 0}
 # Tilt limits lowered from the commissioned 45/35 degrees (2026-12-03): at a
 # hover thrust of 0.80 the aircraft holds its altitude only up to about 37.
 TILT_AFTER_ASSEMBLY = {"MPC_TILTMAX_AIR": 30.0, "MPC_MAN_TILT_MAX": 25.0}
+# Set on the first field day (2026-12-04): no magnetometer required, the
+# heading is the dual-antenna GNSS heading.
+SET_IN_THE_FIELD = {"SYS_HAS_MAG": 0}
 
 
 def test_real_tilt_limits_leave_thrust_to_hold_altitude():
@@ -260,6 +264,7 @@ def test_the_assembled_flight_controller_is_tracked_in_full_with_the_real_baseli
             or name in MISSION_SWITCH
             or name in BATTERY_AFTER_ASSEMBLY
             or name in TILT_AFTER_ASSEMBLY
+            or name in SET_IN_THE_FIELD
         ):
             continue
         assert snapshot[name] == pytest.approx(value, rel=1e-6), name
