@@ -227,8 +227,13 @@ When implementing changes:
   writes PX4 firmware/parameters.
 - `iii deploy dev` and `iii host provision` always restart the system daemon and
   the Runtime API and are refused unless the aircraft is provably disarmed and
-  landed (`--force` only when that state cannot be read). PX4 parameters change
-  only through the explicit `iii px4 param-baseline --profile <profile>`; see
+  landed. They are also refused while the cable hold holds (the gripper reports
+  CLOSED, Core reports the aircraft on the cable, or a cable mission mode runs),
+  and nothing overrides that. `--force` only when the vehicle state cannot be
+  read and the gripper is known OPEN; see
+  [`docs/charger-gripper-safety.md`](docs/charger-gripper-safety.md). PX4
+  parameters change only through the explicit
+  `iii px4 param-baseline --profile <profile>`; see
   [`docs/px4-parameter-baselines.md`](docs/px4-parameter-baselines.md).
 
 ## 8) Validation checklist
