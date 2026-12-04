@@ -142,20 +142,9 @@ only while the aircraft is provably disarmed and landed:
   simulated PX4), pass.
 - A Pi on `real` or `opti_track` must report a fresh disarmed and landed
   vehicle state through its Runtime API.
-- The cable hold refuses both on every profile while the aircraft may hang on
-  the power line: the gripper reports CLOSED (a frame at most 2.5 s old), Core
-  reports the aircraft on the cable, or a cable mission mode (`reach_cable`,
-  `cable_charging`, `leave_cable`) runs. The CLI reads the hold from the
-  Runtime API (`GET /cli/cable-hold`), else from the system daemon over SSH,
-  else from the gripper topic over SSH; on `real` and `opti_track` a hold that
-  cannot be read refuses too (bring the system up, `iii system boot`, so it can
-  be read). Nothing overrides the hold
-  ([charger/gripper safety](charger-gripper-safety.md)).
-- `--force` proceeds when the vehicle state cannot be read, for example with
-  the flight controller unpowered on the bench, and only while the gripper is
-  known OPEN (`opti_track` has no gripper: a readable hold without evidence
-  suffices). It never overrides an aircraft reported armed or in flight, nor
-  the cable hold.
+- `--force` proceeds when that state cannot be read, for example with the
+  flight controller unpowered on the bench. It never overrides an aircraft
+  reported armed or in flight.
 
 The cross-deployed Pi runtime intentionally skips the desktop-only
 `iii_drone_simulation` package and build-only sample packages. HIL sensor and

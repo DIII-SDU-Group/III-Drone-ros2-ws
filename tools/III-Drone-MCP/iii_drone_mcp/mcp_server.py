@@ -698,7 +698,8 @@ class DroneMcpServer:
                 "refuses open (response_name REFUSED, its reason in message) unless the board reports open or PX4 "
                 "reports the aircraft armed and airborne with upward thrust; close (arm the magnetic gripper) is "
                 "always accepted. The result carries the node's commanded state when published. There is no bench "
-                "override here: that is `iii payload gripper open --bench`, interactive at a terminal only.",
+                "override here: that is `iii payload gripper open --bench`, interactive at a terminal only; and no "
+                "operator override: that is the GUI's Open and Close alone.",
                 _object_schema({"command": {"type": "string", "enum": ["open", "close"]}, "timeout_sec": {"type": "number"}}, ["command"]),
                 lambda args: self.tools.gripper(**args),
             ),

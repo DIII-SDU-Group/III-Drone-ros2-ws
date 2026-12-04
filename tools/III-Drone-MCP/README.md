@@ -29,7 +29,8 @@ disarm.
   published. There is no bench override in the MCP: that is `iii payload
   gripper open --bench`, interactive at a terminal only, and the CLI refuses it
   for an agent tool (`III_AGENT_TOOL`, set for every CLI child the MCP runs;
-  those children also get no stdin).
+  those children also get no stdin). The MCP never sets the service's
+  `operator_override`: that is the GUI's Open and Close alone.
 - `mission.executor_action` with `force_disarm` and `px4` `disarm_direct`
   with `force` are refused unless the runtime is provably simulated: the
   Runtime API's public `/identity` (`III_RUNTIME_API_URL`, else

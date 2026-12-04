@@ -316,10 +316,13 @@ def _gripper_tools(code, message):
 
     tools = object.__new__(DroneAgentTools)
     requests = []
+    overrides = []
     tools._gripper = object()
+    tools.overrides = overrides
 
     def call_service(_self, client, request, timeout_sec):
         requests.append(request.gripper_command)
+        overrides.append(request.operator_override)
         return SimpleNamespace(gripper_command_response=code, message=message)
 
     tools._call_service = MethodType(call_service, tools)
@@ -363,6 +366,15 @@ def test_gripper_error_when_the_board_link_is_down():
     assert result.success is False
     assert result.data["response_name"] == "ERROR"
     assert "no fresh frame" in result.message
+
+
+@pytest.mark.parametrize("command", ["open", "close"])
+def test_the_mcp_never_sends_the_guis_operator_override(command):
+    # payload.gripper meets the node's OPEN gate: GripperCommand.operator_override
+    # (the GUI's alone) stays false.
+    tools, requests, _srv = _gripper_tools(4 if command == "open" else 0, "")
+    tools.gripper(command)
+    assert len(requests) == 1 and tools.overrides == [False]
 
 
 def test_cli_children_are_marked_as_an_agent_tool_without_stdin(monkeypatch):

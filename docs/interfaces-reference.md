@@ -71,7 +71,8 @@ Most central message semantically:
 ### 3.3 Payload/Supervision Services
 - `GripperCommand` (OPEN is refused, `GRIPPER_COMMAND_RESPONSE_REFUSED` with a
   `message`, unless the board reports OPEN or PX4 reports flight with upward
-  thrust)
+  thrust; `operator_override`, set only by the GUI's Open and Close, skips
+  that gate, and the node logs what it overrode)
 - `GripperBenchOpen` (`/payload/charger_gripper/bench_open`: the CLI-only bench
   override, `iii payload gripper open --bench`)
 - `InitiateCharging`, `InterruptCharging`, `ProlongCharging`

@@ -39,9 +39,11 @@ computer they are routed there like `iii system` (`--runtime-target`,
   gate, or, on the bench only, one OPEN past that gate.
 - Profiles: those that run a charger/gripper node: `real` (the board) and
   `sim`/`hil` (the simulated node).
-- Authority: `close` and `open` are the operator's, as on the GUI's Payload
-  page. `open --bench` is the bench test conductor's decision alone; agents,
-  the GUI, the MCP and the Runtime API cannot send it.
+- Authority: `close` and `open` are the operator's. Here `open` meets the
+  node's gate; the GUI's Payload page sends Open and Close as the operator's
+  override, which skips it (see the safety document). `open --bench` is the
+  bench test conductor's decision alone; agents, the GUI, the MCP and the
+  Runtime API cannot send it.
 
 Read-only preflight (the Payload page shows the same state):
 
