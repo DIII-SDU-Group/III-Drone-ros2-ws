@@ -16,7 +16,8 @@ import shlex
 import subprocess
 import sys
 import tempfile
-from typing import Any
+import time
+from typing import Any, Callable, Iterable, TextIO
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +52,29 @@ CROSS_BUILDER_INPUTS = (Path("Dockerfile.cc"), Path("entrypoint_cc.sh"), Path("c
 # registered with the kernel's binfmt_misc on this x86_64 host.
 ARM64_BINFMT = Path("/proc/sys/fs/binfmt_misc/qemu-aarch64")
 BINFMT_IMAGE = "docker.io/tonistiigi/binfmt:qemu-v10.1.3"
+
+
+# A rerun skips every step whose recorded fingerprint (install.json "steps")
+# still matches its inputs and whose output is present and intact. These are
+# the steps --force-step can redo; the prerequisite check, the checkout
+# snapshot and the host entry points are cheap and always run.
+STEP_QGC = "qgroundcontrol"
+STEP_VENV = "venv"
+STEP_GUI = "gui-images"
+STEP_CROSS = "cross-builder"
+FORCEABLE_STEPS = (STEP_QGC, STEP_VENV, STEP_GUI, STEP_CROSS)
+STEP_SNAPSHOT = "snapshot"
+STEP_HOST = "host-files"
+# The venv's packages, installed in this order, and the files that decide
+# their dependencies: a change to one of these reinstalls the whole venv.
+PYTHON_PACKAGES = (Path("src/III-Drone-Contracts"), Path("tools/III-Drone-CLI"))
+REQUIREMENT_FILES = (
+    "setup.py",
+    "setup.cfg",
+    "pyproject.toml",
+    "requirements.txt",
+    "MANIFEST.in",
+)
 
 
 class InstallError(RuntimeError):
@@ -555,7 +579,7 @@ def _build_cross_builder(inputs_hash: str, *, register_emulation: bool) -> None:
         )
 
 
-def _compose(stage_workspace: Path, profile: str) -> None:
+def _compose_command(stage_workspace: Path, profile: str) -> tuple[list[str], dict[str, str]]:
     compose_file = stage_workspace / "src/III-Drone-GC/docker-compose.prod.yml"
     base = [
         "docker",
@@ -565,11 +589,325 @@ def _compose(stage_workspace: Path, profile: str) -> None:
         "-f",
         str(compose_file),
     ]
-    environment = {**os.environ, "III_GC_IMAGE_TAG": profile}
+    return base, {**os.environ, "III_GC_IMAGE_TAG": profile}
+
+
+def _compose_config(stage_workspace: Path, profile: str) -> tuple[str, list[str]]:
+    """Validate the Compose file; return its resolved config and image names.
+
+    The resolved config carries every build argument and label the
+    environment fills in, so it belongs to the GUI images' fingerprint. The
+    staging path is replaced so that the same inputs give the same text.
+    """
+
+    base, environment = _compose_command(stage_workspace, profile)
     # Config validation and image build are the entire install-time runtime
     # boundary: never start the browser UI or QGroundControl here.
     _run(base + ["config", "--quiet"], environment=environment)
+    rendered = _run(base + ["config", "--format", "json"], environment=environment).stdout
+    try:
+        services = json.loads(rendered).get("services", {})
+        images = sorted(
+            {service["image"] for service in services.values() if service.get("image")}
+        )
+    except (json.JSONDecodeError, AttributeError, TypeError):
+        images = []
+    return rendered.replace(str(stage_workspace), "<workspace>"), images
+
+
+def _compose_build(stage_workspace: Path, profile: str) -> None:
+    base, environment = _compose_command(stage_workspace, profile)
     _run(base + ["build"], environment=environment)
+
+
+def _image_ids(images: Iterable[str]) -> dict[str, str]:
+    """The local image ID of each tag, or "" when Docker does not have it."""
+
+    ids = {}
+    for image in images:
+        completed = _run(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", image], check=False
+        )
+        ids[image] = completed.stdout.strip() if completed.returncode == 0 else ""
+    return ids
+
+
+# ------------------------------------------------------------ step fingerprints
+
+
+def _fingerprint(payload: Any) -> str:
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def installer_sha256() -> str:
+    """A changed installer may install differently: it invalidates its records."""
+
+    return _sha256(Path(__file__).resolve())
+
+
+def previous_install(install_root: Path) -> dict[str, Any]:
+    """The step records of the current install, or {} when there are none."""
+
+    try:
+        metadata = json.loads((install_root / "install.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(metadata, dict) or metadata.get("schema") != "iii.gc-install/v1":
+        return {}
+    steps = metadata.get("steps")
+    return {
+        "profile": metadata.get("profile"),
+        "steps": steps if isinstance(steps, dict) else {},
+    }
+
+
+def snapshot_fingerprint(identity: dict[str, Any], profile: str) -> str:
+    return _fingerprint(
+        {
+            "profile": profile,
+            "installer": installer_sha256(),
+            "sources": identity["content_sha256"],
+        }
+    )
+
+
+def venv_fingerprints(identity: dict[str, Any], profile: str) -> dict[str, str]:
+    """What decides the venv's dependencies, and the packages' own sources."""
+
+    requirement_files = {}
+    for package in PYTHON_PACKAGES:
+        for name in REQUIREMENT_FILES:
+            path = REPO_ROOT / package / name
+            requirement_files[(package / name).as_posix()] = (
+                _sha256(path) if path.is_file() else None
+            )
+    requirements = _fingerprint(
+        {
+            "profile": profile,
+            "installer": installer_sha256(),
+            "python": [sys.version, os.path.realpath(sys.executable)],
+            "requirement_files": requirement_files,
+        }
+    )
+    sources = _fingerprint(
+        {
+            package.as_posix(): identity["content_sha256"].get(package.as_posix())
+            for package in PYTHON_PACKAGES
+        }
+    )
+    return {"requirements_fingerprint": requirements, "sources_fingerprint": sources}
+
+
+def gui_images_fingerprint(
+    identity: dict[str, Any], profile: str, compose_config: str
+) -> str:
+    # Every snapshot path, not only the trees the Dockerfiles copy today: the
+    # build context is the whole snapshot, and a Compose build of unchanged
+    # layers is cheap.
+    return _fingerprint(
+        {
+            "profile": profile,
+            "installer": installer_sha256(),
+            "compose_config": compose_config,
+            "sources": identity["content_sha256"],
+        }
+    )
+
+
+def decide(
+    *,
+    forced: bool,
+    record: dict[str, Any] | None,
+    fingerprint: str,
+    output_problem: str | None,
+    key: str = "fingerprint",
+) -> tuple[bool, str]:
+    """(run, reason): skip only an intact output whose recorded inputs match.
+
+    Anything unknown (no record, an unreadable one, a missing or broken
+    output) runs the step.
+    """
+
+    if forced:
+        return True, "forced"
+    if output_problem:
+        return True, output_problem
+    if not isinstance(record, dict) or not record.get(key):
+        return True, "no record of an earlier install"
+    if record[key] != fingerprint:
+        return True, "inputs changed"
+    return False, "up to date"
+
+
+def qgc_install_state(
+    appimage: Path, pin: dict[str, Any], record: dict[str, Any] | None
+) -> tuple[bool, str]:
+    """(reusable, why) for an installed AppImage against the pin.
+
+    Cheap when the file still has the size and modification time recorded
+    with a checksum that matches the pin; otherwise its SHA256 is computed.
+    """
+
+    if not appimage.is_file():
+        return False, "AppImage missing"
+    stat = appimage.stat()
+    if stat.st_size != pin["size"]:
+        return False, "AppImage size differs from the pin"
+    if not os.access(appimage, os.X_OK):
+        return False, "AppImage is not executable"
+    record = record if isinstance(record, dict) else {}
+    if (
+        str(record.get("sha256", "")).lower() == pin["sha256"].lower()
+        and record.get("version") == pin["version"]
+        and record.get("size") == stat.st_size
+        and record.get("mtime_ns") == stat.st_mtime_ns
+    ):
+        return True, "recorded checksum, size and version match the pin"
+    if _sha256(appimage).lower() == pin["sha256"].lower():
+        return True, "checksum verified against the pin"
+    return False, "AppImage checksum differs from the pin"
+
+
+def _qgc_record(appimage: Path, pin: dict[str, Any]) -> dict[str, Any]:
+    stat = appimage.stat()
+    return {
+        "version": pin["version"],
+        "sha256": pin["sha256"].lower(),
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+    }
+
+
+def _link_or_copy(source: Path, destination: Path) -> None:
+    # The AppImage is never written in place, so a hard link into the staged
+    # root is safe and costs nothing; another filesystem gets a copy.
+    try:
+        os.link(source, destination)
+    except OSError:
+        shutil.copy2(source, destination)
+
+
+def venv_problem(venv_path: Path) -> str | None:
+    for relative in ("pyvenv.cfg", "bin/python", "bin/iii"):
+        if not (venv_path / relative).exists():
+            return f"venv incomplete ({relative} missing)"
+    return None
+
+
+def _refresh_venv_packages(venv_path: Path, sources: Iterable[Path]) -> None:
+    """Reinstall the checkout packages only; their dependencies are current.
+
+    Without build isolation, so it needs no index: setuptools is installed
+    in the venv as a Contracts dependency.
+    """
+
+    python = venv_path / "bin" / "python"
+    _run(
+        [
+            str(python),
+            "-m",
+            "pip",
+            "install",
+            "--no-deps",
+            "--force-reinstall",
+            "--no-build-isolation",
+            *map(str, sources),
+        ]
+    )
+
+
+def _check_venv(venv_path: Path) -> bool:
+    # Through the staged interpreter: a reused venv's scripts still name the
+    # installed one in their shebang until promotion.
+    python = venv_path / "bin" / "python"
+    completed = _run([str(python), str(venv_path / "bin" / "iii"), "--help"], check=False)
+    return completed.returncode == 0
+
+
+def _file_matches(path: Path, contents: str) -> bool:
+    try:
+        return path.read_text(encoding="utf-8") == contents
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+# ---------------------------------------------------------------------- progress
+
+
+def _short_duration(seconds: float) -> str:
+    """The CLI's duration style: one decimal below ten seconds."""
+
+    seconds = max(0.0, seconds)
+    if seconds < 10:
+        return f"{seconds:.1f} s"
+    whole = int(round(seconds))
+    if whole < 60:
+        return f"{whole} s"
+    minutes, whole = divmod(whole, 60)
+    return f"{minutes} min {whole} s"
+
+
+class StepProgress:
+    """One result line per step ("done (up to date)" or "updated") and a summary."""
+
+    def __init__(
+        self,
+        labels: dict[str, str],
+        *,
+        stream: TextIO | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.labels = labels
+        self.order = list(labels)
+        self.stream = stream if stream is not None else sys.stderr
+        self.clock = clock
+        self.started = clock()
+        self.step_started = self.started
+        self.current: str | None = None
+        self.results: dict[str, dict[str, Any]] = {}
+
+    def _prefix(self, name: str) -> str:
+        width = len(str(len(self.order)))
+        index = self.order.index(name) + 1
+        return f"[{index:>{width}}/{len(self.order)}] {self.labels[name]}"
+
+    def begin(self, name: str, note: str | None = None) -> None:
+        """Mark the start; announce a step that does real work, with why."""
+
+        if self.current != name:
+            # A step announced twice (a reuse falling back to a rebuild) keeps
+            # its start time.
+            self.current = name
+            self.step_started = self.clock()
+        if note:
+            print(f"{self._prefix(name)}: {note} ...", file=self.stream, flush=True)
+
+    def finish(self, name: str, status: str, detail: str = "") -> None:
+        seconds = self.clock() - self.step_started
+        self.current = None
+        self.results[name] = {"status": status, "seconds": round(seconds, 3)}
+        if detail:
+            self.results[name]["detail"] = detail
+        text = "done (up to date)" if status == "up to date" else status
+        suffix = f" ({detail})" if detail else ""
+        print(
+            f"{self._prefix(name)}: {text} in {_short_duration(seconds)}{suffix}",
+            file=self.stream,
+            flush=True,
+        )
+
+    def summary(self) -> str:
+        total = self.clock() - self.started
+        by_status: dict[str, list[str]] = {}
+        for name, result in self.results.items():
+            by_status.setdefault(result["status"], []).append(name)
+        parts = [f"{len(by_status.get('up to date', []))} up to date"]
+        updated = by_status.get("updated", [])
+        parts.append(f"{len(updated)} updated" + (f" ({', '.join(updated)})" if updated else ""))
+        if by_status.get("skipped"):
+            parts.append(f"{len(by_status['skipped'])} skipped ({', '.join(by_status['skipped'])})")
+        return f"GC install finished in {_short_duration(total)}: {', '.join(parts)}"
 
 
 def _promote(staged_root: Path, install_root: Path) -> Path | None:
@@ -616,6 +954,27 @@ def _verify_managed_install_root(install_root: Path) -> None:
         )
 
 
+STEP_LABELS = {
+    "prerequisites": "Prerequisites (Linux x86_64, Docker Compose, Python venv, Git, user systemd)",
+    STEP_QGC: "QGroundControl AppImage",
+    STEP_SNAPSHOT: "Checkout snapshot (CLI, Contracts, GUI, launcher)",
+    STEP_VENV: "CLI venv (CLI and Contracts)",
+    STEP_GUI: "GUI images (no services started)",
+    STEP_CROSS: f"ARM64 cross-builder image {CROSS_BUILDER_IMAGE}",
+    STEP_HOST: "iii entry point and QGroundControl user unit",
+}
+
+
+def _forced_steps(force: bool, force_steps: Iterable[str]) -> set[str]:
+    requested = set(force_steps)
+    unknown = requested - set(FORCEABLE_STEPS)
+    if unknown:
+        raise InstallError(
+            f"unknown --force-step {sorted(unknown)}; choose from {list(FORCEABLE_STEPS)}"
+        )
+    return set(FORCEABLE_STEPS) if force else requested
+
+
 def install(
     profile: str,
     *,
@@ -623,26 +982,29 @@ def install(
     qgc_asset: Path | None = None,
     cross_builder: bool = True,
     register_emulation: bool = False,
+    force: bool = False,
+    force_steps: Iterable[str] = (),
 ) -> dict[str, Any]:
     if profile not in {"dev", "deploy"}:
         raise InstallError("profile must be dev or deploy")
+    forced = _forced_steps(force, force_steps)
     pin = load_pin()
     environment = os.environ
     install_root = install_root_from_environment(environment)
     home = Path.home()
     host_cli = home / ".local/bin/iii"
     user_unit = home / ".config/systemd/user/iii-qgc.service"
-    source_identity = (
-        _source_identity()
-        if not dry_run
-        else {"revision": "current checkout", "dirty": "recorded at install"}
-    )
+    installed_qgc = install_root / "qgc/QGroundControl.AppImage"
+    installed_venv = install_root / "venv"
+    source_identity = _source_identity()
+    previous = previous_install(install_root)
+    records = previous.get("steps", {})
     plan = {
         "profile": profile,
         "checkout": str(REPO_ROOT),
         "install_root": str(install_root),
-        "qgc": str(install_root / "qgc/QGroundControl.AppImage"),
-        "cli": str(install_root / "venv/bin/iii"),
+        "qgc": str(installed_qgc),
+        "cli": str(installed_venv / "bin/iii"),
         "ui_launcher": str(
             install_root / "workspace/scripts/workspace/iii_ground_control.sh"
         ),
@@ -658,6 +1020,8 @@ def install(
     if cross_builder:
         inputs_hash = cross_builder_inputs_hash()
         state = cross_builder_state(inputs_hash)
+        if STEP_CROSS in forced and state == "current":
+            state = "forced"
         plan["cross_builder"] = (
             f"{CROSS_BUILDER_IMAGE} is current"
             if state == "current"
@@ -665,17 +1029,56 @@ def install(
         )
     else:
         plan["cross_builder"] = "skipped (--skip-cross-builder)"
+
+    # The decisions that need no staging; the GUI images' needs the staged
+    # Compose config and is made during the install.
+    qgc_reusable, qgc_why = (
+        (False, "forced")
+        if STEP_QGC in forced
+        else qgc_install_state(installed_qgc, pin, records.get(STEP_QGC))
+    )
+    venv_prints = venv_fingerprints(source_identity, profile)
+    venv_record = records.get(STEP_VENV)
+    venv_full, venv_why = decide(
+        forced=STEP_VENV in forced,
+        record=venv_record,
+        fingerprint=venv_prints["requirements_fingerprint"],
+        output_problem=venv_problem(installed_venv),
+        key="requirements_fingerprint",
+    )
+    venv_refresh, venv_refresh_why = (
+        (False, "")
+        if venv_full
+        else decide(
+            forced=False,
+            record=venv_record,
+            fingerprint=venv_prints["sources_fingerprint"],
+            output_problem=None,
+            key="sources_fingerprint",
+        )
+    )
+    if venv_refresh:
+        venv_why = "CLI or Contracts sources changed; reinstall the packages only"
+    plan["steps"] = {
+        STEP_QGC: "up to date" if qgc_reusable else f"acquire ({qgc_why})",
+        STEP_VENV: (
+            f"rebuild ({venv_why})"
+            if venv_full
+            else (f"update ({venv_why})" if venv_refresh else "up to date")
+        ),
+        STEP_GUI: "decided from the staged Compose config",
+        STEP_CROSS: plan["cross_builder"],
+    }
     if dry_run:
         return plan
 
     _verify_managed_install_root(install_root)
-    cli_kind = _classify_cli(host_cli, install_root / "venv/bin/iii")
+    cli_kind = _classify_cli(host_cli, installed_venv / "bin/iii")
     unit_kind = _classify_unit(user_unit, install_root, home)
-    print(
-        "[1/7] Checking Linux x86_64, Docker Compose, Python venv, Git and user systemd",
-        file=sys.stderr,
-    )
+    progress = StepProgress(STEP_LABELS)
+    progress.begin("prerequisites")
     check_prerequisites()
+    progress.finish("prerequisites", "checked")
     local_asset = qgc_asset.expanduser().resolve() if qgc_asset else None
     if local_asset and not local_asset.is_file():
         raise InstallError(f"local QGroundControl asset does not exist: {local_asset}")
@@ -684,28 +1087,72 @@ def install(
         tempfile.mkdtemp(prefix=f".{install_root.name}.stage-", dir=install_root.parent)
     )
     staged_root = staging_parent / install_root.name
+    new_records: dict[str, Any] = {}
     try:
         staged_root.mkdir()
         (staged_root / "qgc").mkdir()
         qgc_path = staged_root / "qgc/QGroundControl.AppImage"
-        print("[2/7] Acquiring and verifying pinned QGroundControl", file=sys.stderr)
-        _download_qgc(pin, qgc_path, local_asset)
+        if qgc_reusable:
+            progress.begin(STEP_QGC)
+            _link_or_copy(installed_qgc, qgc_path)
+            progress.finish(STEP_QGC, "up to date", f"{pin['version']}, {qgc_why}")
+        else:
+            progress.begin(
+                STEP_QGC,
+                f"{'copying' if local_asset else 'downloading'} {pin['version']} ({qgc_why})",
+            )
+            _download_qgc(pin, qgc_path, local_asset)
+            progress.finish(STEP_QGC, "updated", f"{pin['version']}, verified against the pin")
+        new_records[STEP_QGC] = _qgc_record(qgc_path, pin)
         shutil.copy2(PIN_PATH, staged_root / "qgroundcontrol.json")
-        print(
-            "[3/7] Creating checkout-bound GUI and source identity snapshot",
-            file=sys.stderr,
+
+        # Always staged from the checkout (a few MB): the snapshot is what the
+        # installed CLI, launcher and GUI build are checked against.
+        snapshot_print = snapshot_fingerprint(source_identity, profile)
+        snapshot_record = records.get(STEP_SNAPSHOT)
+        snapshot_changed, snapshot_why = decide(
+            forced=False,
+            record=snapshot_record,
+            fingerprint=snapshot_print,
+            output_problem=(
+                None
+                if (install_root / "workspace/source-manifest.json").is_file()
+                else "snapshot missing"
+            ),
         )
+        progress.begin(STEP_SNAPSHOT)
         _copy_snapshot(staged_root / "workspace", source_identity)
-        print(
-            "[4/7] Installing the checkout CLI and Contracts in an isolated venv",
-            file=sys.stderr,
+        new_records[STEP_SNAPSHOT] = {"fingerprint": snapshot_print}
+        progress.finish(
+            STEP_SNAPSHOT,
+            "updated" if snapshot_changed else "up to date",
+            snapshot_why if snapshot_changed else "",
         )
-        _prepare_venv(
-            staged_root / "venv",
-            staged_root / "workspace/tools/III-Drone-CLI",
-            staged_root / "workspace/src/III-Drone-Contracts",
-        )
-        _rebase_venv(staged_root / "venv", staged_root, install_root)
+
+        staged_venv = staged_root / "venv"
+        staged_sources = [staged_root / "workspace" / package for package in PYTHON_PACKAGES]
+        venv_status, venv_detail = "up to date", ""
+        if not venv_full:
+            progress.begin(STEP_VENV, venv_why if venv_refresh else None)
+            shutil.copytree(installed_venv, staged_venv, symlinks=True)
+            try:
+                if venv_refresh:
+                    _refresh_venv_packages(staged_venv, staged_sources)
+                    venv_status, venv_detail = "updated", "CLI and Contracts reinstalled"
+                if not _check_venv(staged_venv):
+                    raise InstallError("the reused venv failed `iii --help`")
+            except InstallError as reuse_error:
+                shutil.rmtree(staged_venv)
+                venv_full = True
+                venv_why = f"reuse failed, rebuilding: {str(reuse_error).splitlines()[0]}"
+        if venv_full:
+            progress.begin(STEP_VENV, f"creating the venv and installing packages ({venv_why})")
+            _prepare_venv(staged_venv, staged_sources[1], staged_sources[0])
+            venv_status, venv_detail = "updated", "venv rebuilt"
+        _rebase_venv(staged_venv, staged_root, install_root)
+        new_records[STEP_VENV] = dict(venv_prints)
+        progress.finish(STEP_VENV, venv_status, venv_detail)
+
         install_metadata = {
             "schema": "iii.gc-install/v1",
             "profile": profile,
@@ -713,31 +1160,65 @@ def install(
             "checkout": source_identity,
             "qgroundcontrol": pin,
             "paths": plan,
+            "steps": new_records,
         }
+
+        progress.begin(STEP_GUI)
+        compose_config, images = _compose_config(staged_root / "workspace", profile)
+        gui_print = gui_images_fingerprint(source_identity, profile, compose_config)
+        gui_record = records.get(STEP_GUI)
+        current_ids = _image_ids(images)
+        recorded_ids = gui_record.get("images") if isinstance(gui_record, dict) else None
+        gui_problem = None
+        if not images:
+            gui_problem = "image names unknown"
+        elif not all(current_ids.values()):
+            gui_problem = "image missing from Docker"
+        elif current_ids != recorded_ids:
+            gui_problem = "image differs from the one this installer built"
+        gui_run, gui_why = decide(
+            forced=STEP_GUI in forced,
+            record=gui_record,
+            fingerprint=gui_print,
+            output_problem=gui_problem,
+        )
+        if gui_run:
+            progress.begin(STEP_GUI, f"building ({gui_why})")
+            _compose_build(staged_root / "workspace", profile)
+            current_ids = _image_ids(images)
+        new_records[STEP_GUI] = {"fingerprint": gui_print, "images": current_ids}
+        progress.finish(STEP_GUI, "updated" if gui_run else "up to date")
+
+        # Before promotion: a failed image build leaves the previous install.
+        if state in {"missing", "outdated", "forced"}:
+            progress.begin(
+                STEP_CROSS, f"building ({state}) for iii deploy dev --build"
+            )
+            _build_cross_builder(inputs_hash, register_emulation=register_emulation)
+            new_records[STEP_CROSS] = {"fingerprint": inputs_hash}
+            progress.finish(STEP_CROSS, "updated")
+        elif state == "current":
+            progress.begin(STEP_CROSS)
+            new_records[STEP_CROSS] = {"fingerprint": inputs_hash}
+            progress.finish(STEP_CROSS, "up to date", "image label matches its inputs")
+        else:
+            progress.begin(STEP_CROSS)
+            progress.finish(STEP_CROSS, "skipped", "--skip-cross-builder")
+        plan["steps"] = {name: result["status"] for name, result in progress.results.items()}
+
         (staged_root / "install.json").write_text(
             json.dumps(install_metadata, indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
-        print(
-            "[5/7] Validating Compose and building GUI images (no services started)",
-            file=sys.stderr,
-        )
-        _compose(staged_root / "workspace", profile)
-        # Before promotion: a failed image build leaves the previous install.
-        if state in {"missing", "outdated"}:
-            print(
-                f"[6/7] Building the ARM64 cross-builder image {CROSS_BUILDER_IMAGE} "
-                f"({state}) for iii deploy dev --build",
-                file=sys.stderr,
-            )
-            _build_cross_builder(inputs_hash, register_emulation=register_emulation)
-        else:
-            print(f"[6/7] Cross-builder image: {plan['cross_builder']}", file=sys.stderr)
 
+        progress.begin(STEP_HOST)
         staged_unit = staging_parent / "iii-qgc.service"
         _write_qgc_service(staged_unit, install_root)
         staged_cli = staging_parent / "iii"
         _write_cli_wrapper(staged_cli, install_root, profile)
+        host_current = _file_matches(
+            host_cli, staged_cli.read_text(encoding="utf-8")
+        ) and _file_matches(user_unit, staged_unit.read_text(encoding="utf-8"))
         # Detect changes before preserving or preparing any host paths.
         _verify_source_identity(source_identity)
         legacy_backup = _preserve_legacy_files(
@@ -759,10 +1240,6 @@ def install(
         try:
             os.replace(staged_cli, host_cli)
             os.replace(staged_unit, user_unit)
-            print(
-                "[7/7] Refreshing the user QGroundControl service definition",
-                file=sys.stderr,
-            )
             _run(["systemctl", "--user", "daemon-reload"])
         except BaseException as install_error:
             rollback_errors = []
@@ -792,6 +1269,8 @@ def install(
                     + "; ".join(rollback_errors)
                 ) from install_error
             raise
+        progress.finish(STEP_HOST, "up to date" if host_current else "updated")
+        plan["steps"][STEP_HOST] = progress.results[STEP_HOST]["status"]
         if previous_root is not None and previous_root.exists():
             shutil.rmtree(previous_root)
         if legacy_backup is not None:
@@ -800,6 +1279,7 @@ def install(
                 file=sys.stderr,
             )
         print(f"Installed profile={profile} root={install_root}", file=sys.stderr)
+        print(progress.summary(), file=sys.stderr)
         return plan
     finally:
         shutil.rmtree(staging_parent, ignore_errors=True)
@@ -827,6 +1307,22 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--force",
+        action="store_true",
+        help="redo every step, even those whose recorded inputs are unchanged",
+    )
+    parser.add_argument(
+        "--force-step",
+        action="append",
+        default=[],
+        choices=FORCEABLE_STEPS,
+        metavar="STEP",
+        help=(
+            "redo this step even when it is up to date (repeatable): "
+            + ", ".join(FORCEABLE_STEPS)
+        ),
+    )
+    parser.add_argument(
         "--register-arm64-emulation",
         action="store_true",
         help=(
@@ -847,6 +1343,8 @@ def main(argv: list[str] | None = None) -> int:
             qgc_asset=args.qgc_asset,
             cross_builder=not args.skip_cross_builder,
             register_emulation=args.register_arm64_emulation,
+            force=args.force,
+            force_steps=args.force_step,
         )
     except (InstallError, OSError, subprocess.SubprocessError) as exc:
         print(f"GC install failed: {exc}", file=sys.stderr)
@@ -857,7 +1355,12 @@ def main(argv: list[str] | None = None) -> int:
         else "Ground-computer install complete:"
     )
     for key, value in plan.items():
-        print(f"  {key}: {value}")
+        if isinstance(value, dict):
+            print(f"  {key}:")
+            for name, detail in value.items():
+                print(f"    {name}: {detail}")
+        else:
+            print(f"  {key}: {value}")
     if args.dry_run:
         print("  no files, services, Docker images, or GUI processes were changed")
     return 0

@@ -27,7 +27,8 @@ checks still apply. The installer builds the GUI images but does not start the
 UI, QGroundControl, a runtime, or a vehicle. It records the checkout revision,
 dirty source hashes, installed paths, and profile in `install.json`. If source
 inputs change while it runs, it refuses promotion. Rerunning the same profile
-replaces the managed install. A recognized earlier `iii` entry point and
+replaces the managed install, reusing every component that is still current
+(see [Rerunning the installer](#rerunning-the-installer)). A recognized earlier `iii` entry point and
 QGroundControl user unit are backed up under
 `~/.local/share/iii/gc-migration-backups/`; unrelated files are never replaced.
 An occupied install root without this installer's `install.json` ownership
@@ -49,6 +50,42 @@ previous install in place. `--skip-cross-builder` installs without it.
 ```bash
 python3 scripts/install_gc.py --profile deploy --register-arm64-emulation
 ```
+
+### Rerunning the installer
+
+Rerun the installer after every `iii deploy dev`, so that the native `iii`
+matches the CLI deployed to the Pi. A rerun skips each step whose result is
+still current and prints one line per step, `done (up to date)` or `updated`,
+with its duration, then a summary:
+
+```text
+[2/7] QGroundControl AppImage: done (up to date) in 0.0 s (5.0.8, recorded checksum, size and version match the pin)
+[4/7] CLI venv (CLI and Contracts): updated in 1.6 s (CLI and Contracts reinstalled)
+GC install finished in 3.4 s: 4 up to date, 2 updated (snapshot, venv)
+```
+
+`install.json` records a fingerprint for each step under `steps`. A step runs
+again when its fingerprint differs, when its output is missing or broken, or
+when there is no record (an install from before these records). Every
+fingerprint includes the profile and a hash of the installer script, so a
+changed installer redoes the steps.
+
+| Step | Skipped when | Otherwise |
+| --- | --- | --- |
+| `qgroundcontrol` | The installed AppImage has the pinned size and is executable, and the size, modification time and SHA256 recorded for it match the pin. If the record does not match, the file's SHA256 is computed and checked against the pin. | Downloads it again, or copies it from `--qgc-asset`, and verifies it |
+| Checkout snapshot | Never skipped. The few MB are always staged from the checkout and checked against its content hashes; the line says whether they changed. | |
+| `venv` | `setup.py`, `setup.cfg`, `pyproject.toml`, `requirements.txt` and `MANIFEST.in` of the CLI and Contracts, the Python version and interpreter, and the CLI and Contracts sources are unchanged, and the venv is complete. The reused venv must still pass `iii --help`. | If only the CLI or Contracts sources changed, only those two packages are reinstalled (`pip --no-deps --no-build-isolation`, which needs no internet). Any other change, or a missing or broken venv, rebuilds the venv. |
+| `gui-images` | The resolved `docker compose config` (including build arguments from the environment) and the snapshot content are unchanged, and Docker still has both images with the IDs recorded at build. | `docker compose build` |
+| `cross-builder` | The image's input label matches `Dockerfile.cc`, `entrypoint_cc.sh` and `cc_ws/` (see above). | Builds the image |
+| Host entry points | Never skipped. `~/.local/bin/iii`, the QGroundControl unit and `daemon-reload` are always written; the line says whether they changed. | |
+
+The installer still stages and atomically promotes a complete install root. A
+reused AppImage is hard-linked into it, and a reused venv is copied into it, so
+a failed rerun leaves the previous install unchanged. `--force` redoes every
+step. `--force-step <qgroundcontrol|venv|gui-images|cross-builder>`, which can
+be repeated, redoes only the named steps. For example, `--force-step venv`
+picks up newer releases of the venv's unpinned dependencies, which a reused
+venv keeps. `--dry-run` shows the decisions that need no staging.
 
 The default paths are:
 
