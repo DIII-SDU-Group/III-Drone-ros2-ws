@@ -178,9 +178,11 @@ mounts, gripper geometry, RC and battery values).
       cell under load and low (15 %) means 3.61 V; and since PX4 never lowers
       a warning, a sag in a climb can latch it. 2026-12-03: both baselines
       set `UAVCAN_SUB_BAT` 2 (PX4 filters the voltage and current through its
-      own battery model: 6S, 3.6–4.05 V per cell, internal resistance
-      estimated). Remaining: apply the baseline and reboot the flight
-      controller, check the remaining value at rest and in a hover, and check
+      own battery model: 6S, 3.6–4.20 V per cell, internal resistance
+      estimated). 2026-12-04: full raised from PX4's default 4.05 to 4.20 V
+      per cell, because 24.16 V at rest showed 95 % in QGC. Remaining: apply
+      the baseline and reboot the flight controller, check the remaining value
+      at rest and in a hover, and check
       the warning on the ground by raising `BAT_LOW_THR` above the current
       remaining value for a moment (props off). Also confirm the stack's
       battery threshold (22.6 V on the Pi) against the same levels. The
