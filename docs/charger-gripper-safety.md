@@ -68,7 +68,10 @@ dependency. The node wires it to the serial port, to PX4 and to ROS.
        estimate when PX4 uses it.
 
      Leave Cable's push followed by `WaitForPX4Airborne` meets this
-     condition;
+     condition. The setpoint arrives every PX4 control cycle, so the node
+     subscribes to it only while an OPEN is being decided (one sample, at
+     most 1 s) or awaits the board's confirmation, and drops it 5 s later;
+     that keeps the Pi's CPU free;
   3. the bench override window is open (section 3).
 
   CLOSE is never refused. If the link is down or no frame has arrived yet,

@@ -96,8 +96,11 @@ that differ. It then copies them to a staging directory on the Pi, verifies them
 there, keeps the installed catalogs under
 `share/iii_drone_mission/catalog-backups/<UTC time>/`, swaps the new ones in,
 syncs the Mission source copy, and restarts the runtime services. Like
-`iii deploy dev` it needs the aircraft disarmed and landed (`--force` only when
-that state cannot be read).
+`iii deploy dev` it needs the aircraft disarmed and landed, and it is refused
+while the cable hold holds: the gripper reports CLOSED, Core reports the
+aircraft on the cable, or a cable mission mode runs (nothing overrides that;
+[charger/gripper safety](charger-gripper-safety.md)). `--force` proceeds only
+when the vehicle state cannot be read and the gripper is known OPEN.
 
 It refuses a change that is not soft: when a source the installed catalog
 records as a build input (C++ sources, CMake files, the generator, the runtime
