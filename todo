@@ -1,6 +1,1 @@
-* implement way to resume after manual takeover
-* Make FTP faster for long flights
-
-
-* Command for pulling rosbags
-* Command for pulling src
+Moved: open items live in docs/field-readiness-todo.md.

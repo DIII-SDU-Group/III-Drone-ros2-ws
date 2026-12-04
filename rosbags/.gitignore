@@ -1,6 +1,0 @@
-# Ignore everything
-*
-
-# Do not ignore these files
-!record.bash
-!topics.bash

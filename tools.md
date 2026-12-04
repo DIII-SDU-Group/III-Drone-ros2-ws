@@ -1,10 +1,12 @@
 # III-Drone Agent Tooling
 
-This workspace has an MCP server for operational III-Drone work. Agents should prefer the MCP tools for simulation, system bringup, PX4 commands, mission workflows, ROS graph inspection, rosbags, logs, and Gazebo observation.
+This workspace has an MCP server for operational III-Drone work. Agents should prefer the MCP tools for simulation, system bringup, PX4 commands, mission workflows, ROS graph inspection, flight data (rosbags, node logs, PX4 logs), logs, and Gazebo observation.
 
 The MCP implementation lives in `tools/III-Drone-MCP`. The Codex registration is expected to launch the server inside the devcontainer and source `setup/setup_dev.bash`. That registration may use a single `docker exec -i` bridge as transport plumbing. Once the MCP tools are visible, do not use ad hoc `docker exec` for normal operational control.
 
 If the III-Drone MCP tools are not visible in Codex, search for them first with `tool_search` using a query such as `iii drone mcp system simulation px4`.
+
+For Claude Code, the project `.mcp.json` registers the same server as `iii_drone` through `scripts/workspace/iii_drone_mcp_bridge.sh`. The bridge discovers the devcontainer by its `devcontainer.local_folder` label; from a git worktree without its own devcontainer it falls back to the main checkout's devcontainer. Claude Code exposes the tools as `mcp__iii_drone__<tool>` (for example `mcp__iii_drone__simulation`); the map below uses the Codex-style names.
 
 ## Preferred MCP Map
 
@@ -23,6 +25,8 @@ Use these MCP tools instead of shelling into the container:
   - use this instead of invoking `iii-drone-mcp-mission-deploy` manually
 - PX4/QGroundControl-equivalent actions: `mcp__iii_drone__.px4`, `px4_safety`, `px4_health`
   - arm/disarm, takeoff/land, mode activation/status, health and failsafe checks
+  - a forced disarm (`disarm_direct` `force`, `mission.executor_action` `force_disarm`), a forced arm (`arm_direct` `force`) and `set_param` are refused unless the Runtime API's `/identity` proves `sim` or `hil` (a real aircraft's PX4 parameters change only through `iii px4 param-baseline`); outside those, `disarm`/`disarm_direct` are refused while Core reports the aircraft on the cable without a latched gripper (or its awareness is not received). See [`tools/III-Drone-MCP/README.md`](tools/III-Drone-MCP/README.md) "Gripper and disarm safety"
+- Gripper: `mcp__iii_drone__.payload_gripper` goes through the charger/gripper node's OPEN gate and reports its `REFUSED` reason; the bench override exists only as the interactive `iii payload gripper open --bench`, and the operator override only as the GUI's Open and Close
 - Mission/custom operation modes: `mcp__iii_drone__.mission_activate_mode`, `operation_activate`
 - CustomOperation goals: nonblocking `operation_start*` tools plus `operation_goal_status`, `operation_wait_goal`, `operation_cancel_all`
   - use nonblocking goal tools when observing snapshots/data during execution
@@ -33,8 +37,10 @@ Use these MCP tools instead of shelling into the container:
   - use this to identify the workspace devcontainer instead of inlining `docker ps --filter label=devcontainer.local_folder=...`
 - ROS topics: `mcp__iii_drone__.topic`
   - list topics, list endpoints, record seconds, or record message counts
-- Rosbag recording: `mcp__iii_drone__.rosbag_record`
-  - one recording at a time; use for mission/debug capture
+- Flight data: `mcp__iii_drone__.flight_data`
+  - recording is automatic: the system daemon keeps one record per flight (III boot or the previous cut to the next cut) at `<root>/<profile>/<UTC date>/<UTC start>Z/` with `flight.yaml`, `timeline.jsonl`, `rosbag/`, `px4/` and `logs/<node>/output.log` (`root` = `/home/iii/ws/flight-data`, or `III_FLIGHT_DATA_ROOT`); there is no start or stop. See [`docs/flight-data.md`](docs/flight-data.md)
+  - `status` reads the daemon's flight data state (open flight, recording, PX4 link, PX4 logs on PX4/downloading/missing, storage) from the Runtime API `GET /cli/flight-data/status`, else from the daemon
+  - `list` scans this host's flights overlapping a UTC window (`since`/`until`), optionally `flown_only` or by `mission_id`; `timeline` returns one flight's record, events and segments (`flight_id`: an id, `latest` or `open`)
 - Gazebo observation: `mcp__iii_drone__.gazebo` and `sim_observation_timeline`
   - set external camera pose, save rendered snapshots, inspect observation timelines
 - Configuration state: `mcp__iii_drone__.configuration`
@@ -57,7 +63,7 @@ The following command patterns were used during the previous debugging sweep. Th
 - `ros2 topic list/info/echo` and short topic captures
   - use `mcp__iii_drone__.topic`
 - `ros2 bag record ...`
-  - use `mcp__iii_drone__.rosbag_record`
+  - not needed for flights: the system daemon records every flight automatically; use `mcp__iii_drone__.flight_data` to find a flight and its bag
 - PX4 arming, takeoff, land, mode changes, safety state checks through ad hoc MAVSDK/Python snippets
   - use `mcp__iii_drone__.px4`, `px4_safety`, and `px4_health`
 - Gazebo camera/snapshot snippets

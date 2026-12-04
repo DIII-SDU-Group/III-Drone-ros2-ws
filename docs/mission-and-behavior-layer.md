@@ -13,17 +13,20 @@
 1. `mission_executor` (lifecycle node)
 - Configures TF buffer, mission spec, tree provider, maneuver reference client.
 - Starts/stops mission execution and mode integration in lifecycle transitions.
-- Exposes `write_behavior_tree_model_xml` service.
+- Exposes `get_mission_catalog` and `select_mission_catalog_entry` services.
 
 2. `powerline_overview_provider` (lifecycle node)
 - Subscribes to mapped powerline data.
 - Serves/updates stored powerline overview.
+- With `pylon_overview_provider`: stores the overviews in WGS84 per profile and
+  projects them into the current PX4 origin's world frame on every read; see
+  [Stored overviews](field-inspection-operations.md#stored-overviews).
 
 ## 3. Internal Mission Flow
 
 Runtime flow implemented by `MissionExecutorNode` + `MissionExecutor`:
-1. `mission_executor` lifecycle node configures `Configurator` and reads parameter `mission_specification_file`.
-2. `MissionSpecification` parses that YAML into:
+1. `mission_executor` loads and verifies the installed `iii_drone_mission` catalog through the ament resource index. Runtime APIs accept catalog IDs only; source paths and environment fallbacks are not supported.
+2. `MissionSpecification` resolves the selected catalog entry and its content-addressed YAML/XML assets into:
 - `executor_owned_mode` (the key of the mode owned by `GenericModeExecutor`)
 - `entries` map (each entry contains `key`, `mode_name`, `behavior_tree_xml_file`, optional `next_mode`, optional `allow_activate_when_disarmed`).
 3. `MissionExecutor` creates a `TreeProvider` and one `TreeExecutor` per mission entry key.
@@ -54,19 +57,157 @@ Registered BT nodes include command/decision primitives such as:
 
 ## 5. Mission Specification
 
-Primary file:
-- `mission_specification/mission_specification.yaml`
+Mission specifications are registered in
+`src/III-Drone-Mission/config/mission_registrations.json` (ID, specification,
+classification, status, profiles, default profiles), which the package CMake
+configuration reads with `iii_register_missions_from_json` and which `iii deploy
+missions` also reads. The build produces deterministic local, qualified,
+and explicit field-candidate catalogs. Production releases install the qualified
+catalog; local development catalogs retain classified test and legacy entries.
 
 Defines:
 - `executor_owned_mode`
 - mode entries (`key`, display name, BT file, activation constraints, next mode)
+- `required_capabilities`: what the mission needs beyond flight control
+  (`payload`, `perception`, `overview`; empty for flight basics), see 5.2
 
-This is the bridge between operational mode sequencing and concrete BT XML files.
+The catalog entry is the bridge between operational mode sequencing and concrete
+BT XML assets. Each entry and asset is content-addressed and verified before use.
 
 Important behavior:
 - `executor_owned_mode` must match an existing `entries[].key`.
 - `next_mode` values are mode-entry keys (not display names).
-- `behavior_tree_xml_file` is expanded with shell-style expansion (`wordexp`), so environment variables like `$BEHAVIOR_TREES_DIR/...` are valid.
+- `behavior_tree_xml_file` is a package-relative logical asset name. Absolute paths, traversal, environment expansion, missing assets, unknown nodes, and node-port mismatches fail catalog generation.
+
+### 5.1 Installing Missions On The Pi Without A Build
+
+A changed specification, behaviour tree or registration reaches the Pi without
+a cross-build:
+
+```bash
+iii deploy missions --host <pi> --dry-run
+iii deploy missions --host <pi>
+```
+
+The command fetches the behaviour-node contract, node model and interface
+contracts installed with the Pi's Mission package, regenerates all three
+catalogs here from the checkout with the same generator, and lists the missions
+that differ. It then copies them to a staging directory on the Pi, verifies them
+there, keeps the installed catalogs under
+`share/iii_drone_mission/catalog-backups/<UTC time>/`, swaps the new ones in,
+syncs the Mission source copy, and restarts the runtime services. Like
+`iii deploy dev` it needs the aircraft disarmed and landed (`--force` only when
+that state cannot be read).
+
+It refuses a change that is not soft: when a source the installed catalog
+records as a build input (C++ sources, CMake files, the generator, the runtime
+contract) differs in this checkout, or when a tree uses a node or port the Pi's
+binary does not have, and asks for `iii deploy dev --build`. A Pi whose Mission
+package predates the installed node contract needs one `iii deploy dev --build`
+first.
+- Experimental entries require explicit field-artifact inclusion and emit a prominent runtime warning. They never enter qualified catalogs.
+- Runtime selection is a session-scoped transactional override; `--default` restores the profile default and a cold restart restores it automatically.
+
+### 5.2 Mission Capabilities
+
+Payload, perception and overview entities are optional in the system graph
+([node graph](runtime-launch-and-node-graph.md), section 2.6): a missing camera,
+radar or charger/gripper leaves the system degraded but the mission executor,
+custom operations and III Mission running. Each specification therefore
+declares the capabilities it needs:
+
+| Mission | `required_capabilities` |
+| --- | --- |
+| `inspection-production`, `reach-charge-leave-experimental`, `reach-cable-simple-test`, `fault-*` | `payload`, `perception`, `overview` |
+| `powerline-approach-experimental` | `perception`, `overview` |
+| `field-*`, `opti-track-*`, `ftp-*`, `up-down-test` | none |
+
+The catalog build checks the declaration: a tree that uses a node needing an
+undeclared capability fails generation (payload: `GripperCommand`,
+`VerifyGripperClosed`, `CableChargingMonitor`; perception: `PLMapperCommand`,
+`VerifyPowerlineDetected`, `SelectTargetLine`, `GetGripperAlignmentYaw`,
+`CableLanding`, `CableTakeoff`, `HoverOnCable`, `FlyToObject`, `HoverByObject`;
+overview: `GetPowerlineOverview`, `UpdatePowerlineOverview`, `GetPylonOverview`;
+`NODE_CAPABILITIES` in `mission_catalog.py`).
+
+Supervision passes the executor the profile's optional lifecycle nodes
+(`capability_lifecycle_nodes`, `capability=/namespace/node`). The executor asks
+each for its lifecycle state every 2 s without blocking; a capability is active
+while every node providing it answered ACTIVE within the last 6 s. A capability
+no onboard node provides (payload in HIL) counts as active; without the
+parameter (`opti_track`, a direct launch) nothing is refused.
+
+A mission whose capability is not active is refused, with a reason such as
+`mission inspection-production needs perception, which is not active
+(cable_camera_manager: inactive); see iii system status`:
+
+- **selection**: `iii mission select` / Runtime `mission.catalog.select`
+  (the executor's `select_mission_catalog_entry` service). The profile default
+  stays selected at boot even when its capabilities are down; it is refused
+  when started;
+- **start from the GUI**: Runtime `mission.activate` lists the reason in
+  `activation_rejections` (from `MissionModeStatus.capability_reason`, which also
+  carries `required_capabilities` and `missing_capabilities`);
+- **III Mission on the RC switch**: the switch mode keeps holding position,
+  logs the reason, and does not start the mission for the rest of that switch
+  activation;
+- **any mode start** (QGC selection included): the executor does not arm or
+  schedule, and the mode itself refuses to run its tree, holds, and switches
+  PX4 to Hold.
+
+The executor configures without payload, perception or overview: behavior
+trees, and with them their gripper, mapper and overview clients, are built only
+when a mode runs.
+
+### 5.3 Field Flight-Basics Missions
+
+`field-hover`, `field-maneuvers`, `field-cycle` and `field-mode-loop` are the
+outdoor counterparts of the OptiTrack missions, registered for `real`, `sim`
+and `hil` (experimental; the real default stays `inspection-production`). They
+need no capability. Every target is an offset from the **mission origin** that
+their first mode stores (`StoreMissionOrigin`): the ground point under the
+vehicle when the mission starts (the take-off point for a mission that takes
+off) at the maneuver controller's ground-altitude estimate, and the vehicle's
+heading. `OffsetFromOrigin`/`OffsetPathFromOrigin` turn `forward,left,up`
+offsets into world-frame targets and yaws; later modes read the origin from the
+executor's global blackboard (`@field_origin`), which the executor clears when
+a run ends, so a later mode selected on its own fails instead of flying
+elsewhere. Conservative limits: 3.0 m to 4.0 m above the take-off point,
+targets within 2.5 m horizontally of the origin, FlyToPosition at the parameter
+set's 0.45 m/s and at most 0.75 rad/s yaw, waypoint paths at 0.4 m/s. The
+Mission README has the per-mission geometry. In `real`, select the mission on
+the ground (selection needs a disarmed, landed vehicle); III Mission on the RC
+switch starts it only while armed.
+
+`field-endurance-hover` (F9 of the field test) takes off unless airborne,
+hovers 3 m above the take-off point until PX4 reports its low-battery warning
+(`PX4BatteryWarning`, at most 30 min) and lands there.
+`powerline-approach-experimental` (P2) flies Reach Cable's approach to the
+hover 1.5 m below the target conductor and ends in Hold, without gripper
+command or landing; it needs perception and overview only.
+
+### 5.4 Fault-Injection Exercises
+
+The `fault-*` missions (field test P4) exercise the inspection mission's
+fallbacks. Their first mode, `fault_arm`, arms software faults with the
+`InjectFault` node, holds 3 s and hands over to the production modes, whose
+trees are the production assets themselves. `FaultInjector` makes the nodes
+whose inputs a fallback reads act as if that input had failed (a low or
+missing charger voltage, a missing charger status, a line not detected, an
+unsettled cable yaw, a landing reported aborted, a gripper not CLOSED, a
+rejected cable take-off, a missing vehicle state, an operator intent).
+
+Only `fault-*` missions may inject: the catalog build refuses `InjectFault`
+elsewhere and keeps `fault-*` missions experimental or test, never a default
+and never `opti_track`; at runtime `InjectFault` fails unless a `fault-*`
+mission is selected. A fault applies only in the mode it names, for at most
+900 s, and every end of a run (completion, Hold, failure, deactivation)
+clears it. With nothing armed the nodes behave exactly as before. Faults
+never touch PX4, attitude control, arming or a safety check. The Mission
+README lists the faults; the field test plan
+([field-test-2026-12-04.md](field-test-2026-12-04.md)) lists the exercises.
+The new nodes need `iii deploy dev --build` before `iii deploy missions` can
+install these missions on a Pi.
 
 ## 6. Behavior Tree Assets
 
@@ -84,7 +225,177 @@ The trees encode robust patterns:
 - mapper mode changes (start/pause/freeze/stop)
 - gripper state handling
 
+### Gripper safety on the cable
+
+The magnetic gripper is armed by the close command: the charger/gripper board
+keeps reporting OPEN until a conductor enters and the gripper latches, then
+CLOSED. The board reports at 1 Hz without a stamp, so the stack judges it by
+receive time. **Latched** means a CLOSED frame received at most 2.5 s ago
+(two and a half board periods); a missing or older status is unknown and never
+latched. Core publishes it in `CombinedDroneAwareness.gripper_latched` (with
+`gripper_status_age_s`), uses it for the on-cable location and for the cable
+landing's success; Mission's `VerifyGripperClosed` applies the same rule. The
+charger/gripper node publishes the state it commands on
+`/payload/charger_gripper/gripper_commanded`; a commanded CLOSE counts from a
+fresh (at most 2.5 s old) republished sample only.
+
+The rules, enforced in the trees (lint: `test/test_gripper_safety_tree_lint.py`
+in the Mission package), in Core and in the mode executor:
+
+| Rule | Where |
+| --- | --- |
+| R1 the close (arm) command is sent and verified before every cable landing | Reach Cable sends `GripperCommand` close, then `VerifyGripperCommanded` (the node commands CLOSE, fresh) before `CableLanding`; Core refuses a cable landing without a fresh commanded CLOSE and a fresh board frame (the goal rejection names the reason); the custom-operation `cable_landing` is refused for the same reason |
+| R2 no disarm until the gripper for sure reports CLOSED, only through a normal PX4 landing | a fresh `VerifyGripperClosed` immediately before PX4 Land and before any disarm step; no forced disarm anywhere (the tree node and the executor refuse `force_disarm`); the executor sends a disarm only while PX4 reports landed or maybe landed and Core reports the gripper latched (or the vehicle on the ground), and PX4 itself accepts it only when landed |
+| R3 the gripper never opens before the aircraft flies with upward thrust | `CableReleaseGate` before the open on the cable; `GripperUnlatchedInFlight` before the open after a failed landing; the charger/gripper node's own OPEN gate |
+| R4 after the gripper opens the aircraft descends slowly | CableTakeoff: one jerk-bounded quintic 1.5 m down (`/behavior/target_cable_distance`) at most 0.45 m/s, 0.5 m/s^2, 1 m/s^3 (the trajectory interpolator limits) |
+| R5 never disarmed with the gripper open | the disarm rule above; after the open, `GuardCableRelease` re-closes and holds, never disarms |
+
+### Landing on the cable
+
+`reach_cable_tree.xml`, per landing attempt: approach (FlyToObject,
+HoverByObject 1.5 m below the conductor), `GripperCommand` close,
+`VerifyGripperCommanded` close (3 s), `CableLanding`.
+
+`CableLanding` (line PID) ascends at `cable_landing_line_pid_ascent_velocity`
+(0.2 m/s, a vertical velocity setpoint) and keeps pushing up against the
+conductor until the board reports CLOSED; it succeeds only on a fresh latched
+CLOSED. The push is bounded in time from contact: once the gripper reaches
+capture height (the frozen conductor estimate within
+`cable_landing_gripper_capture_z` of the gripper), the latch must be reported
+within 8 s (SIM reports CLOSED up to 1.9 s after contact; four times that for
+the real gripper's push), and within 15 s of entering the landing's 0.5 m
+near-conductor zone if capture height is never seen; the whole landing is
+bounded at 60 s. Then the landing aborts, the abort branch runs its
+CableTakeoff retry and the next attempt sends close again. A fresh commanded
+OPEN or UNKNOWN during the landing aborts it too (a stale commanded state does
+not).
+
+After CLOSED, Core keeps a hover-on-cable reference that pushes up at
+`hover_on_cable_default_z_velocity` (0.1 m/s), and the tree's `HoverOnCable`
+continues at `/behavior/hover_on_cable_target_z_velocity` (0.1 m/s) to seat
+the gripper, through a 1 s wait and a fresh `VerifyGripperClosed`, until PX4
+Land takes over. PX4 Land completes when its land detector reports landed (the
+gripper holds the vehicle); PX4 disarms on its own after `COM_DISARM_LAND`,
+and the tree may add a non-forced disarm (PX4 accepts it only when landed),
+only after another fresh `VerifyGripperClosed`. Reach Cable ends only disarmed
+with the gripper latched: a vehicle whose gripper let go comes down to the
+ground under PX4 Land, PX4 disarms it there, and Reach Cable fails instead of
+handing over to Cable Charging. Not latched before Land: no Land on the cable,
+the mode fails into Hold.
+
+A failed landing (after the last attempt, or any failure of the landing
+subtree) disarms (opens) the gripper only when the board has reported OPEN for
+two board periods over at least two frames without a CLOSED frame and PX4
+reports the vehicle in flight with at least 0.8x the hover thrust
+(`GripperUnlatchedInFlight`); otherwise the gripper stays armed. The mode then
+fails into Hold.
+
+### Leaving the cable
+
+`leave_cable_tree.xml` arms the vehicle only with a fresh latched CLOSED, while
+the gripper still holds the conductor, then pushes it up against the conductor
+before opening the gripper:
+
+1. `HoverOnCable` with `cable_release_push="true"` commands the vertical axis as
+   an upward acceleration, `/behavior/cable_release_push_acceleration`
+   (default 3.0 m/s^2). PX4 turns an acceleration setpoint into thrust = hover
+   thrust x (1 + a/g), so the push force is set by that value. A velocity
+   setpoint would not bound it: the conductor stops the vehicle, the velocity
+   error never closes, and PX4's integrator winds thrust up to its maximum. The
+   push requests PX4 takeoff with a small acceleration
+   (`cable_push_takeoff_request_acceleration`) and ramps to the target at
+   `cable_push_jerk` only while PX4 applies it: its land detector reports the
+   vehicle airborne and its position controller commands thrust
+   (`/fmu/out/vehicle_local_position_setpoint`). Far above the ground PX4
+   reports airborne as soon as it arms, while its spool-up still commands zero
+   thrust, so the land detector alone is not enough. The sustained action
+   succeeds when the push is established (Core logs the hover thrust PX4
+   assumes), and the push then continues until CableTakeoff takes over (its
+   reference is kept up to 20 s). It fails if PX4 does not apply it within
+   `cable_push_start_timeout_s` or stops applying it. Pressed against the
+   conductor the vehicle does not move; once nothing holds it (the gripper
+   opened, or it slipped off), a rise faster than 0.3 m/s for 0.1 s or 0.3 m
+   above the push start turns the push into a zero vertical velocity hold for
+   the rest of the push (`CablePushRiseGuard`), so it never accelerates upward
+   without bound; a rise before the push is established fails it.
+2. `CableReleaseGate` requires, without interruption for 1 s (10 s timeout):
+   PX4 armed; its land detector not landed, maybe landed, ground contact or
+   free fall; its thrust at least 0.8x the hover thrust (Core's measurement in
+   `CombinedDroneAwareness.measured_hover_thrust`, else the hover thrust PX4
+   assumes) and at least 0.15; and at least 5 s since PX4 armed and took off
+   (`COM_LKDOWN_TKO` 3 s + `COM_SPOOLUP_TIME` 1 s + 1 s: PX4's failure detector
+   may disarm within its lockdown after takeoff). PX4 does not publish
+   parameters over uXRCE-DDS: these are PX4's defaults, which the real and
+   opti_track baselines do not override. Samples older than 2.5 s (land
+   detector, vehicle status) and 1 s (thrust) count as unknown.
+3. Only then does `GripperCommand` open the gripper (the charger/gripper node
+   gates OPEN again), and CableTakeoff starts. Until a take-off is accepted,
+   `GuardCableRelease` checks PX4 before every tick: disarmed, landed, maybe
+   landed, ground contact, thrust below 0.8x hover or stale samples for 0.25 s
+   halt the take-off attempts, re-close (arm) the gripper and fail Leave Cable
+   into Hold. Nothing disarms. A take-off that is never accepted re-closes and
+   holds the same way.
+
+If step 1 or 2 fails, or the open is refused, the gripper stays closed (CLOSE
+is re-sent); with a fresh latched CLOSED the vehicle lands on the conductor
+under PX4 Land and is disarmed by PX4's land detector (or a disarm PX4 accepts
+only when landed), and Leave Cable fails. Not latched: no Land and no disarm;
+Leave Cable fails into Hold.
+
+PX4 cannot declare the vehicle landed during the push: from takeoff it needs
+thrust near idle plus a commanded descent, and the push commands neither.
+
+The push force does not rely on PX4's `MPC_THR_HOVER` (which PX4 restores on
+every disarm). Core measures the thrust the vehicle actually hovers at from
+PX4's commanded thrust in steady free flight before the cable landing
+(`HoverThrustMeter`), reads the hover thrust PX4 assumes once the push starts
+(thrust / (1 + a/g)), and sizes the acceleration so PX4 commands
+`cable_push_thrust_over_hover` (1.3) times the measured hover thrust, capped at
+`cable_push_max_thrust` (0.95). Without a measurement (e.g. after a restart on
+the cable) it pushes at the configured acceleration and warns. CableTakeoff
+still starts from PX4's assumed hover thrust, so an untuned `MPC_THR_HOVER`
+makes it sag (about 20 cm at 14% low, 55 cm at the 0.5 default in SIM): tune it
+on the aircraft before flying cable releases.
+
+Every SIM and HIL endurance run judges each release from the PX4 flight logs
+(`scripts/workspace/cable_release_ulog.py`, `cable_release_report.json`): land
+detector clear until CableTakeoff, push thrust above hover and below
+saturation, no vertical motion while pressed, and no CableTakeoff sag.
+
 ## 7. PX4 Integration Positioning
 
 Mission package uses `px4_ros2_cpp` and custom mode executor wrappers.
 It is not only consuming telemetry; it attempts to own/drive mode behavior through explicit mode registration and action requests (arm/disarm/takeoff/land patterns in BT nodes).
+
+## 8. Catalog Operations
+
+The operator surface is the III CLI:
+
+```bash
+iii mission status
+iii mission list
+iii mission list --all
+iii mission show inspection-production
+iii mission select inspection-production
+iii mission select --default
+```
+
+Read commands return catalog IDs, hashes, classification, profile compatibility,
+dependency identities, default/override state, and readiness without target
+filesystem paths. Selection is a retained runtime mutation and is accepted only
+when mission/custom-operation state is fresh and idle; real and opti-track
+profiles additionally require fresh PX4 state, a disarmed landed vehicle, and a
+maintenance-safe navigation mode.
+
+`iii system boot` performs a simulation-only source/install preflight. It verifies
+the installed local catalog and its source-state attestation, runs an incremental
+`iii_drone_mission` build when drift is detected, and refuses to launch if the
+rebuilt catalog remains stale or invalid.
+
+Qualified ARM64 builds replace the local catalog with the production-only
+qualified reduction and remove all local/field variants. The shared GC/drone
+release manifest and each component bundle manifest bind the same logical catalog
+hash; the release manifest also binds the exact `catalog.json` and source-state
+hashes. Field catalogs may include onboard-compatible experimental IDs only via
+explicit materialization and retain the experimental warning in catalog and
+runtime state.

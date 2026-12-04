@@ -1,6 +1,7 @@
 [Unit]
 Description=III system daemon
-After=network.target
+After=network.target iii-px4-link.service
+Wants=iii-px4-link.service
 
 [Service]
 Type=simple

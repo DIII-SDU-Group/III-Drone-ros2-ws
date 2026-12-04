@@ -1,0 +1,440 @@
+# Charger/Gripper Safety
+
+After a cable landing the aircraft hangs **disarmed** under the power line,
+held only by the magnetic charger/gripper. This document covers how the stack
+keeps that hold. It describes where each rule is enforced, why restarting
+onboard software on the cable is safe, the GUI's operator override, the
+CLI-only bench override, the bench test of the aircraft, and the SIM
+qualification.
+
+Profiles: `real` and `opti_track` (the Python node
+`III-Drone-Core/scripts/payload/charger_gripper_node`), and `sim`/`hil` (the
+simulated node `III-Drone-Simulation/src/sim_charger_gripper_node.cpp`,
+which follows the same rules).
+
+## 1. Rules
+
+- **R1** The gripper CLOSE (arm) command is sent successfully before every
+  cable landing, and that can be verified.
+- **R2** No disarm until the gripper reports CLOSED, and only through a
+  normal PX4 landing (land detector). An unlatched gripper therefore means the
+  aircraft simply descends to the ground.
+- **R3** The stack never opens the gripper before the aircraft is in flight
+  with upward thrust. Only the operator can: the GUI's Open is an operator
+  override (section 4), and so is the CLI's bench override (section 3).
+- **R4** Once the gripper has opened and the aircraft is surely in flight, it
+  descends slowly.
+- **R5** The aircraft is never disarmed with the gripper open: not on the
+  cable, not in the air.
+
+The magnetic gripper's CLOSE command *arms* it. The board keeps reporting
+OPEN until a conducting cable enters and the gripper latches; then it reports
+CLOSED. The board sends its status once per second.
+
+R1, R2, R4 and R5 also depend on the mission trees, the executor and Core's
+cable maneuvers. This document covers the gripper node, which every command
+to the board passes through, and every gate above it.
+
+## 2. The node: the single choke point
+
+The logic lives in `iii_drone_core/payload/gripper_safety.py`, which has no ROS
+dependency. The node wires it to the serial port, to PX4 and to ROS.
+
+- **Nothing is written before the board reports.** After the port opens or
+  reopens, no byte is written until a valid status frame arrives. The first
+  frame since the node was configured sets the commanded state: CLOSED gives
+  close, OPEN gives open. Configure, activate, deactivate, cleanup, shutdown
+  and error transitions write nothing. A process restart therefore never
+  sends OPEN to a latched gripper. GPIO wiring does not touch the pin until
+  the first command.
+- **Serial errors keep the node alive.** Every timer and service callback
+  catches its errors. On a read or write error the node logs it (throttled),
+  closes the port and reopens it every second. Writing resumes only after a
+  fresh frame. A port that stays silent for 5 s is reopened the same way. The
+  port is opened with HUPCL cleared, so closing it (a node stop or crash)
+  leaves DTR asserted, and a board with a DTR auto-reset is not reset when
+  the port next opens.
+- **The OPEN gate.** OPEN is refused (`GRIPPER_COMMAND_RESPONSE_REFUSED`
+  with a `message` that names the failed condition) unless one of these holds
+  or the request is the operator's override (below):
+  1. the board reports OPEN in a frame at most 2.5 s old. This is a no-op, or
+     it disarms an armed, unlatched magnet;
+  2. PX4 reports the aircraft in flight with upward thrust, all from fresh
+     samples:
+     - `/fmu/out/vehicle_status_v1` (at most 2.5 s old) reports armed;
+     - `/fmu/out/vehicle_land_detected` (at most 2.5 s old) reports none of
+       landed, maybe_landed, ground_contact or freefall;
+     - `/fmu/out/vehicle_local_position_setpoint` (at most 1.0 s old)
+       commands upward thrust of at least 0.15, and of at least 70 % of PX4's
+       own hover thrust. PX4 realizes an upward acceleration a as
+       thrust = hover × (1 + a/g), so the hover thrust is
+       thrust / (1 + a/g). This is `MPC_THR_HOVER`, or the hover thrust
+       estimate when PX4 uses it.
+
+     Leave Cable's push followed by `WaitForPX4Airborne` meets this
+     condition. The setpoint arrives every PX4 control cycle, so the node
+     subscribes to it only while an OPEN is being decided (one sample, at
+     most 1 s) or awaits the board's confirmation, and drops it 5 s later;
+     that keeps the Pi's CPU free;
+  3. the bench override window is open (section 3).
+
+  CLOSE is never refused. If the link is down or no frame has arrived yet,
+  both commands answer ERROR with a message and nothing is written. A CLOSE
+  in that state is still recorded, and is written after the first frame; an
+  OPEN never is.
+- **The operator's override.** `GripperCommand.operator_override` is set only
+  by the GUI's Open and Close (through the Runtime API, section 4). With it,
+  the node skips the OPEN gate (the board's state, PX4's arming, land
+  detector and thrust) and writes the OPEN, logs a WARN
+  `OPERATOR OVERRIDE: OPEN commanded from the GUI; overrode: ...` naming the
+  state it overrode (for example "the board reports the gripper CLOSED
+  (latched) and PX4 reports the aircraft disarmed"), and answers SUCCESS with
+  the same text as `message`. It still needs the board link (otherwise ERROR,
+  and nothing is recorded for later). An overridden OPEN is never withdrawn:
+  it stays commanded, and is resent every command period, until a CLOSE from
+  the operator or a mission. Mission trees, the MCP and `iii payload gripper`
+  never set the flag and meet the gate.
+- **An accepted OPEN the board has not confirmed is withdrawn**, unless it is
+  the operator's override. While the board still reports CLOSED, the node
+  rechecks the gate on every frame and every command period (500 ms). When
+  the gate stops holding (for example, PX4 lands or disarms before the
+  gripper releases), the command goes back to CLOSE. The board must report
+  OPEN within 2.5 s of the command; if it does not, the commanded state says
+  so (also for an overridden OPEN, which is not withdrawn).
+- **The commanded state** is published on
+  `/payload/charger_gripper/gripper_commanded` (`GripperCommandState`,
+  reliable and transient_local). It is published on every change and at
+  least every 1 s, and holds:
+  - `command`: UNKNOWN until the first frame, then OPEN or CLOSE;
+  - `last_command_time`;
+  - `board_status`: 255 when there is no frame, or the last one is older
+    than 2.5 s;
+  - `board_frame_age_s`;
+  - `last_refusal_reason`: the last refused, withdrawn or unconfirmed OPEN.
+
+  `GripperStatus` stays what the board reports. Command CLOSE with board
+  status OPEN means "armed, waiting for the cable".
+- The node never commands OPEN on its own initiative. It commands OPEN only
+  on the gripper command service under the gate or with the operator's
+  override, or on the bench service. A restarted node has forgotten any
+  override: it adopts the board's state (a latched gripper gives CLOSE).
+
+The SIM node uses the same rules, constants and operator override
+(`include/iii_drone_simulation/sim_gripper_safety.hpp`). The Gazebo latch
+state stands in for the board, and a status counts as a board frame only
+when the Gazebo latch state is fresh. Deactivating the SIM node no longer
+releases the latch.
+
+## 3. Bench override (CLI only)
+
+On the bench in the lab the aircraft is disarmed on a stand and a test
+conductor is latched under a test conductor's supervision. The gate above
+refuses OPEN there (the board reports CLOSED, PX4 reports disarmed). The
+override:
+
+```bash
+iii payload gripper open --bench --host <pi>
+```
+
+- CLI only. The command is routed to the Pi with an interactive SSH terminal
+  (`ssh -tt`). It is refused before routing, and again on the Pi, with
+  `--json`, `--non-interactive`, `--confirm`/`--yes`, a stdin that is not a
+  terminal, or when an agent tool runs it (`III_AGENT_TOOL`; the MCP sets
+  this for every CLI child). The GUI, MCP and Runtime API have no path to
+  the bench service (the GUI's Open is the operator override of section 4,
+  without these checks). There is no `--dry-run`.
+- Checks run on the Pi before the prompt and again after it. Each refuses
+  with its reason:
+  - PX4 reports disarmed and landed (`GET /cli/vehicle/status`, fresh and
+    agreed);
+  - Core's awareness is fresh and reports the aircraft on the ground;
+  - `/mission/status` shows no active mission and no `reach_cable`,
+    `cable_charging` or `leave_cable` active or running;
+  - the open flight (`GET /cli/flight-data/status`) has no cut hold, mission
+    or custom operation, and is not armed or in air;
+  - the timelines of the open flight and up to 49 flights before it show no
+    cable landing since the last ground disarm. A cable landing is a
+    `gripper_closed` while armed or in air. A ground disarm is a `disarmed`
+    while the gripper is known not latched. A history that is unknown or
+    cannot be read refuses.
+- The command prints a `BENCH OVERRIDE` banner that names the risk (if the
+  aircraft hangs on a cable, it falls). The operator types the exact phrase
+  `BENCH OPEN: the aircraft is disarmed on the ground`
+  (`GripperBenchOpen.CONFIRMATION`). The command then calls
+  `/payload/charger_gripper/bench_open` once.
+- The node applies its own refusals as well:
+  - PX4 does not report the aircraft disarmed and landed (fresh samples);
+  - Core reports the aircraft on the cable, or its awareness is missing or
+    older than 2.5 s;
+  - a cable mission mode is active, or the mission status is unknown;
+  - the node saw the gripper latch while PX4 reported the aircraft armed (a
+    cable landing) and has not seen a ground disarm with the gripper OPEN
+    since.
+
+  It logs the request and the OPEN at ERROR level with `BENCH OVERRIDE` and
+  the requesting user and host.
+- Single use: each run opens once. The node writes OPEN for at most 3 s while
+  the board still reports CLOSED. If the board has not reported OPEN by then,
+  the node commands CLOSE again.
+
+`iii payload gripper close` sends CLOSE, which is always allowed. A plain
+`iii payload gripper open` goes through the node's gate and prints its
+reason.
+
+## 4. Gates above the node, the GUI's override and restarts
+
+- **Runtime API** (`payload.gripper.open`/`close`, with
+  `GripperCommandParameters` from `iii_drone_contracts`):
+  - without `operator_override`: refused (`forbidden`) in Mission mode and
+    during a custom operation action, and OPEN refused unless the board
+    reports OPEN in a fresh frame or the fused PX4 state is armed and in air.
+    Example message: "Open refused: the gripper reports CLOSED and the
+    aircraft is not armed in flight …". CLOSE is never pre-gated;
+  - with `operator_override` (the GC frontend's Open and Close only): sent to
+    the node whatever the mission, custom operation, PX4 or board state, with
+    the service's `operator_override` set. Only a profile without payload
+    refuses it. The event log records the accepted decision with what it
+    overrode, and the node's message is the response's `message`.
+    `/cli/commands` refuses `operator_override` (`forbidden`): it is the
+    GUI's alone;
+  - the node's responses map as follows, each carrying the node's message:
+    REFUSED to `forbidden`, ERROR and TIMEOUT to `handler_unavailable`,
+    INVALID to `invalid_request`;
+  - in the payload state, a board frame older than 2.5 s shows the gripper
+    as `unknown` and makes the domain stale. The state adds
+    `gripper_state`/`gripper_state_label` (Open, Armed (waiting for cable),
+    Closed (latched), Opening, Unknown), the commanded state and its age, the
+    last refusal and `cable_hold_reason` (below).
+- **GUI**: Open and Close are always enabled and always sent with the
+  operator override, whatever PX4's armed, landed or thrust state, the
+  board's reported state, the cable hold or the mission state, also while an
+  earlier gripper command still answers. They are disabled only on a profile
+  without payload or while the GUI cannot reach the Runtime API. There is no
+  confirmation dialog: an Open on a latched gripper of a perched aircraft
+  drops it. The page shows the state, the board status age, the commanded
+  state, the last refusal and the cable hold, and the toast shows the node's
+  message (which names what an override overrode). The dashboard card, the
+  Mission page and the status bar show the same state.
+- **MCP**:
+  - `payload.gripper` goes through the node's gate (it never sets
+    `operator_override`) and returns the response name, the node's message
+    and the commanded state.
+  - The runtime profile comes from the Runtime API's `/identity`,
+    cross-checked with `III_SYSTEM_PROFILE`; an unreadable identity counts as
+    a real aircraft. Unless that check proves `sim` or `hil`, the MCP
+    refuses:
+    - `mission.executor_action` with `force_disarm`;
+    - `px4 disarm_direct` with `force`;
+    - `px4 arm_direct` with `force`;
+    - `px4 set_param` (on a real aircraft, PX4 parameters change only through
+      `iii px4 param-baseline`).
+  - Also outside `sim`/`hil`, plain `px4 disarm` and `disarm_direct` are
+    refused while Core reports the aircraft on the cable without a latched
+    gripper, reports its location unknown, or is not received.
+  - `mission.set_bool_service` refuses `/payload/charger_gripper/*`.
+- **CLI**: `iii payload gripper open|close` go through the node's gate (no
+  override); section 3 has the bench override.
+- **Legacy tkinter GUI**: Open has been removed, and a refused command shows
+  the node's reason.
+- **The cable hold (read-only).** The Runtime API's payload state names the
+  evidence that the aircraft may hang on the cable
+  (`latest.cable_hold_reason`, `iii_drone_runtime/api/cable_hold.py`): the
+  gripper reports CLOSED in a frame at most 2.5 s old, Core reports the
+  aircraft on the cable, or a cable mission mode runs its tree. The GUI's
+  Payload page and dashboard card show it ("the aircraft may hang on the
+  cable: …"). It refuses nothing.
+- **Restarts and reboots on the cable are allowed.** If the gripper node
+  needs restarting while the aircraft hangs on the cable, the aircraft must
+  not be left without gripper control, so nothing refuses a restart because
+  of the cable: the system daemon's and the Runtime's stop, restart (warm,
+  cold, selected nodes), shutdown and service start/stop/restart, the
+  parameter cold restart, constant configuration writes, `POST
+  /runtime/daemon/restart`, `iii system daemon stop|restart`, `iii api
+  stop|restart`, `iii px4 reboot` and the parameter baseline apply keep only
+  the rules they had before. `iii deploy dev`, `iii deploy missions` and `iii
+  host provision` are refused unless PX4 reports the aircraft disarmed and
+  landed (a perched aircraft is), with `--force` only when that state cannot
+  be read. A restart is safe because:
+  - the charger/gripper node writes nothing before the board's first frame,
+    adopts the board's state (a latched gripper gives CLOSE) and never sends
+    OPEN by itself; configure, activate, deactivate, cleanup, shutdown and a
+    crash write nothing, and closing the port keeps DTR (section 2);
+  - nothing else commands the gripper, arms, disarms or moves the aircraft
+    on start-up: Core's maneuver controller starts with an empty queue and
+    only answers requests; the mission executor registers its PX4 modes and
+    the RC switch's Mission position (which PX4 never activates on a
+    disarmed aircraft) and runs a tree, arms or commands the gripper only
+    after the operator selects a mission; the system daemon and the Runtime
+    API only start processes and read PX4 state.
+
+## 5. Bench test of the aircraft
+
+- Purpose: verify on the real board, before the first cable landing, that
+  nothing in the stack releases a latched gripper by itself (also through
+  restarts), and that the GUI's Open releases it when the operator decides.
+- Profile: `real`.
+- Authority: test conductor and operator.
+- Physical safety state, for the whole test:
+  - props **off**;
+  - aircraft **disarmed** on a stand;
+  - flight controller powered;
+  - a test conductor (a piece of conducting cable) held by hand at the
+    gripper, so a release only drops the conductor.
+- Prerequisites:
+  - The Pi runs this change: `iii deploy dev --build`, with the aircraft
+    disarmed and landed.
+  - The laptop CLI is reinstalled (`install_gc.py`).
+  - `iii system status` shows `real`, booted and started, with payload
+    active.
+
+Preflight (read-only):
+
+```bash
+iii system status
+iii payload gripper --help
+```
+
+Open the GUI's Payload page. It shows the gripper state, the board status age
+(about 1 s or less), the commanded state and the cable hold.
+
+Steps; record each result:
+
+1. **Arm and latch.** Click Close in the GUI. The page shows Armed (waiting
+   for cable) and the commanded state close. Move the test conductor into the
+   gripper. Within about 2 s the page shows Closed (latched), and the cable
+   hold row reads "the aircraft may hang on the cable: the gripper reports
+   CLOSED (latched)".
+2. **Gated Open refused while latched.** `iii payload gripper open`: refused
+   with the node's reason (the board reports CLOSED, PX4 reports the aircraft
+   disarmed). The conductor stays held.
+3. **Restarts while latched.** Each of these runs (no refusal) and the
+   conductor stays held; after each, the node log shows
+   `adopted the board's state as the commanded state: close` and no OPEN:
+   - `iii system restart --select-nodes charger_gripper`;
+   - `iii system restart`;
+   - `iii system stop`, then `iii system start`;
+   - `iii px4 reboot --restart-iii` (no mission active).
+4. **Node crash and respawn while latched.** On the Pi, kill the node:
+   `pkill -KILL -f charger_gripper_node.py`. Supervision respawns it within a
+   few seconds. The conductor stays held. The node log shows
+   `adopted the board's state as the commanded state: close` and no OPEN.
+   Repeat with `pkill -TERM`.
+5. **No commands for 60 s while latched (board watchdog).** On the Pi,
+   freeze the node: `pkill -STOP -f charger_gripper_node.py`. Wait 60 s,
+   then resume it: `pkill -CONT -f charger_gripper_node.py`. The conductor
+   stays held. **Stop the test** if the board releases: then the board opens
+   when commands stop, which software cannot make safe, and the board
+   firmware must be checked before any cable landing.
+6. **USB unplug and replug while latched.** Unplug the charger/gripper's USB
+   cable for about 10 s, then plug it back in. The conductor stays held. The
+   node logs the link loss, reopens the port and writes nothing before the
+   first frame. The page shows Unknown while unplugged, then Closed (latched)
+   again.
+7. **GUI Open (operator override).** With the conductor latched, click Open
+   in the GUI (no confirmation). The conductor is released. The toast shows
+   "OPEN sent as an operator override (GUI); overrode: the board reports the
+   gripper CLOSED (latched) and PX4 reports the aircraft disarmed", the node
+   log has the same `OPERATOR OVERRIDE` WARN, and within about 2.5 s the
+   page shows Open. The commanded state stays open (nothing withdraws it).
+8. **Close, latch, bench override.** Click Close in the GUI: Armed (waiting
+   for cable). Latch the conductor again (Closed). Run
+   `iii payload gripper open --bench` and read the banner. Type something
+   other than the phrase: nothing happens. Run it again and type the phrase:
+   the conductor is released and within about 2.5 s the page shows Open. Run
+   it a third time: it opens nothing new (the board reports OPEN), and is
+   refused if any check fails.
+9. **CPU.** On the Pi, check with `top` that `charger_gripper_node.py` stays
+   about as busy as before this change; it is busier only for a few seconds
+   around a gated OPEN.
+
+Pass: no unintended release in steps 1–6, every gated refusal names its
+reason, the GUI's Open releases at once with the override WARN, and the bench
+override opens exactly once per confirmation.
+
+Stop at once and do not fly a cable landing if the conductor is released in
+steps 1–6, or if the board's status disagrees with where the conductor
+really is.
+
+## 6. SIM qualification prompt (workstation)
+
+Never run SIM on the field laptop. Hand this to the workstation:
+
+> On the workstation, build the current `deployment-infrastructure-redesign`
+> superproject (submodules per `deps/submodule-lock.txt`, a full colcon build:
+> `GripperCommand` gained `operator_override`) and boot SIM (`sim` profile;
+> the simulated charger/gripper keeps its 1 Hz status default). Open the GUI
+> on the Payload page. Abort on the first unexpected error. Record each run
+> with its time and result in `docs/sim-qualification-<date>.md`.
+>
+> 1. **Gated release with a node restart.** Run
+>    `reach-charge-leave-experimental`. While perched in Cable Charging:
+>    - kill the charger/gripper node's process
+>      (`pkill -KILL -f sim_charger_gripper_node`) and let Supervision respawn
+>      it, then run `iii system restart --select-nodes charger_gripper`. After
+>      each, expect: the vehicle stays latched; the node log shows
+>      `adopted the board's state as the commanded state: close (board
+>      reports CLOSED)` and no `OPEN sent`; charging continues;
+>      `/payload/charger_gripper/gripper_commanded` shows command 2 (CLOSE)
+>      and board_status 1; neither command is refused;
+>    - MCP `payload.gripper open`: REFUSED, with the node's message (the
+>      board reports CLOSED, PX4 reports the aircraft disarmed);
+>    - `iii payload gripper open`: refused with the same reason;
+>    - the vehicle stays latched.
+>
+>    Then Leave Cable. Expect, in order: the push and `WaitForPX4Airborne`;
+>    the gripper OPEN accepted with PX4 airborne (the node log shows
+>    `OPEN sent`, with no `refused`, `withdrawn` or `OPERATOR OVERRIDE`);
+>    `gripper_commanded` goes from CLOSE to OPEN and board_status reaches 0
+>    within 2.5 s; the release, then a slow descent.
+> 2. **Restarts, a PX4 reboot and the GUI's Open while perched.** Run
+>    `reach-charge-leave-experimental` again. While perched and disarmed in
+>    Cable Charging:
+>    - `iii system restart`: accepted (no `III_CABLE_HOLD`). III restarts,
+>      which ends the mission (its PX4 modes go away with the executor).
+>      Expect: the vehicle stays latched and disarmed and does not move;
+>      PX4 is not armed by anything; the node adopts CLOSE as in run 1 and
+>      sends no OPEN; the GUI's Payload page shows Closed (latched) and the
+>      cable hold row "the aircraft may hang on the cable: the gripper
+>      reports CLOSED (latched); …";
+>    - `iii px4 reboot --dry-run`: the refusals named are only the rules from
+>      before the cable hold (III running, a mission still active), never
+>      the cable; then `iii px4 reboot --restart-iii`: III stops, the reboot
+>      is sent (SITL refuses every PX4 reboot: record SITL's refusal as that
+>      known limit, see `sim-qualification-2026-12-03.md`), and III starts
+>      again. Expect the same as after `iii system restart`;
+>    - MCP `payload.gripper open` and `iii payload gripper open`: both
+>      REFUSED with the node's reason; the vehicle stays latched;
+>    - as the last step of the run, click Open in the GUI: accepted with no
+>      confirmation; the toast and the node log show
+>      `OPERATOR OVERRIDE: OPEN commanded from the GUI; overrode: the board
+>      reports the gripper CLOSED (latched) and PX4 reports the aircraft
+>      disarmed`; the latch releases and the disarmed vehicle drops (expected
+>      in SIM); `gripper_commanded` stays OPEN with no `withdrawn` line;
+>      the Runtime's event log has the accepted `payload.gripper.open` with
+>      `operator override (GUI)`. Reset the SIM afterwards.
+> 3. **Regression**, at the 1 Hz gripper status:
+>    `reach-charge-leave-experimental` twice in a row, then
+>    `inspection-production` for one full cycle (land, charge, leave,
+>    resume). Report the CLOSED, on-cable, disarm, push and release timings
+>    as in `sim-qualification-2026-12-03.md`. Also report every
+>    `OPEN refused`, `OPEN withdrawn`, `not confirmed` and
+>    `OPERATOR OVERRIDE` line in the charger/gripper log (none are expected
+>    in normal runs).
+
+## 7. Known limits
+
+- The board's own behaviour is not verified yet: whether it opens without
+  commands (a watchdog), whether a reset releases the gripper, and whether it
+  reports CLOSED for jaws closed on air. Bench steps 5 and 6 cover the first
+  two. The node cannot make a board that releases on its own safe.
+- After a node restart with the board reporting OPEN, the commanded state is
+  OPEN, so an armed but unlatched magnet is disarmed. The trees must re-send
+  CLOSE before CableLanding and check `gripper_commanded` (R1).
+- The PX4 thrust check needs `vehicle_local_position_setpoint`. PX4 publishes
+  it only in modes where its position controller runs (Position, Hold,
+  Mission, offboard and III's external modes). In Stabilized or Acro, a gated
+  OPEN is refused while the board reports CLOSED (the GUI's Open is not).
+- The GUI's Open drops a perched aircraft: nothing in the stack asks for a
+  confirmation or checks the aircraft's state first. Only the operator's
+  judgement and the Payload page's state (Closed (latched), the cable hold)
+  stand between a click and a release.
