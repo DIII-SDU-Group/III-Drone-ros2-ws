@@ -180,7 +180,8 @@ mounts, gripper geometry, RC and battery values).
       set `UAVCAN_SUB_BAT` 2 (PX4 filters the voltage and current through its
       own battery model: 6S, 3.6–4.20 V per cell, internal resistance
       estimated). 2026-12-04: full raised from PX4's default 4.05 to 4.20 V
-      per cell, because 24.16 V at rest showed 95 % in QGC. Remaining: apply
+      per cell, because 24.16 V at rest showed 95 % in QGC, and
+      `BAT1_CAPACITY` 7000 mAh so PX4 counts the current. Remaining: apply
       the baseline and reboot the flight controller, check the remaining value
       at rest and in a hover, and check
       the warning on the ground by raising `BAT_LOW_THR` above the current

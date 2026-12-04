@@ -211,8 +211,11 @@ REWIRED_AFTER_ASSEMBLY = {
 # UAVCAN_SUB_BAT 2: PX4's own battery model filters the module's voltage and
 # current, because the module's charge follows the loaded voltage.
 # BAT1_V_CHARGED 4.2 (2026-12-04): the pack's real full cell voltage; PX4's
-# default 4.05 showed 95 % at 24.16 V.
-BATTERY_AFTER_ASSEMBLY = {"UAVCAN_SUB_BAT": 2, "SENS_EN_INA226": 0, "BAT1_V_CHARGED": 4.2}
+# default 4.05 showed 95 % at 24.16 V. BAT1_CAPACITY: the 7000 mAh pack, so PX4
+# counts the module's current.
+BATTERY_AFTER_ASSEMBLY = {
+    "UAVCAN_SUB_BAT": 2, "SENS_EN_INA226": 0, "BAT1_V_CHARGED": 4.2, "BAT1_CAPACITY": 7000.0,
+}
 
 
 # Tilt limits lowered from the commissioned 45/35 degrees (2026-12-03): at a
