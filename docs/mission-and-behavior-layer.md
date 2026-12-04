@@ -18,6 +18,9 @@
 2. `powerline_overview_provider` (lifecycle node)
 - Subscribes to mapped powerline data.
 - Serves/updates stored powerline overview.
+- With `pylon_overview_provider`: stores the overviews in WGS84 per profile and
+  projects them into the current PX4 origin's world frame on every read; see
+  [Stored overviews](field-inspection-operations.md#stored-overviews).
 
 ## 3. Internal Mission Flow
 

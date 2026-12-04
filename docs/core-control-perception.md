@@ -73,3 +73,17 @@ Perception stack is staged:
 - pointcloud-based line mapping with temporal persistence and state transitions
 
 `pl_mapper` state management appears central to mission landing workflows (explicit BT commands to start/pause/freeze/stop mapper).
+
+## 7. Stored Overviews (Mission Package)
+
+The PL mapper's live powerline estimate is in the `world` frame, PX4's local
+frame about its EKF origin (x north, y west, z up). The stored overviews made
+from it live in `iii_drone_mission`, in `powerline_overview_provider` and
+`pylon_overview_provider`. They store the powerline overview and the pylon
+endpoints in WGS84 per runtime profile, and project them into the current PX4
+origin's world frame on every read, with PX4's own map projection. The
+mission's waypoint providers and VerifyPowerlineDetected check that origin
+again at use time. Operator behaviour, the capture gate, durability and the
+RTK base-session procedure:
+[Stored overviews](field-inspection-operations.md#stored-overviews).
+

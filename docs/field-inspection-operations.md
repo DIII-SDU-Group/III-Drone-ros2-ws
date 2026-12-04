@@ -120,16 +120,109 @@ sample in it.
 5. Arm and take off with RC/QGroundControl.
 6. Fly manually to the powerline overview position.
 7. Start PL mapper and inspect the live vector and orthogonal projection views.
-8. Store the powerline overview after visual approval.
+8. Store the powerline overview after visual approval. PX4 must report RTK
+   fixed (see [Stored overviews](#stored-overviews)).
 9. Fly manually to each pylon and capture endpoint 1 and endpoint 2. Capturing a
    slot again replaces it; clear removes both.
 10. Position the aircraft outside the corridor, between pylons. Starting from
    either side is supported. The onboard eligibility check is authoritative.
 11. Confirm every hard preflight item and start the constant inspection mission.
 
-Stored overviews use global coordinates and are reprojected into the current
-local world frame after a local-reference change. There is one stored powerline
-overview and one two-endpoint pylon overview; a fresh store overrides it.
+See [Stored overviews](#stored-overviews) for how the overviews are kept, when
+they must be captured again, and what refuses a capture or a start.
+
+## Stored Overviews
+
+The powerline overview and the two pylon endpoints are stored per runtime
+profile in WGS84 with AMSL altitude, in memory and in
+`$CONFIG_BASE_DIR/overviews/<profile>/powerline_overview.yaml` and
+`pylon_overview.yaml` (format v3). On the Pi each profile (`real`, `hil`,
+`opti_track`) has its own directory, and no profile reads another's files.
+
+**Re-projection.** Every read (the mission's Get, the GUI status, the
+visualization) projects the stored overview into the world frame of the PX4 EKF
+origin at that moment (`vehicle_local_position` `ref_lat`/`ref_lon`/`ref_alt`),
+with PX4's own azimuthal equidistant projection (Earth radius 6 371 000 m). The
+world frame is x north, y west, z = altitude − `ref_alt`. When PX4 moves its
+origin while III runs (a flight-controller reboot, a brownout, *Set EKF origin*
+in QGroundControl / `SET_GPS_GLOBAL_ORIGIN`), the next read gives the new world
+coordinates of the same places. Every read returns the origin it used. Without
+a PX4 origin, or with a PX4 sample older than 1 s, nothing is returned; the
+overview is reported as stored but not placeable, with the reason.
+
+**Use-time check.** The mission nodes that use the overview coordinates
+(PowerlineWaypointProvider, PhaseWaypointProvider and VerifyPowerlineDetected)
+compare the origin the overview was read under with PX4's current origin. A
+mismatch, an unknown origin or a pylon overview outside frame `world` fails the
+node with the reason in the mission log, and the mode ends in Hold.
+VerifyPowerlineDetected sits inside retries, so it holds at the sensing position
+until they are spent. The inspection start check reports the provider's reason
+as well. Restart the mission after an origin change; the next Get re-projects.
+A waypoint path that is already flying is not re-checked: PX4 shifts its local
+position on an origin change while flying. Stop with Hold or Position if the
+origin is changed in flight.
+
+**Capture gate.** A capture (powerline overview or pylon endpoint) needs a
+valid PX4 origin and GNSS samples at most 1 s old, with no dead reckoning, and
+it records them:
+
+| Profile | Receiver (`vehicle_gps_position`) | Fused estimate (`vehicle_local_position`) |
+| --- | --- | --- |
+| `real` (and any other aircraft profile) | RTK fixed (`fix_type` 6), eph ≤ 0.10 m, epv ≤ 0.20 m | eph ≤ 1.0 m, epv ≤ 1.5 m |
+| `sim`, `hil` (PX4 SITL: always 3D fix, eph 0.9 m) | 3D fix or better, eph ≤ 2 m, epv ≤ 3 m | eph ≤ 2 m, epv ≤ 3 m |
+
+A refusal names what to wait for, for example `RTK not fixed: fix_type 3 (3D
+fix), receiver eph 1.20 m, epv 2.10 m; wait for the RTK base survey-in and
+corrections in QGroundControl until PX4 reports RTK fixed`. A capture is also
+refused when the PX4 origin or a position reset changes during it (the
+powerline's stability window, or the pylon's dwell). On `real`, typed pylon
+coordinates (`store_pylon_overview`, an engineering and SIM staging path) are
+refused.
+
+**What is recorded.** The profile, the UTC capture time, the open flight-data
+flight, the source, the PX4 origin at capture, the receiver fix type and
+eph/epv, the fused eph/epv and dead-reckoning flag, and the line count.
+Each pylon endpoint has its own record. The GUI Perception page shows them,
+and so does `iii overview status`.
+
+**Durability.** A capture or clear is written to a temporary file, checked,
+fsynced, renamed over the file and the directory fsynced. The previous file is
+kept as `<file>.bak`. Memory changes only after the write succeeds, so a failed
+write leaves the stored overview unchanged and returns the reason. On load the
+file must be intact: its integrity checksum, required keys, line count,
+finite and in-range coordinates, and, for pylons, two distinct endpoints 1 to
+2000 m apart. A torn, truncated or empty file is replaced by its backup (the
+previous capture, reported as `loaded_from_backup` with its own capture time).
+Files in the pre-v3 format, at the old shared location
+`overviews/powerline_overview.yaml` and `pylon_overview.yaml`, are ignored: they
+have no profile, capture time or GNSS quality, and their altitude and projection
+do not match PX4's. The provider reports them, and the overviews must be
+captured again.
+
+**Clear.** *Clear powerline overview* and *Clear pylon overview* on the
+Perception page, or `iii overview clear powerline|pylons|all`, remove the
+memory copy, the file and its backup. Both are refused while Mission or a
+custom operation owns control.
+
+### Operator procedure (RTK base session)
+
+The RTK base surveys itself in each session, so its position, and every
+position the aircraft measures, moves by the survey-in error from session to
+session. **An overview is only valid for the base session it was captured
+in.**
+
+1. Set up the RTK base and let its survey-in complete; feed the corrections
+   through QGroundControl (base station or NTRIP).
+2. Wait until PX4 reports RTK fixed (QGroundControl's GPS indicator). Captures
+   are refused until then.
+3. Capture the power-line overview, then both pylon endpoints, in this session.
+   Check on the Perception page (or with `iii overview status`) that each record
+   shows the current time, profile `real` and `RTK fixed` with centimetre eph.
+4. After any base move or re-survey, and at the start of every session or day,
+   capture the power-line overview and both pylons again (or clear them first).
+5. Starting a mission that uses overviews older than 12 h needs a confirmation
+   in the GUI ("captured in an earlier base session? recapture"). Confirm only if
+   the base has not moved or re-surveyed since the capture.
 
 Battery reset is a simulation-only engineering control. It is absent from the
 real-profile GUI and runtime command surface; field operation always uses the
