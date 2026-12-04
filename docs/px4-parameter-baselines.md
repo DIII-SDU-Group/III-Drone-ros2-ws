@@ -129,6 +129,11 @@ of these hold, read on the Pi right before sending:
   It never proceeds when the aircraft reads armed or in flight, and never
   without a PX4 heartbeat on the link: then nothing can carry the reboot.
 - No mission or custom operation is active.
+- The cable hold does not hold: the gripper does not report CLOSED, Core does
+  not report the aircraft on the cable and no cable mission mode runs
+  ([charger/gripper safety](charger-gripper-safety.md)). Neither `--force`
+  nor `--restart-iii` overrides this; the parameter baseline's reboot is
+  refused the same way.
 - No PX4 log is downloading (`iii flight-data pull`), and no
   `iii px4 param-baseline` write is in progress.
 - No lifecycle command (boot, start, stop, restart, shutdown) is running or

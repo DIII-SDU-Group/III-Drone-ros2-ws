@@ -14,6 +14,9 @@ Core runtime documentation remains in the package and subsystem guides:
 - `opti-track-lab-session-checklist.md` for the per-session OptiTrack lab flight
   procedure, the mission ladder, and the motion-capture outage response.
 - `field-inspection-operations.md` for physical flight operation.
+- `charger-gripper-safety.md` for how the charger/gripper never releases a
+  perched aircraft: the node's OPEN gate, the cable hold on restarts, the
+  CLI-only bench override, the aircraft bench test and the SIM prompt.
 - `flight-data.md` for the per-flight records (rosbag, III logs, PX4 logs), the
   system daemon's flight data module and `iii flight-data`.
 - `live-visualization.md` for `iii viz`: forwarding a visualization profile's

@@ -58,6 +58,7 @@ from iii_drone_interfaces.srv import (
 )
 from iii_drone_mission.operations_client import OperationsClient, OperationResult
 from iii_drone_mcp import flight_layout
+from iii_drone_mcp import vehicle_safety
 from iii_drone_mcp.px4_command_client import Px4CommandClient
 from iii_drone_mcp.simulation_observation import (
     compact_conductors,
@@ -129,6 +130,20 @@ class OperationGoalRecord:
     result: Any = None
     error: str | None = None
     ros_goal_id: str | None = None
+
+
+def _gripper_response_name(code: int) -> str:
+    """The GripperCommand response constant's name, e.g. REFUSED."""
+    for name in (
+        "GRIPPER_COMMAND_RESPONSE_SUCCESS",
+        "GRIPPER_COMMAND_RESPONSE_INVALID_COMMAND",
+        "GRIPPER_COMMAND_RESPONSE_ERROR",
+        "GRIPPER_COMMAND_RESPONSE_TIMEOUT",
+        "GRIPPER_COMMAND_RESPONSE_REFUSED",
+    ):
+        if getattr(GripperCommand.Response, name, None) == code:
+            return name[len("GRIPPER_COMMAND_RESPONSE_"):]
+    return f"RESPONSE_{code}"
 
 
 class DroneAgentTools:
@@ -1730,6 +1745,12 @@ class DroneAgentTools:
         }
         if request not in request_map:
             raise ValueError(f"unknown mission executor request: {request}")
+        if bool(force_disarm):
+            refusal = vehicle_safety.forced_disarm_refusal(
+                self._profile_evidence(), "mission.executor_action force_disarm"
+            )
+            if refusal is not None:
+                return self._safety_refusal(refusal)
         goal = ModeExecutorAction.Goal()
         goal.request = request_map[request]
         goal.takeoff_altitude = float(takeoff_altitude)
@@ -1737,6 +1758,14 @@ class DroneAgentTools:
         return self._send_action(self._mode_executor, goal, request, timeout_sec=timeout_sec)
 
     def gripper(self, command: str, timeout_sec: float = 2.0) -> ToolResult:
+        """Open or close through the charger/gripper node's own gate.
+
+        The node refuses OPEN (REFUSED, with its reason in ``message``) unless
+        the board reports OPEN or PX4 reports the aircraft armed and airborne
+        with upward thrust; CLOSE (arm the magnetic gripper) is always
+        accepted. The result names the response and the node's message, and
+        the node's commanded state afterwards when it is published.
+        """
         request = GripperCommand.Request()
         if command == "open":
             request.gripper_command = GripperCommand.Request.GRIPPER_COMMAND_OPEN
@@ -1745,8 +1774,79 @@ class DroneAgentTools:
         else:
             raise ValueError("gripper command must be 'open' or 'close'")
         response = self._call_service(self._gripper, request, timeout_sec)
-        success = response.gripper_command_response == GripperCommand.Response.GRIPPER_COMMAND_RESPONSE_SUCCESS
-        return ToolResult(success, {"response": int(response.gripper_command_response)})
+        code = int(response.gripper_command_response)
+        success = code == GripperCommand.Response.GRIPPER_COMMAND_RESPONSE_SUCCESS
+        name = _gripper_response_name(code)
+        node_message = str(getattr(response, "message", "") or "")
+        data: dict[str, Any] = {
+            "command": command,
+            "response": code,
+            "response_name": name,
+            "message": node_message,
+        }
+        commanded = self._gripper_commanded_state(timeout_sec=1.0)
+        if commanded is not None:
+            data["gripper_commanded"] = commanded
+        if success:
+            summary = f"gripper {command}: {name}"
+        else:
+            summary = f"gripper {command} {name}" + (f": {node_message}" if node_message else "")
+        return ToolResult(success, data, summary)
+
+    def _gripper_commanded_state(self, *, timeout_sec: float) -> dict[str, Any] | None:
+        """The node's /payload/charger_gripper/gripper_commanded, if published."""
+        try:
+            from iii_drone_interfaces.msg import GripperCommandState
+        except ImportError:
+            return None
+        try:
+            message = self._take_transient_local_message(
+                "/payload/charger_gripper/gripper_commanded",
+                GripperCommandState,
+                timeout_sec,
+                required=False,
+            )
+        except Exception:  # noqa: BLE001 - informational only
+            return None
+        if message is None:
+            return None
+        command = int(getattr(message, "command", 0))
+        board = int(getattr(message, "board_status", 255))
+        return {
+            "command": {1: "open", 2: "close"}.get(command, "unknown"),
+            "board_status": {0: "open", 1: "closed"}.get(board, "unknown"),
+            "board_frame_age_s": float(getattr(message, "board_frame_age_s", -1.0)),
+            "last_refusal_reason": str(getattr(message, "last_refusal_reason", "") or "") or None,
+        }
+
+    def _profile_evidence(self) -> vehicle_safety.ProfileEvidence:
+        return vehicle_safety.read_profile_evidence()
+
+    def _combined_drone_awareness(self, timeout_sec: float = 2.0) -> Any | None:
+        from iii_drone_interfaces.msg import CombinedDroneAwareness
+
+        return self._take_message(
+            "/control/maneuver_controller/combined_drone_awareness",
+            CombinedDroneAwareness,
+            timeout_sec,
+            required=False,
+        )
+
+    def _direct_disarm_refusal(self, command: str, *, force: bool) -> str | None:
+        evidence = self._profile_evidence()
+        if force:
+            refusal = vehicle_safety.forced_disarm_refusal(evidence, f"px4 {command} force")
+            if refusal is not None:
+                return refusal
+        if evidence.simulated:
+            return None
+        return vehicle_safety.direct_disarm_refusal(
+            evidence, self._combined_drone_awareness(), f"px4 {command}"
+        )
+
+    @staticmethod
+    def _safety_refusal(reason: str) -> ToolResult:
+        return ToolResult(False, {"refused": True, "reason": reason}, reason)
 
     def pl_mapper(self, command: str, reset: bool = False, timeout_sec: float = 2.0) -> ToolResult:
         command_map = {
@@ -2155,6 +2255,9 @@ class DroneAgentTools:
         service_name = str(service_name)
         if not service_name.startswith("/"):
             raise ValueError("service_name must be an absolute ROS service name")
+        refusal = vehicle_safety.service_call_refusal(service_name)
+        if refusal is not None:
+            return self._safety_refusal(refusal)
         client = self.node.create_client(SetBool, service_name)
         try:
             request = SetBool.Request()
@@ -2551,6 +2654,26 @@ class DroneAgentTools:
         raise ValueError(f"unknown configuration command: {command}")
 
     def px4(self, command: str, timeout_sec: float = 10.0, **kwargs: Any) -> ToolResult:
+        if command in {"disarm", "disarm_direct"}:
+            # A perched aircraft hangs on the gripper: never disarm it with the
+            # gripper open, never force a disarm of a real aircraft.
+            refusal = self._direct_disarm_refusal(
+                command, force=command == "disarm_direct" and bool(kwargs.get("force", False))
+            )
+            if refusal is not None:
+                return self._safety_refusal(refusal)
+        if command == "arm_direct" and bool(kwargs.get("force", False)):
+            refusal = vehicle_safety.simulated_only_refusal(
+                self._profile_evidence(), "px4 arm_direct force", vehicle_safety.FORCED_ARM_WHY
+            )
+            if refusal is not None:
+                return self._safety_refusal(refusal)
+        if command == "set_param":
+            refusal = vehicle_safety.simulated_only_refusal(
+                self._profile_evidence(), "px4 set_param", vehicle_safety.SET_PARAM_WHY
+            )
+            if refusal is not None:
+                return self._safety_refusal(refusal)
         if command == "health":
             return self.px4_health(
                 timeout_sec=float(kwargs.get("timeout_sec", 30.0)),
@@ -6135,6 +6258,10 @@ class DroneAgentTools:
     ) -> ToolResult:
         started = time.monotonic()
         env = os.environ.copy()
+        # The III CLI refuses operator-only commands (the gripper bench
+        # override) for an agent tool; the child never reads the MCP's stdio
+        # protocol stream and has no terminal.
+        env["III_AGENT_TOOL"] = "iii-drone-mcp"
         env.setdefault("FASTDDS_BUILTIN_TRANSPORTS", "UDPv4")
         env.setdefault("GZ_IP", "127.0.0.1")
         if daemon_timeout_sec is not None:
@@ -6145,6 +6272,7 @@ class DroneAgentTools:
                 list(command),
                 text=True,
                 capture_output=True,
+                stdin=subprocess.DEVNULL,
                 timeout=timeout_sec,
                 check=False,
                 env=env,

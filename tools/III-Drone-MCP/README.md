@@ -13,6 +13,40 @@ The server exposes operations for:
 - ROS topic listing, endpoint inspection, and timed/message-count capture artifacts.
 - Gazebo inspection helpers, GUI camera pose control, and PNG image snapshots.
 
+## Gripper and disarm safety
+
+A perched aircraft hangs disarmed under a power line held only by the
+magnetic charger gripper. The MCP (`iii_drone_mcp/vehicle_safety.py`) keeps to
+two rules: the gripper opens only through the charger/gripper node's OPEN gate,
+and a real aircraft is never disarmed with the gripper open or forced to
+disarm.
+
+- `payload.gripper` calls the node's `GripperCommand` service. The node
+  refuses `open` unless the board reports open or PX4 reports the aircraft
+  armed and airborne with upward thrust. The result names the response
+  (`response_name`: `SUCCESS`, `REFUSED`, `ERROR`, ...), the node's `message`
+  (why it refused) and its commanded state (`gripper_commanded`) when
+  published. There is no bench override in the MCP: that is `iii payload
+  gripper open --bench`, interactive at a terminal only, and the CLI refuses it
+  for an agent tool (`III_AGENT_TOOL`, set for every CLI child the MCP runs;
+  those children also get no stdin).
+- `mission.executor_action` with `force_disarm` and `px4` `disarm_direct`
+  with `force` are refused unless the runtime is provably simulated: the
+  Runtime API's public `/identity` (`III_RUNTIME_API_URL`, else
+  `127.0.0.1:8765`) reports profile `sim` or `hil` and `III_SYSTEM_PROFILE`,
+  when set, does not disagree. The devcontainer sources the dev environment
+  even when its ROS graph reaches a real aircraft, so the environment alone
+  never proves a simulation; an unreadable identity counts as a real aircraft.
+- `px4` `arm_direct` with `force` (it skips PX4's preflight checks and III's
+  arming gate) and `px4` `set_param` are refused the same way unless the
+  runtime is provably simulated: a real aircraft's PX4 parameters change only
+  through `iii px4 param-baseline --profile <profile>`.
+- Outside `sim`/`hil`, `px4` `disarm` and `disarm_direct` are refused while
+  Core's combined drone awareness reports the aircraft on the cable without a
+  latched gripper, reports its location unknown, or is not received.
+- `mission.set_bool_service` refuses every service of the charger/gripper
+  node (`/payload/charger_gripper/...`).
+
 Seeded simulation geometry and test poses live in:
 
 ```bash

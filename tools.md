@@ -25,6 +25,8 @@ Use these MCP tools instead of shelling into the container:
   - use this instead of invoking `iii-drone-mcp-mission-deploy` manually
 - PX4/QGroundControl-equivalent actions: `mcp__iii_drone__.px4`, `px4_safety`, `px4_health`
   - arm/disarm, takeoff/land, mode activation/status, health and failsafe checks
+  - a forced disarm (`disarm_direct` `force`, `mission.executor_action` `force_disarm`), a forced arm (`arm_direct` `force`) and `set_param` are refused unless the Runtime API's `/identity` proves `sim` or `hil` (a real aircraft's PX4 parameters change only through `iii px4 param-baseline`); outside those, `disarm`/`disarm_direct` are refused while Core reports the aircraft on the cable without a latched gripper (or its awareness is not received). See [`tools/III-Drone-MCP/README.md`](tools/III-Drone-MCP/README.md) "Gripper and disarm safety"
+- Gripper: `mcp__iii_drone__.payload_gripper` goes through the charger/gripper node's OPEN gate and reports its `REFUSED` reason; the bench override exists only as the interactive `iii payload gripper open --bench`
 - Mission/custom operation modes: `mcp__iii_drone__.mission_activate_mode`, `operation_activate`
 - CustomOperation goals: nonblocking `operation_start*` tools plus `operation_goal_status`, `operation_wait_goal`, `operation_cancel_all`
   - use nonblocking goal tools when observing snapshots/data during execution

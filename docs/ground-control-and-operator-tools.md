@@ -26,6 +26,90 @@ and calibration work. The CLI's PX4 commands inspect the Pi's link to PX4
 (`iii px4 inspect`), apply a profile's parameter baseline
 (`iii px4 param-baseline`); PX4's flight logs arrive with the flight data (`iii flight-data`).
 
+## Charger gripper (`iii payload gripper`)
+
+The magnetic charger gripper holds a perched aircraft on the power line while
+it hangs disarmed. The rules, where each is enforced and the aircraft's bench
+test are in [Charger/Gripper Safety](charger-gripper-safety.md). The CLI
+commands run on the runtime host beside the charger/gripper node; from this
+computer they are routed there like `iii system` (`--runtime-target`,
+`--host`).
+
+- Purpose: send the gripper CLOSE (arm), an OPEN through the node's in-flight
+  gate, or, on the bench only, one OPEN past that gate.
+- Profiles: those that run a charger/gripper node: `real` (the board) and
+  `sim`/`hil` (the simulated node).
+- Authority: `close` and `open` are the operator's, as on the GUI's Payload
+  page. `open --bench` is the bench test conductor's decision alone; agents,
+  the GUI, the MCP and the Runtime API cannot send it.
+
+Read-only preflight (the Payload page shows the same state):
+
+```bash
+iii --runtime-target real --host iii.local system status
+```
+
+```bash
+iii --runtime-target real --host iii.local flight-data status
+```
+
+Commands:
+
+```bash
+iii --runtime-target real --host iii.local payload gripper close
+```
+
+Sends CLOSE, which the node always accepts: the magnetic gripper is armed and
+latches when a conducting cable enters; the board keeps reporting OPEN until
+then (GUI: Armed (waiting for cable), then Closed (latched)).
+
+```bash
+iii --runtime-target real --host iii.local payload gripper open
+```
+
+Sends OPEN through the node's gate. The node refuses it (exit 20, `REFUSED`
+with its reason) unless the board already reports OPEN or PX4 reports the
+aircraft armed and airborne with upward thrust. A board link that is down
+answers `ERROR` (exit 30). Nothing else is tried after a refusal.
+
+```bash
+iii --runtime-target real --host iii.local payload gripper open --bench
+```
+
+The bench override sends exactly one OPEN to a gripper whose aircraft is
+**disarmed on a stand on the ground, propellers off, latched on a test
+conductor, and held by a person**. If the aircraft hangs on a cable it falls.
+
+- It needs an operator at a terminal. It is refused (exit 20,
+  `III_PAYLOAD_BENCH_NOT_INTERACTIVE`, nothing sent) with `--json`,
+  `--non-interactive`, `--confirm`/`--yes`, a standard input that is not a
+  terminal, or from an agent tool (`III_AGENT_TOOL`, set by the MCP). There
+  is no `--dry-run`.
+- On the runtime host it first checks, and refuses with each failed reason
+  (exit 20, `III_PAYLOAD_BENCH_REFUSED`, nothing sent): PX4 disarmed and
+  landed (fresh, agreed; the Runtime API's `GET /cli/vehicle/status`);
+  Core's awareness fresh and on the ground; no mission and no cable mission
+  mode (`reach_cable`, `cable_charging`, `leave_cable`) active or running its
+  tree (`/mission/status`, fresh); the open flight has no cut hold, mission or
+  custom operation (`GET /cli/flight-data/status`); and the flight-data
+  timelines of the open flight and up to 49 flights before it show no cable
+  landing (the gripper latching while armed or in air) since the last
+  disarm with the gripper open. A history that cannot be read, or that has no
+  such disarm, is refused too.
+- It then prints a `BENCH OVERRIDE` warning, the checks, and the service's
+  confirmation sentence, `BENCH OPEN: the aircraft is disarmed on the
+  ground`, which the operator types exactly (anything else cancels, exit
+  130). It repeats every check and calls `/payload/charger_gripper/bench_open`
+  once, with the operator's `user@host`. The node checks again and logs the
+  request; the CLI logs a `BENCH OVERRIDE` warning to `/rosout`.
+- Success evidence: `III_PAYLOAD_BENCH_OPENED` (exit 0), then within about
+  2.5 s the board reports OPEN (Payload page: Open). A node refusal is
+  `III_PAYLOAD_BENCH_NODE_REFUSED` with its reason.
+- Stop conditions: any refusal: do not retry with a changed setup until the
+  named reason is understood. If the board does not report OPEN, the node
+  commands CLOSE again; check the board before retrying. One run is one
+  OPEN; nothing stays overridden.
+
 ## Flight data
 
 Every flight's rosbag, III logs and PX4 log(s) are kept together in one

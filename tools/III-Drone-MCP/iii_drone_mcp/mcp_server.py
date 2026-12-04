@@ -656,7 +656,9 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "mission.executor_action",
-                "Send a mission mode executor action request: takeoff, land, arm, or disarm.",
+                "Send a mission mode executor action request: takeoff, land, arm, or disarm. force_disarm is refused "
+                "unless the Runtime API's /identity proves a simulated runtime (sim, hil): a forced disarm drops a "
+                "flying or perched aircraft.",
                 _object_schema(
                     {
                         "request": {"type": "string", "enum": ["takeoff", "land", "arm", "disarm"]},
@@ -692,7 +694,11 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "payload.gripper",
-                "Open or close the charger gripper through the existing ROS service.",
+                "Open or close the charger gripper through the charger/gripper node's service and gate: the node "
+                "refuses open (response_name REFUSED, its reason in message) unless the board reports open or PX4 "
+                "reports the aircraft armed and airborne with upward thrust; close (arm the magnetic gripper) is "
+                "always accepted. The result carries the node's commanded state when published. There is no bench "
+                "override here: that is `iii payload gripper open --bench`, interactive at a terminal only.",
                 _object_schema({"command": {"type": "string", "enum": ["open", "close"]}, "timeout_sec": {"type": "number"}}, ["command"]),
                 lambda args: self.tools.gripper(**args),
             ),
@@ -910,7 +916,7 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "mission.set_bool_service",
-                "Call a std_srvs/SetBool service, intended for mission runtime intent services such as trigger_recharge_now, stay_on_cable, and interrupt_recharging_now.",
+                "Call a std_srvs/SetBool service, intended for mission runtime intent services such as trigger_recharge_now, stay_on_cable, and interrupt_recharging_now. Services of the charger/gripper node (/payload/charger_gripper/...) are refused.",
                 _object_schema(
                     {
                         "service_name": {"type": "string"},
@@ -941,7 +947,11 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "px4",
-                "Run MAVSDK PX4 commands equivalent to common QGroundControl actions, or get PX4 status.",
+                "Run MAVSDK PX4 commands equivalent to common QGroundControl actions, or get PX4 status. Outside a "
+                "provably simulated runtime (Runtime API /identity profile sim or hil), disarm and disarm_direct are "
+                "refused while Core's combined drone awareness reports the aircraft on the cable without a latched "
+                "gripper or is not received, and disarm_direct with force, arm_direct with force and set_param "
+                "are refused (PX4 parameters of a real aircraft change only through iii px4 param-baseline).",
                 _object_schema(
                     {
                         "command": {
