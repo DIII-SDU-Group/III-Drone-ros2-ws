@@ -69,9 +69,11 @@ field test document, with an RC safety pilot.
 - [ ] **Cable landing in wind.** Soak runs 43 and 44 hit the three-abort limit
       at 1.75 m/s wind. The harness is fixed; the landing's robustness in wind is
       not. Decide the wind limit for the field, or improve the landing.
-- [ ] **CableTakeoff on the real profile.** It still runs the legacy MPC, which
-      is not qualified against the jerk-bounded contract that SIM and HIL use
-      (Core README). Move `real` to the qualified quintic, or qualify the MPC.
+- [x] 2026-12-04: **CableTakeoff on the real profile.** Resolved: CableTakeoff
+      always builds one jerk-bounded quintic from the measured state
+      (`cable_takeoff_maneuver_server.cpp:363`), on every profile; the
+      `cable_takeoff_MPC_*` parameters are no longer read (see the unused
+      parameters below).
 - [ ] **Pi USB-Ethernet carrier loss.** The adapter lost carrier for 3 s during
       a soak. Check whether the aircraft's flight-controller link uses the same
       kind of adapter, and how the stack rides through a dropout.
@@ -106,6 +108,25 @@ mounts, gripper geometry, RC and battery values).
   - the mapper gates.
 - [ ] Lower `/mission/manual_stick_input_threshold` (real 0.35, sim 0.1). It
       must stay below PX4's own 30 % stick override.
+- [x] 2026-12-04: **The `real` parameter review** (this section): reviewed
+      line by line with the user and committed (Configuration `b16a334`);
+      values to tune on site are listed in docs/field-test-2026-12-04.md
+      ("Parameter tuning in the field").
+- [ ] **Calibrate the cable camera.** The real set still points `usb_cam` at
+      its example calibration (`camera_name: test_camera`,
+      `camera_info_url: package://usb_cam/config/camera_info.yaml`). Nothing
+      reads it today (perception uses only the line direction), but bags and
+      future features need the real intrinsics: calibrate with a checkerboard
+      and point `camera_info_url` at the stored file.
+- [ ] **Unused parameters to retire** (found in the 2026-12-04 review): in
+      both parameter sets `cable_landing_safety_margin_max_xy_position_error`,
+      `cable_landing_safety_margin_cone_slope` and
+      `cable_landing_safety_margin_cone_tolerance` are read but discarded
+      (`cable_landing_maneuver_server.cpp:1632,1684-1685`: replaced by the
+      gripper V-gate), the `cable_takeoff_MPC_*` set is unused (quintic
+      take-off), and `cable_landing_use_mpc` / `cable_landing_target_upwards_velocity`
+      have no effect with `line_pid`. Retire them (parameter manifest, both sets)
+      or document them as inert.
 - [ ] **`cable_landing_max_retries` is not used** (found 2026-12-03). It is
       `mission/continuous_mission_orchestrator/cable_landing_max_retries: 3`
       in `III-Drone-Configuration/config/_params.yaml` and in

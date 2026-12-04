@@ -39,6 +39,15 @@ These stay open in the to-do; today depends on them:
       the GUI, and CLOSED on a conducting cable (gate for P3).
 - [ ] Double-check the radar and gripper transforms against the mounting
       (gate L2).
+      Radar (`/tf/drone_to_mmwave` = [x, y, z, yaw, pitch, roll]; drone frame x
+      forward, y left, z up) with `iii viz` perception, Fixed Frame `drone`:
+      a rod ~1 m above and to the RIGHT shows points above-right (−y); moving it
+      FORWARD moves the points forward (+x), not sideways; a rod laid LEFT–RIGHT
+      across the aircraft shows a line running left–right. A 90° rotation about
+      the boresight would swap along/cross offsets and make `line_pid` correct the
+      wrong way. Tape the radar offset from the flight controller (now −0.0375,
+      −0.2, 0.04 m). Gripper (`/tf/drone_to_cable_gripper` [0, 0, 0.13, 90°, 0, 0]):
+      latch point 0.13 m above the origin, slot running left–right.
 - [ ] The `real` parameter review (to-do C2, gate L1), including the `real`
       cable take-off controller (gate L3), done together in the morning.
 - [ ] Read the workstation SIM results (field missions, flight data, fault
@@ -373,6 +382,64 @@ conductor with the gripper closed, and no mission takes it off again), a
 failed gripper open command, PX4 failsafes, and Core's own landing aborts
 (V-gate, above-target, safety-zone and target-loss checks). These would touch
 arming or a safety check, or leave the aircraft on the conductor.
+
+## RTK base and overviews
+
+- [ ] The RTK base (corrections through QGroundControl) surveys itself in each
+      session: keep it at one fixed spot for the whole test, and wait for the
+      survey-in and RTK fixed in QGroundControl before capturing.
+- [ ] An overview is valid only for the base session it was captured in:
+      capture the power-line overview and both pylons after the base survey-in,
+      and recapture after any base move or new survey-in (every session/day).
+
+## Parameter tuning in the field
+
+Parameters set in the 2026-12-04 review that must be tuned on site:
+
+- [ ] `/perception/pl_mapper/min_point_dist` (now 0.25 m): the closest distance
+      at which the radar still reports the conductor cleanly, and where airframe
+      returns start (watch `iii viz` perception while approaching the line).
+- [ ] `/perception/pl_mapper/strict_min_point_dist`: keep it about 0.15 m above
+      `min_point_dist` (closer, a tracked conductor would age out at contact);
+      check that the target line is not dropped in the last part of the ascent.
+- [ ] `/control/maneuver_controller/controlled_cancel_velocity_threshold_m_s`
+      (0.25): raise it if the log shows "Holding terminal stop" with speeds just
+      above the limit (cancels and hand-overs stalling in wind); lower it if
+      hand-overs happen while the aircraft still visibly moves.
+- [ ] `/control/maneuver_controller/cable_landing_max_initial_distance_error`
+      (0.5 m): if landings are refused with "Initial distance error is too large"
+      in a steady hover, check the target estimate before loosening it.
+- [ ] `/control/maneuver_controller/cable_landing_safety_margin_max_negative_vertical_distance`
+      (0.1 m): watch for "Above-target distance violated" right after contact
+      (the conductor gives under the push while waiting for CLOSED at 1 Hz).
+- [ ] Gripper V-gate (`cable_landing_gripper_v_gate_apex_z`,
+      `_half_width_at_reference_z`, `_violation_grace_s`): measure the gripper
+      mouth (half-width at capture height, depth to where its sides meet) and
+      set apex/half-width from it with ~1 cm margin; tune the grace from the
+      log (aborts from single-frame line-estimate jumps → longer; real lateral
+      misses must still abort before the gripper side reaches the conductor).
+- [ ] `line_pid` (lines 93–110: ascent velocity 0.20 m/s, cross/yaw gains and
+      limits): tune from the first real landings' logs and bags (sideways
+      oscillation → more damping or less gain; sluggish correction in wind →
+      more gain). Do not change before a real ascent has been seen.
+- [ ] `/mission/manual_stick_input_threshold` (kept 0.35, previously tuned):
+      PX4's own stick override is at 30 % (`COM_RC_STICK_OV`), so stick takeovers
+      between 30 % and 35 % are PX4's mode switch, not the stack's ordered
+      mission exit. Check in F3/F8 that takeovers end the mission cleanly; lower
+      below 0.3 if they don't, raise only if missions end from unintended touches.
+- [ ] `/inspection_demo/battery_voltage_threshold_v` (23.0 V, charger/gripper
+      board, loaded): from F9 (endurance) record the board voltage against
+      hover thrust; set the threshold where hover thrust is still ≤ ~0.85, so the
+      recharge cable landing (push up to 1.3 × hover, capped at 0.95) has margin.
+- [ ] Transforms (`/tf/drone_to_mmwave`, `/tf/drone_to_cable_gripper`), kept as
+      they are: verify with the bench check in section 1 before the first
+      landing; correct the radar's yaw/roll if the points appear rotated 90°
+      about the vertical, and the offsets from the taped measurement.
+- [ ] Perception in general (`pl_mapper` field of view, strict cone, ageing and
+      line matching; `hough_transformer` thresholds): watch `iii viz`
+      perception during P1/P2 and tune if target lines drop out near the edge
+      of the radar's view, false lines appear, or the match to the overview is
+      unstable.
 
 ## Record
 
