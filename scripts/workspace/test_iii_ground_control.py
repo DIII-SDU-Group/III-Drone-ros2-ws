@@ -30,6 +30,8 @@ def _run(
     (bin_dir / "docker").write_text(
         "#!/bin/bash\n"
         'printf \'%s\\n\' "$*" >> "$FAKE_DOCKER_LOG"\n'
+        # The environment Compose interpolates the files with.
+        'printf \'%s\\n\' "${III_GC_ENV_FILE:-}" >> "$FAKE_DOCKER_LOG.env"\n'
         'case "$*" in\n'
         "  *'ps -a --filter label=com.docker.compose.project='* ) printf '%s' \"$FAKE_COMPOSE_IDS\" ;;\n"
         '  *\'inspect --format \'* ) [[ "${FAKE_FOREIGN_PROJECT:-0}" == 1 ]] && echo /another/checkout/docker-compose.prod.yml || echo "$FAKE_COMPOSE_FILE" ;;\n'
@@ -84,6 +86,13 @@ def test_start_returns_without_compose_up_when_both_endpoints_are_healthy(tmp_pa
     assert any("config --quiet" in command for command in result.docker_commands)
     assert not any(" up " in f" {command} " for command in result.docker_commands)
     assert "already ready" in result.stdout
+
+
+def test_compose_gets_the_pin_file_path_for_the_proxys_mismatch_message(tmp_path):
+    result = _run(tmp_path, compose_ids="", running_services="", curl_body="#!/bin/bash\nexit 0\n")
+    seen = (tmp_path / "docker.jsonl.env").read_text(encoding="utf-8").splitlines()
+    assert any(" up -d --build" in f" {command} " for command in result.docker_commands)
+    assert seen and set(seen) == {str(tmp_path / ".config/iii-ground-control.env")}
 
 
 def test_start_does_not_accept_healthy_foreign_ports_without_owned_containers(tmp_path):

@@ -11,6 +11,9 @@ if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
   set +a
 fi
+# Compose passes the pin file's path to the GC proxy, which names it in
+# identity-mismatch messages.
+export III_GC_ENV_FILE="$ENV_FILE"
 PROJECT_NAME="${III_GC_COMPOSE_PROJECT:-iii-ground-control}"
 
 # The checkout this launcher belongs to: the GC install's source checkout

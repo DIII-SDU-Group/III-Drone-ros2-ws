@@ -128,6 +128,47 @@ its user service; starting the web UI never starts QGroundControl itself. For
 real and OptiTrack flights it connects through the telemetry radio plugged into
 the ground computer.
 
+### Keeping the GUI's aircraft pin current
+
+The GUI accepts only the aircraft whose live identity matches all three pins
+in `~/.config/iii-ground-control.env` (`III_GC_ENV_FILE` selects another
+file): `III_GC_EXPECTED_PROFILE`, `III_GC_EXPECTED_RUNTIME_ID` and
+`III_GC_EXPECTED_SYSTEM_ID`. Re-provisioning the Pi with another profile
+changes its live profile, so `iii host provision` run from this computer moves
+the profile pin along. It does so only after a successful run for `real`,
+`opti_track` or `hil`, and only when the file exists, pins one of those
+profiles, and pins the runtime and system id that provisioning gives the Pi
+(`iii-runtime` and `iii-drone`, from the checkout's `runtime.env.j2`). It
+rewrites only the `III_GC_EXPECTED_PROFILE` line, atomically and with the
+file's permissions kept. It never creates the file or changes the ids, and it
+leaves a pin for another aircraft or for `sim` alone. A running GUI is then
+restarted through the installed launcher (as `iii gc restart` does) so it
+rereads the pin; if that fails, the result says to run `iii gc restart`. The
+change is reported as a note:
+
+```text
+Notes:
+  - Updated the ground-control GUI pin for this aircraft: III_GC_EXPECTED_PROFILE from 'opti_track' to 'real' in /home/operator/.config/iii-ground-control.env; its runtime and system id are unchanged. The running GUI was restarted to apply it. [III_GC_PIN_UPDATED]
+```
+
+`--dry-run` names the change without writing it. `iii gc start`, `iii gc
+restart` and `iii gc status` compare the pins with the aircraft's live
+`/identity`, read once with a 2 s timeout from the Runtime API at
+`III_SSH_HOST` (default `iii.local`) and `III_RUNTIME_API_PORT` (default 8765).
+A mismatch ends the command with `OK WITH WARNINGS` and the exact fix, instead
+of failing only later in the browser:
+
+```text
+Warnings:
+  - The GUI will refuse the aircraft at iii.local: III_GC_EXPECTED_PROFILE is 'opti_track' but the aircraft reports 'real' (pinned in /home/operator/.config/iii-ground-control.env). If this is the intended aircraft, set III_GC_EXPECTED_PROFILE=real in /home/operator/.config/iii-ground-control.env and run 'iii gc restart', or rerun 'iii host provision --host iii.local --profile real' from this computer, which updates the profile pin. [III_GC_PIN_MISMATCH]
+```
+
+An aircraft that does not answer gets a note, not a failure. The GUI's own
+refusal (`runtime target identity mismatch: ...`) also names the pin file and
+the line to change. The identity check itself is unchanged: the GUI still
+refuses any aircraft that differs from its pins. An installed ground computer
+picks this behaviour up when the installer is rerun.
+
 On a `dev` workstation, `./iii-dev sim start` launches the devcontainer SIM
 and rendered workstation applications; `./iii-dev hil start` coordinates the
 Pi HIL runtime and workstation SITL. Add `--headless` to either command to
