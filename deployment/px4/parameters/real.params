@@ -161,8 +161,8 @@
 
 # Motor outputs on the MAIN (I/O) port: MAIN 1-4 drive motors 4, 2, 1 and 3
 # (function 101 = Motor 1), as reassigned on the flight controller on
-# 2026-12-01 (assembly had 2, 3, 4, 1). PWM at 400 Hz, 1100-1900 us armed and 1000 us
-# disarmed.
+# 2026-12-01 (assembly had 2, 3, 4, 1). PWM at 400 Hz, 1100-1980 us armed (maximum raised from
+# 1900 on the first field day, 2026-12-04) and 1000 us disarmed.
 1	1	PWM_MAIN_FUNC1	104	6
 1	1	PWM_MAIN_FUNC2	102	6
 1	1	PWM_MAIN_FUNC3	101	6
@@ -174,10 +174,10 @@
 1	1	PWM_MAIN_MIN2	1100	6
 1	1	PWM_MAIN_MIN3	1100	6
 1	1	PWM_MAIN_MIN4	1100	6
-1	1	PWM_MAIN_MAX1	1900	6
-1	1	PWM_MAIN_MAX2	1900	6
-1	1	PWM_MAIN_MAX3	1900	6
-1	1	PWM_MAIN_MAX4	1900	6
+1	1	PWM_MAIN_MAX1	1980	6
+1	1	PWM_MAIN_MAX2	1980	6
+1	1	PWM_MAIN_MAX3	1980	6
+1	1	PWM_MAIN_MAX4	1980	6
 1	1	PWM_MAIN_DIS1	1000	6
 1	1	PWM_MAIN_DIS2	1000	6
 1	1	PWM_MAIN_DIS3	1000	6

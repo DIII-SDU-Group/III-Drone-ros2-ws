@@ -222,8 +222,12 @@ BATTERY_AFTER_ASSEMBLY = {
 # hover thrust of 0.80 the aircraft holds its altitude only up to about 37.
 TILT_AFTER_ASSEMBLY = {"MPC_TILTMAX_AIR": 30.0, "MPC_MAN_TILT_MAX": 25.0}
 # Set on the first field day (2026-12-04): no magnetometer required, the
-# heading is the dual-antenna GNSS heading.
-SET_IN_THE_FIELD = {"SYS_HAS_MAG": 0}
+# heading is the dual-antenna GNSS heading; the motors' maximum PWM raised
+# from 1900 to 1980 us.
+SET_IN_THE_FIELD = {
+    "SYS_HAS_MAG": 0,
+    "PWM_MAIN_MAX1": 1980, "PWM_MAIN_MAX2": 1980, "PWM_MAIN_MAX3": 1980, "PWM_MAIN_MAX4": 1980,
+}
 
 
 def test_real_tilt_limits_leave_thrust_to_hold_altitude():
