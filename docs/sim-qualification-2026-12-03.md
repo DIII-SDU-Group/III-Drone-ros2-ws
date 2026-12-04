@@ -92,3 +92,19 @@ Remaining notes:
 - SITL refuses every PX4 reboot, so the reboot/return path is qualified on HIL or hardware only.
 - A take-off whose battery crosses PX4's low warning in its first second (a run started at 30 %) held PX4's Takeoff at about 2 m without completing. PX4 refuses to arm with that warning, so a field ground start cannot reach this.
 - The devcontainer image predates domain_bridge in Dockerfile.dev; it was installed by hand, and a container rebuild makes it permanent.
+
+## Clearance check with the real set's values (2026-12-04)
+
+The real set's mission clearances (inspection, pylon end, pylon structure extent, top, horizontal: 3.0 m) and cable-aware clearance (2.5 m) were applied to SIM for the run only (Runtime API configuration apply) and restored afterwards; no parameter file changed permanently.
+
+| Check | Flight | Result |
+|---|---|---|
+| inspection-production | 2026-12-04_10-29-45Z | Routes build (9 waypoints; 8 on each resume); no clearance or waypoint-provider failure; 2 recharge cycles, then 4+ laps. Route vs 2.0 m (2026-12-04_11-17-07Z): end climbs 2 m further in at each end (coverage 24.0 m vs 28.0 m of the ~34 m span), top crossings 12.21 m vs 11.21 m. Closest approach while following the route: 1.67 m (gripper to conductor_2, 6.2 m side leg at a pylon end); departure from the cable 2.61 m |
+| reach-charge-leave-experimental | 2026-12-04_11-04-59Z | Clean; the departure to outside the clearance succeeded |
+| powerline-approach-experimental | 2026-12-04_11-10-19Z | Success; closest 1.13 m (gripper), the designed hover below the target cable |
+| Cable-aware fly-to | 2026-12-04_11-10-19Z | From 3.96 m off the lines: 2.0 m from conductor 3 refused (2.042 m < 2.5 m), 3.0 m succeeded (arrived 2.97 m). From 2.17 m below conductor 3 (where a cable take-off leaves the aircraft) the 3.0 m target failed: "generated trajectory violates cable clearance" |
+
+Findings:
+- SIM's stored pylon overview (`.config/overviews/pylon_overview.yaml`, 2026-09-08) is ~7 m and 7.4° off the current SIM conductors. The route takes the pylon span as its corridor axis, so the 6.2 m side leg converges on conductor_2: 0.63 m at the SIM's 2.0 m clearances, 1.67 m at 3.0 m. Nothing checks the pylon axis against the perceived line direction (logged at INFO only).
+- A cable-aware fly-to that starts inside the clearance fails although the planner's A* allows the escape; an offline reproduction passes, so the cause is still open. Field workaround: plain fly-to or Hold to step out first.
+- Flight-data retention deletes every flight while free disk space is below 15 GB; a nearly full workstation disk removed all of 2026-12-03's SIM flight data.
