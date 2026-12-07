@@ -64,6 +64,21 @@ rebuilt vs up to date, and bytes synced. See the CLI README
 come from `scripts/build/cross_compile_arm64.sh` ("Building Micro XRCE-DDS
 Agent", "Relocating install metadata"); keep them when editing that script.
 
+To cross-build without deploying (for example while the Pi is away or
+flying), run:
+
+```bash
+iii deploy build [--parallel-workers N]
+```
+
+It is the same cross-build as `--build` (same script, image, CPU and memory
+caps, output and ccache, Micro XRCE-DDS agent and progress) and changes only
+the local `.cache/iii/arm64-cross`: no SSH, rsync, Pi contact, restart or
+vehicle gate. It reports the packages rebuilt and up to date and the time
+taken, or each failed package with its log; a later
+`iii deploy dev --host <pi> --build` finds the packages up to date and only
+synchronizes.
+
 Mission specifications, behaviour trees and registrations need no build:
 `iii deploy missions` regenerates and installs the mission catalog alone; see
 [the mission layer](mission-and-behavior-layer.md#51-installing-missions-on-the-pi-without-a-build).
