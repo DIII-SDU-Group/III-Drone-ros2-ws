@@ -213,7 +213,9 @@ def test_real_baseline_is_a_dual_rtk_gnss_aircraft():
     assert (parameters["GPS_1_CONFIG"], parameters["GPS_2_CONFIG"]) == (201, 202)
     assert (parameters["GPS_1_PROTOCOL"], parameters["GPS_2_PROTOCOL"]) == (1, 1)
     assert parameters["GPS_UBX_MODE"] == 1
-    assert parameters["SENS_GPS_MASK"] == 7
+    # No blending: the EKF takes GPS 1, whose antenna EKF2_GPS_POS describes
+    # (2026-12-07); GPS 2 only when GPS 1 times out.
+    assert parameters["SENS_GPS_MASK"] == 0 and parameters["SENS_GPS_PRIME"] == 0
     # GNSS position, altitude, velocity and dual-antenna heading; the
     # magnetometer is neither fused nor required (its consistency check would
     # only block arming, 2026-12-04).

@@ -22,8 +22,12 @@ so applying it after a lab session restores the outdoor estimator and
 failsafes. Its values other than the transport and `EKF2_GPS_CTRL` are the
 commissioned flight controller's own: the parameter snapshot of 2026-09-04,
 which the flight controller still held unchanged on 2026-10-07. The two
-receivers work as moving base and rover (`GPS_UBX_MODE 1`) and are blended for
-position. `EKF2_GPS_CTRL` is 15, set during assembly on 2026-10-09, so the
+receivers work as moving base and rover (`GPS_UBX_MODE 1`). Since 2026-12-07
+they are not blended (`SENS_GPS_MASK 0`): the EKF takes GPS 1
+(`SENS_GPS_PRIME 0`), and GPS 2 only when GPS 1 times out. PX4 has a single
+antenna position (`EKF2_GPS_POS_X/Y/Z`, from the centre of gravity, x forward,
+y right, z down), so it describes GPS 1's antenna; a blend would sit
+somewhere between the two antennas. `EKF2_GPS_CTRL` is 15, set during assembly on 2026-10-09, so the
 GNSS heading is fused as well; the commissioned value was 7, with the heading
 from the magnetometer alone. The outdoor review of the same day turned
 magnetometer fusion off (`EKF2_MAG_TYPE 5`, because of the field near

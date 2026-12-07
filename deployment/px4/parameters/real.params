@@ -74,9 +74,11 @@
 1	1	GPS_UBX_DYNMODEL	6	6
 1	1	GPS_YAW_OFFSET	0.0	9
 
-# Both receivers are blended (SENS_GPS_MASK 7: speed, horizontal and vertical
-# accuracy), with the first one preferred when blending is not possible.
-1	1	SENS_GPS_MASK	7	6
+# No blending (SENS_GPS_MASK 0, 2026-12-07): the EKF takes the primary receiver,
+# GPS 1 (SENS_GPS_PRIME 0), so its antenna is the one point EKF2_GPS_POS_X/Y/Z
+# describes (PX4 has no per-receiver antenna offset; a blend sits somewhere
+# between the antennas). GPS 2 takes over only when GPS 1 times out.
+1	1	SENS_GPS_MASK	0	6
 1	1	SENS_GPS_PRIME	0	6
 1	1	SENS_GPS_TAU	10.0	9
 
