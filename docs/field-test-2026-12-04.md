@@ -170,9 +170,12 @@ Record the decision and the values.
 
 The rebuild of December 2026 put new motors and propellers on, facing down
 (under the arms). That changes the rotor height, the centre of gravity and
-the inertia. The rate gains are still PX4's untuned defaults (roll and pitch
-rate P 0.15, I 0.2, D 0.003; yaw rate P 0.2, I 0.1). Do F0 once before the
-rest of the ladder.
+the inertia. The current rate and attitude gains were tuned on the old motors
+(on 12-04: roll rate P 0.31 / I 0.41, pitch rate P 0.18 / I 0.20, yaw rate
+P 0.17 / I 0.18; attitude P roll 3.0, pitch 5.2, yaw 5.6). The new motors make
+far more thrust per command (hover thrust 0.80 → about 0.45), which raises
+the loop gain, so the old gains may now oscillate: fly the first hover ready
+to take over, then autotune. Do F0 once before the rest of the ladder.
 
 On the ground, props off:
 
