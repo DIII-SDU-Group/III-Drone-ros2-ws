@@ -53,6 +53,27 @@ iii_automatic_update_units:
   - apt-daily.service
   - apt-daily-upgrade.service
   - unattended-upgrades.service
+# Fast convergent re-provisioning by default: package steps run only for what
+# the host lacks (roles/apt_baseline). `iii host provision --full` sets this to
+# refresh the package sources and indexes and check every package.
+iii_provision_full: false
+# Tools needed to add the package sources before anything else is installed.
+iii_apt_bootstrap_packages:
+  - ca-certificates
+  - curl
+  - software-properties-common
+# Installed by the official ros2-apt-source package.
+iii_ros_apt_sources_file: /etc/apt/sources.list.d/ros2.sources
+# Wi-Fi client tools; required while the run configures a Wi-Fi client.
+iii_wifi_packages:
+  - iw
+  - wpasupplicant
+iii_wifi_client_wanted: "{{ (iii_wifi_ssid | length) > 0 or iii_profile in iii_wifi_slot_profiles }}"
+# Everything provisioning installs, read once per run by roles/apt_baseline.
+iii_apt_required_packages: >-
+  {{ (iii_apt_bootstrap_packages + iii_host_packages + iii_ros_packages
+      + iii_hardware_packages + ['ros2-apt-source']
+      + (iii_wifi_packages if iii_wifi_client_wanted | bool else [])) | unique | list }}
 iii_hardware_packages:
   - udev
   - usbutils

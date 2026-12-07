@@ -64,7 +64,7 @@ def test_developer_filesystem_removes_immutable_release_surface() -> None:
     filesystem = _read("deployment/ansible/roles/filesystem/tasks/main.yml")
     assert "/home/iii/ws" in filesystem
     assert "/opt/iii" in filesystem
-    assert "state: absent" in filesystem
+    assert 'rm -rf -- "$path"' in filesystem
     assert "iii-deploy" not in filesystem
 
 

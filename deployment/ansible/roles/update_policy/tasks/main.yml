@@ -21,10 +21,16 @@
       APT::Periodic::Unattended-Upgrade "0";
       APT::Periodic::AutocleanInterval "0";
 
+# One round trip for every unit: "<unit> <is-enabled state>" per line.
 - name: Read the automatic update units
-  ansible.builtin.command:
-    argv: ["/usr/bin/systemctl", "is-enabled", "{{ item }}"]
-  loop: "{{ iii_automatic_update_units }}"
+  ansible.builtin.shell: |
+    for unit in $III_UNITS; do
+      printf '%s %s\n' "$unit" "$(systemctl is-enabled "$unit" 2>/dev/null || true)"
+    done
+  args:
+    executable: /bin/sh
+  environment:
+    III_UNITS: "{{ iii_automatic_update_units | join(' ') }}"
   register: iii_update_unit_states
   changed_when: false
   failed_when: false
@@ -34,15 +40,13 @@
 # cannot bring it back enabled.
 - name: Stop, disable and mask the automatic update units
   ansible.builtin.shell: |
-    systemctl stop {{ item.item | quote }} 2>/dev/null || true
-    systemctl disable {{ item.item | quote }} 2>/dev/null || true
-    systemctl mask {{ item.item | quote }}
-  loop: "{{ iii_update_unit_states.results | default([]) }}"
-  loop_control:
-    label: "{{ item.item }}"
+    systemctl stop {{ item | quote }} 2>/dev/null || true
+    systemctl disable {{ item | quote }} 2>/dev/null || true
+    systemctl mask {{ item | quote }}
+  loop: "{{ iii_automatic_update_units }}"
   when:
     - not ansible_check_mode
-    - item.stdout | trim != 'masked'
+    - (item ~ ' masked') not in (iii_update_unit_states.stdout_lines | default([]))
 
 - name: Create the needrestart configuration directory
   ansible.builtin.file:

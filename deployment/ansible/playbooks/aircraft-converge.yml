@@ -3,6 +3,9 @@
   hosts: all
   become: true
   gather_facts: true
+  # Only the facts the roles read: the distribution release (apt source), the
+  # date (deferred Wi-Fi switch unit name) and the virtualization type.
+  gather_subset: ['!all', 'min', 'virtual']
   vars_files:
     - ../vars/raspberry-pi-5-noble-arm64.yml
   roles:

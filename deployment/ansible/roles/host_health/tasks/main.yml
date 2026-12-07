@@ -33,10 +33,16 @@
   changed_when: false
   when: not ansible_check_mode
 
+# One round trip for every unit: "<unit> <is-enabled state>" per line.
 - name: Read the automatic update units
-  ansible.builtin.command:
-    argv: ["/usr/bin/systemctl", "is-enabled", "{{ item }}"]
-  loop: "{{ iii_automatic_update_units }}"
+  ansible.builtin.shell: |
+    for unit in $III_UNITS; do
+      printf '%s %s\n' "$unit" "$(systemctl is-enabled "$unit" 2>/dev/null || true)"
+    done
+  args:
+    executable: /bin/sh
+  environment:
+    III_UNITS: "{{ iii_automatic_update_units | join(' ') }}"
   register: iii_automatic_update_unit_states
   changed_when: false
   failed_when: false
@@ -44,8 +50,8 @@
 
 - name: Require no automatic package updates
   ansible.builtin.assert:
-    that: item.stdout | trim == 'masked'
-    fail_msg: "{{ item.item }} is {{ item.stdout | trim }}; automatic package updates must stay off (roles/update_policy)"
+    that: (item ~ ' masked') in iii_automatic_update_unit_states.stdout_lines
+    fail_msg: "{{ item }} is not masked; automatic package updates must stay off (roles/update_policy)"
     quiet: true
-  loop: "{{ iii_automatic_update_unit_states.results | default([]) }}"
+  loop: "{{ iii_automatic_update_units }}"
   when: not ansible_check_mode

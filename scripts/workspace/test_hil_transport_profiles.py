@@ -119,13 +119,14 @@ class HilTransportProfilesTests(unittest.TestCase):
         )
         by_name = {task["name"]: task for task in tasks}
         install = by_name["Install aircraft Fast DDS middleware overrides"]
-        legacy = by_name["Remove the superseded HIL-only middleware overrides"]
-        # Installed for every aircraft profile; the HIL-only file is retired.
+        legacy = by_name["Remove retired III units and overrides"]
+        # Installed for every aircraft profile; the HIL-only file is retired
+        # for every profile too (removal is skipped only in check mode).
         self.assertNotIn("when", install)
-        self.assertNotIn("when", legacy)
+        self.assertEqual(legacy["when"], "not ansible_check_mode")
         self.assertTrue(install["ansible.builtin.copy"]["dest"].endswith("/30-iii-fastdds.conf"))
-        self.assertTrue(legacy["ansible.builtin.file"]["path"].endswith("/30-hil-fastdds.conf"))
-        self.assertEqual(legacy["ansible.builtin.file"]["state"], "absent")
+        self.assertIn("'30-hil-fastdds.conf'", legacy["vars"]["iii_retired_control_plane_paths"])
+        self.assertIn('rm -f -- "$path"', legacy["ansible.builtin.shell"])
         values = yaml.safe_load(VARS.read_text())
         for domain in (values["iii_ros_domain_id"], "57"):
             content = jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(

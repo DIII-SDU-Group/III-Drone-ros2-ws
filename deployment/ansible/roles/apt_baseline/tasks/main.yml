@@ -1,25 +1,51 @@
 ---
+# Re-provisioning (for example a profile switch) repeats no package work that
+# is already done. One read-only probe reads the installed packages (dpkg) and
+# the configured package sources (apt); every apt step below runs only for
+# what that probe shows missing. A host with every package installed and both
+# package sources configured skips apt entirely: no index refresh, no GitHub
+# lookup, no install. `iii host provision --full` (iii_provision_full) runs
+# the package-source refresh, one apt update and the install check over every
+# package regardless. Installed packages are never upgraded (state: present),
+# with or without --full.
+
+- name: Read the package state
+  ansible.builtin.import_tasks: probe.yml
+
+- name: Report the package work of this run
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'Full run: refreshing the package sources and indexes and checking every package.'
+         if iii_provision_full | bool
+         else ('All ' ~ (iii_apt_required_packages | length) ~ ' packages are installed and the Ubuntu universe and ROS sources are configured; skipping apt (iii host provision --full refreshes them).')
+         if (iii_packages_missing | length) == 0 and iii_universe_enabled and iii_ros_source_present
+         else ('Package work needed. Missing packages: ' ~ (iii_packages_missing | join(' ') or 'none')
+               ~ '; universe ' ~ ('enabled' if iii_universe_enabled else 'missing')
+               ~ '; ROS source ' ~ ('present' if iii_ros_source_present else 'missing') ~ '.') }}
+
 - name: Install the package-source bootstrap tools
   ansible.builtin.apt:
-    name:
-      - ca-certificates
-      - curl
-      - software-properties-common
+    name: "{{ iii_apt_bootstrap_packages }}"
     state: present
     update_cache: true
+    cache_valid_time: 3600
   environment:
     DEBIAN_FRONTEND: noninteractive
   when:
     - not (iii_offline | default(false) | bool)
     - not ansible_check_mode
+    - iii_apt_bootstrap_packages | intersect(iii_packages_missing) | length > 0
 
+# --no-update: the single index refresh below covers the new component.
 - name: Enable the ordinary Ubuntu Universe repository
   ansible.builtin.command:
-    cmd: add-apt-repository --yes universe
-  changed_when: false
+    cmd: add-apt-repository --yes --no-update universe
+  register: iii_universe_added
+  changed_when: not iii_universe_enabled
   when:
     - not (iii_offline | default(false) | bool)
     - not ansible_check_mode
+    - iii_provision_full | bool or not iii_universe_enabled
 
 - name: Read the current official ROS package-source release
   ansible.builtin.uri:
@@ -30,6 +56,7 @@
   when:
     - not (iii_offline | default(false) | bool)
     - not ansible_check_mode
+    - iii_provision_full | bool or not iii_ros_source_present
 
 - name: Install the official ROS package-source configuration
   ansible.builtin.apt:
@@ -37,17 +64,29 @@
     state: present
   environment:
     DEBIAN_FRONTEND: noninteractive
+  register: iii_ros_source_installed
   when:
     - not (iii_offline | default(false) | bool)
     - not ansible_check_mode
+    - iii_provision_full | bool or not iii_ros_source_present
 
+# Always fresh on --full or after a source change; otherwise an index younger
+# than an hour (for example from the bootstrap step) is reused.
 - name: Refresh Ubuntu and ROS package indexes
   ansible.builtin.apt:
     update_cache: true
-    cache_valid_time: 0
+    cache_valid_time: >-
+      {{ 0 if (iii_provision_full | bool
+               or iii_universe_added is changed
+               or iii_ros_source_installed is changed) else 3600 }}
   when:
     - not (iii_offline | default(false) | bool)
     - not ansible_check_mode
+    - >-
+      iii_provision_full | bool
+      or (iii_packages_missing | length) > 0
+      or not iii_universe_enabled
+      or not iii_ros_source_present
 
 - name: Install developer host and ROS packages
   ansible.builtin.apt:
@@ -57,3 +96,6 @@
     update_cache: false
   environment:
     DEBIAN_FRONTEND: noninteractive
+  when: >-
+    iii_provision_full | bool
+    or (iii_host_packages + iii_ros_packages) | intersect(iii_packages_missing) | length > 0

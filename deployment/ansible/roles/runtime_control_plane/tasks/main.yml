@@ -56,13 +56,6 @@
   register: iii_control_plane_units
   notify: Reload systemd for III control plane
 
-- name: Remove obsolete split-host Cyclone DDS overrides
-  ansible.builtin.file:
-    path: "/etc/systemd/system/{{ item.0 }}.service.d/{{ item.1 }}"
-    state: absent
-  loop: "{{ ['iii-system-daemon', 'iii-runtime-api'] | product(['20-hil-split-domain.conf', '21-hil-cyclone-peer.conf']) | list }}"
-  notify: Reload systemd for III control plane
-
 - name: Create aircraft middleware override directories
   ansible.builtin.file:
     path: "/etc/systemd/system/{{ item }}.service.d"
@@ -95,55 +88,74 @@
     - iii-runtime-api
   notify: Reload systemd for III control plane
 
-- name: Remove the shared-memory trial override
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: absent
-  loop:
-    - /etc/systemd/system/iii-system-daemon.service.d/40-shm-trial.conf
-    - /etc/systemd/system/iii-runtime-api.service.d/40-shm-trial.conf
-    - /etc/iii/shm-trial.env
-  notify: Reload systemd for III control plane
-
-- name: Remove the superseded HIL-only middleware overrides
-  ansible.builtin.file:
-    path: "/etc/systemd/system/{{ item }}.service.d/30-hil-fastdds.conf"
-    state: absent
-  loop:
-    - iii-system-daemon
-    - iii-runtime-api
-  notify: Reload systemd for III control plane
-
-- name: Remove receiver and security-gate units
-  ansible.builtin.file:
-    path: "/etc/systemd/system/{{ item }}"
-    state: absent
-  loop:
-    - iii-deployment-receiver.service
-    - iii-deployment-receiver-candidate.service
-    - iii-deployment-receiver-reconcile.service
-    - iii-receiver-bootstrap-apply.service
-    - iii-receiver-bootstrap-apply.timer
-    - iii-receiver-bootstrap-prepare.service
-    - iii-receiver-bootstrap-reconcile.service
-    - iii-host-maintenance@.service
-    - iii-network-apply@.service
-    - iii-network-revert@.service
-    - iii-network-revert@.timer
-    - iii-network-timeout@.service
-  notify: Reload systemd for III control plane
-
+# Stopped and disabled only while still enabled or running; a unit that does
+# not exist is left alone. Before the unit files go, so that disable still
+# finds them.
 - name: Disable no-longer-used receiver and firewall services
-  ansible.builtin.systemd_service:
-    name: "{{ item }}"
-    state: stopped
-    enabled: false
-  loop:
-    - iii-deployment-receiver.service
-    - iii-log-maintenance.timer
-    - nftables.service
-  failed_when: false
+  ansible.builtin.shell: |
+    for unit in iii-deployment-receiver.service iii-log-maintenance.timer nftables.service; do
+      state=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+      case "$state" in
+        enabled|enabled-runtime|linked|linked-runtime|alias)
+          systemctl disable "$unit" >/dev/null 2>&1 && printf 'disabled %s\n' "$unit" ;;
+      esac
+      if systemctl is-active --quiet "$unit"; then
+        systemctl stop "$unit" && printf 'stopped %s\n' "$unit"
+      fi
+    done
+    exit 0
+  args:
+    executable: /bin/sh
+  register: iii_retired_services
+  changed_when: iii_retired_services.stdout | length > 0
   when: not ansible_check_mode
+
+# Files of retired designs (split-host Cyclone DDS overrides, the shared-memory
+# trial, the HIL-only middleware overrides, the release receiver and its
+# security gates) go in one round trip; each path that existed is printed and
+# counts as a change.
+- name: Remove retired III units and overrides
+  ansible.builtin.shell: |
+    for path in $III_RETIRED_PATHS; do
+      if [ -e "$path" ] || [ -L "$path" ]; then
+        rm -f -- "$path" && printf '%s\n' "$path"
+      fi
+    done
+    # Enablement links left behind by a unit file removed while enabled.
+    for unit in $III_RETIRED_UNITS; do
+      for link in /etc/systemd/system/*.wants/"$unit" /etc/systemd/system/*.requires/"$unit"; do
+        if [ -L "$link" ]; then rm -f -- "$link" && printf '%s\n' "$link"; fi
+      done
+    done
+  args:
+    executable: /bin/sh
+  environment:
+    III_RETIRED_PATHS: "{{ iii_retired_control_plane_paths | join(' ') }}"
+    III_RETIRED_UNITS: "{{ iii_retired_control_plane_units | join(' ') }}"
+  vars:
+    iii_retired_control_plane_paths: >-
+      {{ (['iii-system-daemon', 'iii-runtime-api']
+          | product(['20-hil-split-domain.conf', '21-hil-cyclone-peer.conf', '40-shm-trial.conf', '30-hil-fastdds.conf'])
+          | map('join', '.service.d/') | map('regex_replace', '^', '/etc/systemd/system/') | list)
+         + ['/etc/iii/shm-trial.env']
+         + (iii_retired_control_plane_units | map('regex_replace', '^', '/etc/systemd/system/') | list) }}
+    iii_retired_control_plane_units:
+      - iii-deployment-receiver.service
+      - iii-deployment-receiver-candidate.service
+      - iii-deployment-receiver-reconcile.service
+      - iii-receiver-bootstrap-apply.service
+      - iii-receiver-bootstrap-apply.timer
+      - iii-receiver-bootstrap-prepare.service
+      - iii-receiver-bootstrap-reconcile.service
+      - iii-host-maintenance@.service
+      - iii-network-apply@.service
+      - iii-network-revert@.service
+      - iii-network-revert@.timer
+      - iii-network-timeout@.service
+  register: iii_retired_control_plane_files
+  changed_when: iii_retired_control_plane_files.stdout | length > 0
+  when: not ansible_check_mode
+  notify: Reload systemd for III control plane
 
 - name: Enable direct workspace runtime units
   ansible.builtin.systemd_service:

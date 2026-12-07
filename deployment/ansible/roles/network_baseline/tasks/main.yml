@@ -56,17 +56,22 @@
   no_log: true
   when: (iii_wifi_ssid | length) > 0
 
+# Skipped when roles/apt_baseline proved them installed (it refreshes the
+# indexes when they are missing); runs when that role did not run or on --full.
 - name: Install the Wi-Fi client tools
   ansible.builtin.apt:
-    name:
-      - iw
-      - wpasupplicant
+    name: "{{ iii_wifi_packages }}"
     state: present
     install_recommends: false
     update_cache: false
   environment:
     DEBIAN_FRONTEND: noninteractive
-  when: (iii_wifi_ssid | length) > 0 or iii_profile in iii_wifi_slot_profiles
+  when:
+    - iii_wifi_client_wanted | bool
+    - >-
+      iii_provision_full | bool
+      or iii_packages_missing is not defined
+      or iii_wifi_packages | intersect(iii_packages_missing) | length > 0
 
 - name: Create the Wi-Fi slot directory
   ansible.builtin.file:

@@ -97,6 +97,44 @@ code changed. Afterwards bring the flight controller to the same profile with
 `iii px4 param-baseline --profile <profile>`
 (see [PX4 parameter baselines](px4-parameter-baselines.md)).
 
+## Fast re-provisioning and `--full`
+
+A run on a provisioned Pi, such as a profile switch, does only what changes.
+`roles/apt_baseline` first reads, without changing anything, the installed
+packages (`dpkg-query`) and the configured package sources (`apt-get
+indextargets` and `/etc/apt/sources.list.d/ros2.sources`). It then:
+
+- skips all package work when every package is installed and both the Ubuntu
+  universe component (in every Ubuntu suite) and the official ROS source are
+  configured: no `apt update`, no GitHub lookup of the ROS source release, no
+  install step. The run prints which case applies;
+- otherwise does only the missing part: adds universe or the ROS source when
+  absent, refreshes the indexes once (always after a source change, else when
+  older than an hour) and installs the missing packages.
+
+Installed packages are never upgraded, with or without `--full`. Retired files
+and units are removed, and the automatic update units read, in one SSH round
+trip each, and facts are gathered once with only the subsets the roles read.
+
+Everything that depends on the profile still converges on every run: the
+Wi-Fi slot and the deferred Wi-Fi switch, the PX4 link endpoint in
+`/etc/iii/runtime.env` (the PX4 link restarts only when that file or its unit
+changed), the ROS domain overrides, the daemon and Runtime API restart, host
+health, and this computer's GUI pin.
+
+```bash
+iii host provision --host <pi> --profile opti_track --full
+```
+
+`--full` runs every package step regardless: it enables universe again,
+reinstalls the newest official ROS source package (for example after a ROS
+signing-key rotation), refreshes the indexes and checks every package. Use it
+when `apt` on the Pi reports a stale or broken source; a first provision of a
+freshly flashed Pi does all of this without the option. The run summary names
+the slowest tasks.
+
+## Wi-Fi client per profile
+
 `real` and `opti_track` require a Wi-Fi client, and each keeps its own on the
 Pi. Give the network once:
 
