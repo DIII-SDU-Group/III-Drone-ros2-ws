@@ -32,6 +32,7 @@ def _run(
         'printf \'%s\\n\' "$*" >> "$FAKE_DOCKER_LOG"\n'
         # The environment Compose interpolates the files with.
         'printf \'%s\\n\' "${III_GC_ENV_FILE:-}" >> "$FAKE_DOCKER_LOG.env"\n'
+        'printf \'%s\\n\' "${III_GC_IMAGE_TAG:-}" >> "$FAKE_DOCKER_LOG.tag"\n'
         'case "$*" in\n'
         "  *'ps -a --filter label=com.docker.compose.project='* ) printf '%s' \"$FAKE_COMPOSE_IDS\" ;;\n"
         '  *\'inspect --format \'* ) [[ "${FAKE_FOREIGN_PROJECT:-0}" == 1 ]] && echo /another/checkout/docker-compose.prod.yml || echo "$FAKE_COMPOSE_FILE" ;;\n'
@@ -93,6 +94,30 @@ def test_compose_gets_the_pin_file_path_for_the_proxys_mismatch_message(tmp_path
     seen = (tmp_path / "docker.jsonl.env").read_text(encoding="utf-8").splitlines()
     assert any(" up -d --build" in f" {command} " for command in result.docker_commands)
     assert seen and set(seen) == {str(tmp_path / ".config/iii-ground-control.env")}
+
+
+def test_an_installed_launcher_starts_compose_with_the_installs_image_tag(tmp_path):
+    install_root = tmp_path / "install"
+    script_path = install_root / "workspace/scripts/workspace/iii_ground_control.sh"
+    script_path.parent.mkdir(parents=True)
+    script_path.write_bytes(SCRIPT.read_bytes())
+    script_path.chmod(0o755)
+    (install_root / "install.json").write_text(
+        json.dumps({"checkout": {"checkout": str(ROOT)}, "profile": "deploy", "gui_image_tag": "deploy"}),
+        encoding="utf-8",
+    )
+    result = _run(tmp_path, compose_ids="", running_services="", curl_body="#!/bin/bash\nexit 0\n",
+                  script_path=script_path)
+    tags = (tmp_path / "docker.jsonl.tag").read_text(encoding="utf-8").splitlines()
+    assert any(" up -d --build" in f" {command} " for command in result.docker_commands)
+    assert tags and set(tags) == {"deploy"}
+
+
+def test_a_source_checkout_launcher_keeps_the_compose_default_tag(tmp_path):
+    result = _run(tmp_path, compose_ids="", running_services="", curl_body="#!/bin/bash\nexit 0\n")
+    tags = (tmp_path / "docker.jsonl.tag").read_text(encoding="utf-8").splitlines()
+    assert any(" up -d --build" in f" {command} " for command in result.docker_commands)
+    assert tags and set(tags) == {os.environ.get("III_GC_IMAGE_TAG", "")}
 
 
 def test_start_does_not_accept_healthy_foreign_ports_without_owned_containers(tmp_path):

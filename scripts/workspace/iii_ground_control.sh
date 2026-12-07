@@ -11,6 +11,19 @@ if [[ -f "$ENV_FILE" ]]; then
   source "$ENV_FILE"
   set +a
 fi
+# The GUI image tag: an installed launcher runs the images its install built
+# (install.json "gui_image_tag", written by scripts/install_gc.py with the
+# launcher itself), whatever the environment says; a launcher in a source
+# checkout keeps the Compose default ("workspace").
+installed_image_tag() {
+  local install_json="$WORKSPACE_DIR/../install.json"
+  [[ -f "$install_json" ]] || return 0
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("gui_image_tag") or "")' "$install_json" 2>/dev/null || true
+}
+INSTALLED_IMAGE_TAG="$(installed_image_tag)"
+if [[ -n "$INSTALLED_IMAGE_TAG" ]]; then
+  export III_GC_IMAGE_TAG="$INSTALLED_IMAGE_TAG"
+fi
 # Compose passes the pin file's path to the GC proxy, which names it in
 # identity-mismatch messages.
 export III_GC_ENV_FILE="$ENV_FILE"
@@ -199,6 +212,7 @@ start_unlocked() {
     echo "Would start production ground control with project $PROJECT_NAME"
     echo "Compose file: $COMPOSE_FILE"
     echo "Environment file: $ENV_FILE"
+    echo "Image tag: ${III_GC_IMAGE_TAG:-workspace}"
     echo "Logs: $LOG_DIR"
     return
   fi

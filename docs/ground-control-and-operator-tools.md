@@ -20,6 +20,13 @@ iii host inspect --host iii.local
 iii px4 inspect --host iii.local
 ```
 
+The install builds the GUI images tagged with its profile (`:deploy`, `:dev`)
+and records that tag in its `install.json` (`gui_image_tag`); the installed
+launcher (`iii gc start|restart`) always starts Compose with that tag, so the
+GUI runs what the last install built after the next `iii gc restart`. Only a
+launcher run straight from a source checkout uses the Compose default
+`:workspace`.
+
 For a fresh Pi, run `iii host provision --host iii.local` after it has network
 access and a normal `iii` login. Use QGroundControl directly for PX4 firmware
 and calibration work. The CLI's PX4 commands inspect the Pi's link to PX4

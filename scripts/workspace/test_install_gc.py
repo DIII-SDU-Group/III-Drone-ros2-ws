@@ -1246,3 +1246,30 @@ def test_compose_config_fingerprint_ignores_the_staging_path(monkeypatch, tmp_pa
 
     assert first == second
     assert first[1] == ["proxy:dev"]
+
+
+@pytest.mark.parametrize("profile", ["dev", "deploy"])
+def test_the_installed_launcher_runs_the_images_the_install_built(rerun, profile):
+    """One source for the GUI image tag: install.json's gui_image_tag."""
+    rerun.run(profile)
+    metadata = json.loads((rerun.install_root / "install.json").read_text())
+    tag = metadata["gui_image_tag"]
+    assert tag == install_gc.gui_image_tag(profile)
+    builds = [env["III_GC_IMAGE_TAG"] for command, env in rerun.docker.commands
+              if command[:2] == ["docker", "compose"] and env]
+    assert builds and set(builds) == {tag}
+    assert set(metadata["steps"]["gui-images"]["images"]) == {f"{name}:{tag}" for name in GUI_IMAGES}
+
+    # The installed launcher (the real script in the snapshot) starts Compose
+    # with that tag, even when the environment or the env file says another.
+    launcher = rerun.install_root / "workspace/scripts/workspace/iii_ground_control.sh"
+    launcher.write_bytes((SCRIPT.parent / "workspace/iii_ground_control.sh").read_bytes())
+    launcher.chmod(0o755)
+    env_file = rerun.install_root / "gc.env"
+    env_file.write_text("III_GC_IMAGE_TAG=workspace\n")
+    environment = {**os.environ, "III_GC_ENV_FILE": str(env_file), "III_GC_IMAGE_TAG": "stale",
+                   "III_GC_LOG_DIR": str(rerun.install_root / "logs")}
+    result = subprocess.run([str(launcher), "start", "--dry-run"], env=environment, text=True,
+                            capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert f"Image tag: {tag}" in result.stdout.splitlines()

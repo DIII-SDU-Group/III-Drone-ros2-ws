@@ -579,6 +579,17 @@ def _build_cross_builder(inputs_hash: str, *, register_emulation: bool) -> None:
         )
 
 
+def gui_image_tag(profile: str) -> str:
+    """The tag of the GUI images an install builds (``III_GC_IMAGE_TAG``).
+
+    The only source of the tag: install.json records it as ``gui_image_tag``
+    and the installed launcher (iii_ground_control.sh, ``iii gc``) starts
+    Compose with it, so a restart runs the images the last install built.
+    """
+
+    return profile
+
+
 def _compose_command(stage_workspace: Path, profile: str) -> tuple[list[str], dict[str, str]]:
     compose_file = stage_workspace / "src/III-Drone-GC/docker-compose.prod.yml"
     base = [
@@ -589,7 +600,7 @@ def _compose_command(stage_workspace: Path, profile: str) -> tuple[list[str], di
         "-f",
         str(compose_file),
     ]
-    return base, {**os.environ, "III_GC_IMAGE_TAG": profile}
+    return base, {**os.environ, "III_GC_IMAGE_TAG": gui_image_tag(profile)}
 
 
 def _compose_config(stage_workspace: Path, profile: str) -> tuple[str, list[str]]:
@@ -1156,6 +1167,8 @@ def install(
         install_metadata = {
             "schema": "iii.gc-install/v1",
             "profile": profile,
+            # The launcher starts Compose with this tag (no other source).
+            "gui_image_tag": gui_image_tag(profile),
             "installed_at": datetime.now(timezone.utc).isoformat(),
             "checkout": source_identity,
             "qgroundcontrol": pin,
