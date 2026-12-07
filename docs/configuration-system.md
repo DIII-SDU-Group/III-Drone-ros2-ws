@@ -98,9 +98,11 @@ GUI Configuration page. It sends the runtime API's read-only
 `configuration.snapshot.download` command, which returns the snapshot YAML after
 the runtime has checked its content SHA-256, and saves the file under the
 snapshot's file name. Retrieval never loads the set or changes the
-active/default selector. A downloaded set becomes a tracked default only through
-a reviewed change to `config/parameter_sets/{real,sim}/tracked/default.yaml`
-and its contract hashes (see section 3).
+active/default selector. `iii config snapshot pull` downloads the same way from
+a ground computer. A downloaded set becomes a tracked default only through a
+reviewed change to `config/parameter_sets/{real,sim}/tracked/default.yaml` and
+its contract hashes; `iii config adopt --from file:<path>` makes that change
+(section 7.2).
 
 Named snapshots are not generic cache. Deployment, restart, reconciliation, and
 runtime-snapshot cleanup do not prune them, and no operator command deletes
@@ -148,6 +150,102 @@ left out: it arrives with `iii deploy dev --build`. On the runtime host itself
 
 `iii deploy dev --parameters defaults` runs the same synchronization for the
 Pi's provisioned profile after the restart; `--parameters keep` is the default.
+
+### 7.2 Inspecting The Pi And Adopting Its Values (`iii config`)
+
+`iii config sync` moves values from the tracked default to the Pi. The other
+direction, and everything that only looks, has its own commands. They run on
+the ground computer (or on the runtime host itself) and read the runtime host
+through its Runtime API, routed like `iii flight-data`: `--host <pi>`, else the
+selected `--runtime-target`, else the local Runtime API. `--profile` defaults
+to the runtime target, else the profile the runtime host runs. Every command
+takes `--json` and returns the usual result envelope.
+
+| Command | What it shows or does | Writes |
+| --- | --- | --- |
+| `iii config status [--profile P]` | active and default set, number of snapshots, how many values differ from the tracked default, boot-only changes pending a restart, the last applied change (journal), and which tracked default the profile draws from (`profiles.json`: `real`/`opti_track` -> `real`, `sim`/`hil` -> `sim`) | nothing |
+| `iii config diff [--profile P] [--against tracked\|snapshot:<id>\|file:<path>\|profile:<other>] [--parameter GLOB ...] [--node GLOB ...]` | name, value on the runtime host, the value it is compared with, when it last changed (journal) and whether it is boot-only. `tracked` (the default) is this checkout's tracked default, as `iii config sync` compares | nothing |
+| `iii config get <name\|glob> ... [--profile P]` | values on the runtime host beside the tracked default | nothing |
+| `iii config history [--profile P] [--parameter GLOB]` | the committed changes of the current tuning session: old and new value, time, origin (`operator_id`) and revision | nothing |
+| `iii config snapshot list [--profile P]` | the profile's parameter sets, active and default marked | nothing |
+| `iii config snapshot pull [<id> ...\|--all] [--profile P] [--dest DIR]` | copies sets here, by default to `config-snapshots/<profile>/` (ignored by Git), keeping their reference path (`snapshots/<name>.yaml`) | new local files only: an identical file is skipped, a different one is never replaced |
+| `iii config adopt [--profile P] [--from live\|snapshot:<id>\|file:<path>] [--parameter GLOB ...] [--node GLOB ...] [--dry-run]` | takes values into this checkout's tracked default | the tracked default and the package manifest of this checkout only |
+
+`--parameter` globs match the full name (`*` also matches `/`); `--node` globs
+match the parameter's namespace (its name without the last component, for
+example `/opti_track/pose_relay`). Given both, a parameter matching either is
+selected.
+
+Where the values come from: for the profile the configuration server runs,
+the server itself (live values; a boot-only value set but not yet booted counts
+with its pending value). For any other profile, or while the system is
+stopped, the profile's active living set on the runtime host's disk, through
+the read-only `GET /cli/configuration/living-set` (contract
+`ConfigurationLivingSet`); the output says so. Pending boot-only values and the
+journal exist only for the profile the server runs. Snapshots are downloaded
+through the server's read-only download (`GET
+/configuration/snapshots/{id}/download`) or, for another profile, the
+living-set route; both carry the content's SHA-256, which the CLI checks.
+
+#### Adopting values into the tracked default
+
+The concrete case is the OptiTrack body-alignment calibration, which the
+calibration writes into the `opti_track` living set on the Pi while the
+tracked default holds 0.0:
+
+```bash
+iii config adopt --profile opti_track --host iii.local \
+  --parameter '/opti_track/pose_relay/body_alignment_*' --dry-run
+iii config adopt --profile opti_track --host iii.local \
+  --parameter '/opti_track/pose_relay/body_alignment_*' \
+  --operation-id <id from the dry-run> --confirm --non-interactive
+```
+
+1. The source values are read: the Pi's live set (`--from live`, the default),
+   a set on the Pi (`snapshot:<id>`) or a pulled file (`file:<path>`).
+2. They are compared with the tracked default the profile draws from, limited
+   by `--parameter`/`--node` (none: every differing value).
+3. The difference is shown and the plan retained (`--dry-run`, then
+   `--operation-id ... --confirm --non-interactive`, or answer the prompt).
+   The plan pins the values read and the SHA-256 of the tracked default and the
+   package manifest; a confirmation is refused when any of them changed.
+4. The values are written in place into
+   `src/III-Drone-Configuration/config/parameter_sets/<family>/tracked/default.yaml`:
+   only the values change; comments, order, block or flow lists and the way
+   other numbers are written stay. Refused: parameters missing from the
+   tracked default or the parameter manifest, read-only entries, and values
+   outside the manifest's type, options, `min` or `max`. `constant: true`
+   entries are boot-only parameters (the calibration's are) and are adopted.
+5. The package manifest (`config/configuration_contract/package-manifest.json`)
+   is regenerated exactly as the package authenticates it: the tracked
+   default's SHA-256 in `artifacts` and `tracked_sets`, then `manifest_id` as
+   the SHA-256 of the canonical JSON of the manifest without it. The checkout's
+   own `iii_drone_configuration` then checks the result as an installation
+   does: `load_installed_contract` on the CMake-captured layout and every
+   profile's tracked default against the schema. Nothing is written unless the
+   candidate passes; the written files are checked again.
+6. The family's tracked default is shared: `opti_track` adopts for `real` too,
+   `hil` for `sim`. The output names the other profile. When that profile's
+   living set on the Pi holds a parameter with another value than the one
+   adopted, the parameter is adopted only when `--parameter` names it (a glob
+   is enough); the other profile's living value stays until it is
+   synchronized. When the other profile's values cannot be read, that is noted.
+7. Nothing is written to the Pi and nothing is committed. The result's `Next:`
+   lists `git -C src/III-Drone-Configuration diff`, the Configuration tests
+   (`colcon test --packages-select iii_drone_configuration`; some tests pin
+   tracked default values), the commit, the gitlink bump and lock
+   (`./scripts/git/update_submodule_lock.sh`), and later `iii deploy dev
+   --build` and `iii config sync --profile <other> --mode defaults` for the
+   profile that shares the default (the profile adopted from already has the
+   values).
+
+Success evidence is the result `III_CONFIG_ADOPTED`, whose
+`payload.contract_check.manifest_id` equals the new `manifest_id` in the
+package manifest, and the review diff, which shows only the adopted value lines
+and three hash lines. Every refusal (`rejected`) changes no file; run the
+dry-run again after fixing its cause. `adopt` needs no disarmed or landed
+state, since it only reads the Pi, and it refuses to run on the Pi, whose
+checkout deployments overwrite.
 
 ## 8. Validation Semantics
 

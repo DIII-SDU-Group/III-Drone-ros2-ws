@@ -50,3 +50,6 @@ docs/references/OptiTrack_setup.pdf
 
 # Flight data (PX4 logs, rosbags) pulled to the workspace: flight-data/ keeps
 # its own .gitignore that ignores everything else in it.
+
+# Parameter sets pulled from a runtime host (iii config snapshot pull).
+config-snapshots/
