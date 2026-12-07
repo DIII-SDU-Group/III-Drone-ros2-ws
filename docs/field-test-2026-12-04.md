@@ -166,6 +166,67 @@ Record the decision and the values.
 - The pilot may take over at any time; that ends the flight's test, not the
   day.
 
+### F0. After the motor rebuild: geometry, motors and autotune
+
+The rebuild of December 2026 put new motors and propellers on, facing down
+(under the arms). That changes the rotor height, the centre of gravity and
+the inertia. The rate gains are still PX4's untuned defaults (roll and pitch
+rate P 0.15, I 0.2, D 0.003; yaw rate P 0.2, I 0.1). Do F0 once before the
+rest of the ladder.
+
+On the ground, props off:
+
+- [ ] Find the new centre of gravity (for example by hanging the aircraft from
+      two points, or balancing it along both axes).
+- [ ] Measure from the centre of gravity, in metres, x forward, y right,
+      z down (above the CG is negative): the flight controller's IMU, the
+      primary GNSS antenna, and the rotors' height. In QGroundControl, set
+      `EKF2_IMU_POS_X/Y/Z`, `EKF2_GPS_POS_X/Y/Z` and `CA_ROTOR0..3_PZ`
+      (positive: the rotors sit below the CG). Leave `CA_ROTOR0..3_AX/AY/AZ`
+      at 0, 0, −1: the thrust still points up. For `opti_track`, set
+      `EKF2_EV_POS_X/Y/Z` too, if the rigid body's origin is not the CG.
+- [ ] Spin direction seen from above: M1 (front right) and M2 (rear left) turn
+      counter-clockwise, M3 (front left) and M4 (rear right) clockwise, with
+      the matching pusher propellers. A motor mounted upside down turns the
+      other way on the same wiring, so set the direction on the ESC (or swap
+      two motor wires). It must match `CA_ROTOR0..3_KM` (+0.05 for M1 and M2,
+      −0.05 for M3 and M4), or yaw is inverted.
+- [ ] QGroundControl's actuator test, watched from above: MAIN1 spins M4,
+      MAIN2 M2, MAIN3 M1, MAIN4 M3, each in its direction. Calibrate the ESCs
+      to 1100–1980 µs if the new ESCs need it.
+- [ ] Reboot the flight controller.
+
+In the air:
+
+- [ ] Short manual hover in Position at 2 m or more (about 30 s), land.
+      `iii flight-data pull --latest`, or pull the PX4 log by its time when
+      III was not booted. Check motor balance, saturation, vibration and
+      `hover_thrust_estimate` before going on, and set `MPC_THR_HOVER` to the
+      estimate.
+- [ ] Autotune, on a calm day, at a few metres with space all around:
+      `MC_AT_EN` 1, Position mode, start it from QGroundControl (Vehicle Setup →
+      PID Tuning → Autotune) or the transmitter switch it is mapped to. It
+      excites roll, pitch and yaw in turn. The pilot stays on the sticks and
+      takes over on anything unexpected. Accept the proposed gains after
+      landing.
+- [ ] Verification hover with gentle stick inputs on each axis: no
+      oscillation, no lasting motor saturation. Pull the log and compare.
+
+Then take the result into the baselines (it only reads the flight controller):
+
+```bash
+iii px4 param-baseline --profile real --adopt --add EKF2_IMU_POS_X --add EKF2_IMU_POS_Y --add EKF2_IMU_POS_Z --add EKF2_GPS_POS_X --add EKF2_GPS_POS_Y --add EKF2_GPS_POS_Z --add CA_ROTOR0_PZ --add CA_ROTOR1_PZ --add CA_ROTOR2_PZ --add CA_ROTOR3_PZ --add MC_ROLLRATE_P --add MC_ROLLRATE_I --add MC_ROLLRATE_D --add MC_ROLLRATE_K --add MC_PITCHRATE_P --add MC_PITCHRATE_I --add MC_PITCHRATE_D --add MC_PITCHRATE_K --add MC_YAWRATE_P --add MC_YAWRATE_I --add MC_YAWRATE_K --add MC_ROLL_P --add MC_PITCH_P --add MC_YAW_P --snapshot --dry-run
+```
+
+`--add` affects only the named profile: run it for `opti_track` as well (with
+`EKF2_EV_POS_*` instead of the GNSS antenna). Review `git diff
+deployment/px4`, run `scripts/workspace/test_px4_baselines.py`, commit, and
+`iii deploy dev` so the Pi checks the flight controller against the new
+baseline.
+
+Pass: the actuator test matches, the autotune completes on all three axes, and
+the verification hover is steady with the motors balanced.
+
 ### F1. Manual shake-down (to-do C7)
 
 Pilot, Position mode; the stack only records. The aim is to see whether the
@@ -179,9 +240,9 @@ glitches seen in the OptiTrack cage came from wall or ground effect there.
 - [ ] Land, disarm.
 
 Pass: no lasting motor saturation, a steady heading, hover thrust close to
-0.80, and a pull report that ends OK. Afterwards, compare the logs against the
+`MPC_THR_HOVER` (set in F0), and a pull report that ends OK. Afterwards, compare the logs against the
 lab flights: motor-pair balance and saturation, yaw torque, vibration, hover
-thrust (`hover_thrust_estimate` against 0.80) and tracking errors. Fix any
+thrust (`hover_thrust_estimate` against `MPC_THR_HOVER`) and tracking errors. Fix any
 mechanical issue and fly F1 again until the logs are clean.
 
 ### F2. GUI custom operations
