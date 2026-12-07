@@ -43,6 +43,14 @@ The parameter set after assembly, with the motor outputs, the RC transmitter
 and the `real` baseline's values, is tracked the same way in
 [`deployment/px4/snapshots/assembly-2026-10-09.params`](../deployment/px4/snapshots/assembly-2026-10-09.params).
 
+Later snapshots are written by `iii px4 param-baseline --adopt --snapshot`
+(see [Adopting the flight controller's values](#adopting-the-flight-controllers-values))
+as `deployment/px4/snapshots/<profile>-<YYYY-MM-DD>.params`, with `-2`, `-3`,
+... when that name exists: every parameter the flight controller holds, sorted
+by name, in the same format and with the same kind of header. Like the two
+above they are references: nothing applies them and nothing checks the flight
+controller against them.
+
 Both aircraft baselines also hold the configuration that is the same indoors
 and outdoors: the airframe and rotor geometry, the motor outputs and their PWM
 range, the RC stick, kill-switch and flight-mode mapping with
@@ -60,10 +68,12 @@ commissioned 45 and 35 on 2026-12-03 for the hover thrust of 0.80).
 Deliberately outside every baseline: sensor and RC calibration, tuning and the
 geofence. Both baselines hold the airframe's measured `MPC_THR_HOVER` (0.80,
 from the steady hovers of 2026-12-01 to 2026-12-03), and `opti_track` holds the measured
-`EKF2_EV_DELAY` (15 ms); after a payload or battery change, re-measure and
-update both baselines and QGroundControl. A parameter in a
+`EKF2_EV_DELAY` (15 ms); after a payload, battery or motor change, re-measure,
+set the value on the flight controller (QGroundControl) and adopt it into the
+baselines (`iii px4 param-baseline --adopt`, which updates both). A parameter in a
 baseline is held to its exact value at boot, so a baseline holds configuration,
-not values tuned in the field. To track more parameters, add rows to the file.
+not values tuned in the field. To track more parameters, adopt them from the
+flight controller with `--adopt --add NAME`, or add rows to the file.
 
 `UXRCE_DDS_DOM_ID` is held to the stack ROS domain provisioned on the Pi
 (`ROS_DOMAIN_ID` in `/etc/iii/runtime.env`), not to the value in the file.
@@ -102,6 +112,75 @@ It reaches the flight controller in one of two ways:
 
 With neither path the command fails and names both reasons. `iii deploy dev`
 and `iii host provision` never write PX4 parameters.
+
+## Adopting the flight controller's values
+
+When the flight controller is changed on purpose, for example new motors with
+a new hover thrust, PWM range and ESC settings set and checked in
+QGroundControl, its values become the baseline without editing the files by
+hand. Run from the workspace checkout on the workstation or laptop:
+
+```bash
+iii px4 param-baseline --profile real --adopt --host <pi> --dry-run
+iii px4 param-baseline --profile real --adopt --host <pi>
+```
+
+The command reads the flight controller's value of every parameter in the
+profile's file over the same path as the apply: through the Pi's Runtime API
+(`GET /cli/px4/parameters`) when the Pi runs the profile, otherwise over the
+flight controller's USB port (`--usb-device`). It shows each difference as
+`NAME: baseline → flight controller` and asks for confirmation; `--dry-run`
+retains the plan and prints the `--operation-id ... --confirm
+--non-interactive` command that writes it. The retained plan pins the exact
+values it read: if the flight controller's values, or the baseline files,
+changed since, the command refuses and names what changed. When nothing
+differs and nothing is added, it says so and changes nothing.
+
+`--adopt` only reads the flight controller. It never writes a parameter to it
+and never reboots it, so it needs no disarmed or landed state. It writes the
+baseline files of the checkout it runs in, in place: only the value field of
+existing rows changes; comments, blank lines, the row order and the type column
+stay. Integers are written as integers, floats in their shortest form that
+reads back as the same float32 (`0.62`, not `0.6200000047683716`), in the
+row's existing style (`1980`, `0.80`, `7000.0`). A comment that quotes the
+old value is not rewritten; update it by hand in the same commit.
+`UXRCE_DDS_DOM_ID` follows the Pi's provisioned ROS domain and is never
+adopted. The Pi's own CLI refuses: the files it would write are the
+workstation's or laptop's.
+
+**Shared parameters.** `real` and `opti_track` are the same aircraft. A
+parameter both files hold with the same value before adoption is adopted into
+both, marked `(also opti_track)` (or `(also real)`) in the difference. One
+whose value differs between them is adopted into the named profile only:
+transport, estimator, failsafes and speed limits differ by design. `hil` is
+never shared.
+
+**`--add NAME`** (repeatable) adds a flight controller parameter the baseline
+does not hold yet, with the flight controller's value and type, under a comment
+`# Adopted from the flight controller on <UTC date>` at the end of the file
+(one section per date). It affects the named profile only. It refuses a name
+the flight controller does not have, and one the baseline already holds (that
+one is adopted without `--add`). `real` must hold every parameter `opti_track`
+sets, so a parameter added to `opti_track` alone ends with a warning to add
+its outdoor value to `real` as well.
+
+**`--snapshot`** also saves every parameter of the flight controller to
+`deployment/px4/snapshots/<profile>-<YYYY-MM-DD>.params`; an existing file is
+never overwritten (`-2`, `-3`, ...).
+
+Nothing is committed. The command ends with the next steps: review
+`git diff deployment/px4`, run the baseline tests
+(`python3 -m pytest scripts/workspace/test_px4_baselines.py`), commit, and on
+`real` and `opti_track` deploy with `iii deploy dev`: the Pi checks the flight
+controller against its own copy of the baseline before every boot and start.
+
+The baseline tests hold only the design and safety rules (the Pi endpoints and
+ROS domain, the dual-RTK GNSS estimator and the vision-only lab estimator, the
+DroneCAN battery and the failsafes, the motor outputs, the tilt margin over the
+hover thrust, and that `real` undoes everything `opti_track` changes), never a
+value from a snapshot, so adopting the flight controller's values does not
+require editing them. They also require the parameters both aircraft baselines
+hold to be equal, except those listed with their reason in `DIFFER_BY_DESIGN`.
 
 ## Reboot the flight controller
 
@@ -186,7 +265,9 @@ PX4 parameters differ from the opti_track baseline: UXRCE_DDS_PRT is 8889
 ```
 
 Stop and shutdown are never refused. The current comparison is available from
-`GET /cli/px4/parameter-baseline` on the Runtime API.
+`GET /cli/px4/parameter-baseline` on the Runtime API, and the flight
+controller's values from `GET /cli/px4/parameters` (`?name=A&name=B`, or
+every parameter without a name; nothing is written).
 
 `hil` and `sim` fly a simulated PX4 and are not checked. The OptiTrack
 rehearsals run an aircraft profile against a simulated PX4; they set
