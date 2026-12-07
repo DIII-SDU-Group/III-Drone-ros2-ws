@@ -107,6 +107,17 @@ fi
 # III_CROSS_BUILD_CPUS / III_CROSS_BUILD_MEMORY.
 cross_cpus="${III_CROSS_BUILD_CPUS:-$(( $(nproc) / 2 > 2 ? $(nproc) / 2 : 2 ))}"
 cross_memory="${III_CROSS_BUILD_MEMORY:-7g}"
+
+# A compile killed mid-write (a stopped or out-of-memory build) leaves an
+# empty object file that make then treats as up to date, and the link fails
+# with undefined references (2026-12-07). Remove them so they are rebuilt.
+if [[ -d "${output_dir}/build" ]]; then
+  empty_objects="$(find "${output_dir}/build" -name '*.o' -size 0 -print -delete | wc -l)"
+  if (( empty_objects > 0 )); then
+    echo "Removed ${empty_objects} empty object file(s) left by an interrupted build" >&2
+  fi
+fi
+
 echo "Cross-building ARM64 runtime with ${image} (at most ${cross_cpus} CPUs, ${cross_memory} memory)" >&2
 docker run --rm --network none \
   --cpus "${cross_cpus}" --memory "${cross_memory}" --memory-swap "${cross_memory}" \
