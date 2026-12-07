@@ -47,6 +47,13 @@ The parameter set after assembly, with the motor outputs, the RC transmitter
 and the `real` baseline's values, is tracked the same way in
 [`deployment/px4/snapshots/assembly-2026-10-09.params`](../deployment/px4/snapshots/assembly-2026-10-09.params).
 
+The parameter set after the motor rebuild of 2026-12-07 (new motors and
+propellers under the arms, rewired motor outputs MAIN 1-4 to motors 3, 2, 1
+and 4, PWM 1145-1980 us, hover thrust 0.45, rotors at +-0.25 m, the IMU and
+GPS 1 antenna positions, recalibrated sensors and RC) is in
+[`deployment/px4/snapshots/rebuild-2026-12-07.params`](../deployment/px4/snapshots/rebuild-2026-12-07.params);
+both baselines took its values the same day.
+
 Later snapshots are written by `iii px4 param-baseline --adopt --snapshot`
 (see [Adopting the flight controller's values](#adopting-the-flight-controllers-values))
 as `deployment/px4/snapshots/<profile>-<YYYY-MM-DD>.params`, with `-2`, `-3`,
