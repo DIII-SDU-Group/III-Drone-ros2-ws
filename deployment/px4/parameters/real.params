@@ -332,3 +332,25 @@
 1	1	EKF2_GPS_POS_X	0.24	9
 1	1	EKF2_GPS_POS_Y	0.0	9
 1	1	EKF2_GPS_POS_Z	-0.3	9
+
+# Rate and attitude control for the new motors (tuned on the flight controller
+# on 2026-12-07): PX4's default rate gains with roll and pitch D added and the
+# rate loops scaled down (K 0.4, 0.4, 0.3) for the higher thrust per command,
+# PX4's default attitude gains, and a minimum collective thrust of 0.2. The
+# old motors' tuning is in snapshots/rebuild-2026-12-07.params.
+1	1	MC_ROLLRATE_P	0.15	9
+1	1	MC_ROLLRATE_I	0.2	9
+1	1	MC_ROLLRATE_D	0.004	9
+1	1	MC_ROLLRATE_K	0.4	9
+1	1	MC_PITCHRATE_P	0.15	9
+1	1	MC_PITCHRATE_I	0.2	9
+1	1	MC_PITCHRATE_D	0.0062	9
+1	1	MC_PITCHRATE_K	0.4	9
+1	1	MC_YAWRATE_P	0.2	9
+1	1	MC_YAWRATE_I	0.1	9
+1	1	MC_YAWRATE_D	0.0	9
+1	1	MC_YAWRATE_K	0.3	9
+1	1	MC_ROLL_P	6.5	9
+1	1	MC_PITCH_P	6.5	9
+1	1	MC_YAW_P	2.8	9
+1	1	MPC_THR_MIN	0.2	9
