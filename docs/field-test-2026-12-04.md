@@ -95,7 +95,7 @@ each pull report ends OK.
       and Z down:
   - `EKF2_GPS_POS_X/Y/Z`: the midpoint of the two GNSS antennas;
   - `EKF2_IMU_POS_X/Y/Z`: the flight controller's IMU.
-- [ ] Check `GPS_YAW_OFFSET` (0 in the baseline): the angle of the line from
+- [x] 2026-12-08: Check `GPS_YAW_OFFSET` (0 in the baseline): the angle of the line from
       the moving-base antenna to the rover antenna, against the aircraft's
       forward axis. 0 means the rover antenna sits straight ahead of the
       moving base.
@@ -110,10 +110,10 @@ The `real` baseline turns the magnetometer off (`EKF2_MAG_TYPE 5`) and fuses
 the GNSS heading (`EKF2_GPS_CTRL 15`, moving base). A wrong or missing heading
 has no magnetometer fallback.
 
-- [ ] Both receivers have a fix and the GNSS heading is valid (QGroundControl
+- [x] 2026-12-08: Both receivers have a fix and the GNSS heading is valid (QGroundControl
       shows a heading and no estimator warning; the moving-base link between
       the receivers is up).
-- [ ] Point the nose at the known bearing: the displayed heading agrees.
+- [x] 2026-12-08: Point the nose at the known bearing: the displayed heading agrees.
       Turn the aircraft by hand in 90° steps: the heading follows each step.
 - [ ] Stop if the heading is invalid, jumps, or is off by more than a few
       degrees. Do not fly on a heading you cannot confirm.
@@ -181,7 +181,7 @@ On the ground, props off:
 
 - [ ] Find the new centre of gravity (for example by hanging the aircraft from
       two points, or balancing it along both axes).
-- [ ] Measure from the centre of gravity, in metres, x forward, y right,
+- [x] 2026-12-07 (IMU 0.02/0/+0.08, below the CG, confirmed 2026-12-08; GPS 1 antenna 0.24/0/−0.30): Measure from the centre of gravity, in metres, x forward, y right,
       z down (above the CG is negative): the flight controller's IMU, the
       primary GNSS antenna, and the rotors' height. In QGroundControl, set
       `EKF2_IMU_POS_X/Y/Z`, `EKF2_GPS_POS_X/Y/Z` and `CA_ROTOR0..3_PZ`
