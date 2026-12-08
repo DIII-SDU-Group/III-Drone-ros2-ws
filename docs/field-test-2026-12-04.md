@@ -513,7 +513,7 @@ Parameters set in the 2026-12-04 review that must be tuned on site:
       unstable.
 
 - [ ] Arrival threshold `/control/maneuver_controller/reached_position_euclidean_distance_threshold`
-      (0.1 m; `reached_yaw_error_threshold` 0.087 rad = 5°). F6 on 2026-12-08
+      (set to 0.2 m for `real` on 2026-12-08, was 0.1 m; `reached_yaw_error_threshold` 0.087 rad = 5°). F6 on 2026-12-08
       (flight `2026-12-08_13-25-46Z`): the references arrived on time, but the
       aircraft often trailed by 0.13–0.30 m (yaw steps: 0.15–0.30 m drift
       during the turn), then took up to 4–5 s to come inside 0.1 m: 31 s of
@@ -522,6 +522,12 @@ Parameters set in the 2026-12-04 review that must be tuned on site:
       first (the scaled-down rate gains make the tracking loose), then decide
       whether 0.15–0.2 m suits outdoor flight. Cable landing has its own
       threshold (`cable_landing_reached_position_euclidean_distance_threshold`).
+- [ ] Radar tilt in `/tf/drone_to_mmwave` (the pitch entry, 0.0524 rad = 3°,
+      an estimate of the radar's few-degree roll about the drone's x axis).
+      Measure it (inclinometer on the radar face against the level top plate)
+      or confirm it in P1's live view: a level rod or conductor must appear
+      level and at its true sideways offset. The rest of the transform was
+      measured from the CG on 2026-12-07.
 
 ## Record
 
