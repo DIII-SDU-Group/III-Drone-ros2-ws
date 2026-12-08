@@ -253,13 +253,13 @@ mechanical issue and fly F1 again until the logs are clean.
 The pilot takes off and hovers at about 3 m in Position; the operator then
 runs, one at a time, from the GUI:
 
-- [ ] Hover.
-- [ ] Fly to position, frame `drone`: x +1 m, then x −1 m.
-- [ ] Fly to position, frame `world`: a point 2 m from the current position at
+- [x] 2026-12-08: Hover.
+- [x] 2026-12-08: Fly to position, frame `drone`: x +1 m, then x −1 m.
+- [x] 2026-12-08: Fly to position, frame `world`: a point 2 m from the current position at
       3 m height.
-- [ ] A yaw step of 90°.
-- [ ] Hold.
-- [ ] Land from the GUI.
+- [x] 2026-12-08: A yaw step of 90°.
+- [x] 2026-12-08: Hold.
+- [x] 2026-12-08: Land from the GUI.
 
 Pass: every operation ends where it was commanded (within about 0.3 m), and
 the GUI's position and heading match what the pilot sees.
@@ -268,13 +268,16 @@ the GUI's position and heading match what the pilot sees.
 
 From an F2-style hover under a custom operation:
 
-- [ ] The pilot moves a stick: control returns to the pilot at once.
-- [ ] Again, with the mode switch (Position).
-- [ ] Global Hold from the GUI: the aircraft holds.
-- [ ] Close the browser during an operation: the lease expires and the
+- [x] 2026-12-08: The pilot moves a stick: control returns to the pilot at once.
+- [x] 2026-12-08: Again, with the mode switch (Position).
+- [x] 2026-12-08: Global Hold from the GUI: the aircraft holds.
+- [x] 2026-12-08: Close the browser during an operation: the lease expires and the
       aircraft holds.
 
 Pass: every takeover is immediate and the aircraft never moves unexpectedly.
+
+Also flown 2026-12-08 after F3: a pilot-flown cable landing and take-off
+(manual, no stack control of the landing).
 
 ### F4. GUI take-off and landing
 
