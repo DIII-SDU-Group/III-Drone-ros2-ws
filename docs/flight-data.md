@@ -81,6 +81,9 @@ flight-data/<profile>/<UTC date>/<UTC start>Z/       one flight
   logs/<node>/output.log     each III node's output during the flight
   logs/journal/runtime_api.log, logs/journal/system_daemon.log
 flight-data/<profile>/unknown/px4/<UTC start>Z.ulg   PX4 logs no flight claims
+flight-data/<profile>/px4-only/<UTC close>Z.ulg      PX4 logs of no flight, pulled by name
+                                                     ('iii flight-data pull --px4-log'), named by
+                                                     PX4's listed (last-written = disarm) time
 flight-data/<profile>/current -> <UTC date>/<UTC start>Z   the open flight (runtime host)
 ```
 
@@ -222,6 +225,12 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
     the unclaimed PX4 logs. A flight counts as pulled while its files match
     that list, so a PX4 log downloaded into it later makes it unpulled again
     until the next pull. The marker is neither copied nor listed.
+  - **PX4 logs of no flight** (`px4-only/`) count one log at a time: a pull
+    that has the log here at the host's size (copied now, or already here and
+    the same SHA-256) adds it to `px4-only/.pulled.json`, keeping the notes of
+    the other logs still there at their noted size. Each log counts as pulled
+    while the note lists it at its present size; retention deletes it like a
+    flight, oldest first by its name.
   - **Storage warning.** When the limits would delete flights that were not
     pulled, they are kept and the daemon raises a warning (`storage.warning`,
     kind `unpulled`; a `storage_warning` timeline event; a banner on every
@@ -271,9 +280,11 @@ PX4's SD card holds every PX4 log until `iii flight-data pull` asks for it.
   no flight knows yet in the flight in which it ended (`px4_log_listed`,
   state `on_px4`): by PX4's listed last-write time a few seconds back, since
   PX4 closes the log a moment after the cut. A log that ended outside every
-  flight (before this tree existed) is only counted (`unattributed_count`)
-  and never downloaded. A log a flight lists as `on_px4` that PX4 no longer
-  lists is `missing` (`px4_log_missing`).
+  flight (a pilot-only flight while III was not booted, or before this tree
+  existed) is only counted (`unattributed_count`, the ones not pulled yet)
+  and downloaded only by name ("PX4 logs of no flight" below). A log a
+  flight lists as `on_px4` that PX4 no longer lists is `missing`
+  (`px4_log_missing`).
 - **Failed listings.** A listing that fails (right after a reboot PX4's
   logger and SD card may not answer yet; a MAVLink timeout) is tried again
   after 2, 5, 8 and 15 s: five tries over about 30 s. The tries run on the
@@ -300,7 +311,9 @@ PX4's SD card holds every PX4 log until `iii flight-data pull` asks for it.
   to download the selected flights' `on_px4` logs into their `px4/` folders.
   It is refused unless the PX4 link is up, the aircraft is disarmed and
   landed and the onboard clock is trusted (`PX4_LOG_DOWNLOAD_REFUSED` with
-  the reason). The daemon lists PX4's logs again, engages the arming lock
+  the reason), and unless III's PX4 arming check answers PX4 ("III not
+  running" below). The request may also name PX4 logs (`px4_logs`, "PX4 logs
+  of no flight" below) or only list PX4's logs (`list`). The daemon lists PX4's logs again, engages the arming lock
   (below) and downloads one log at a time to `.part` files renamed when
   complete and checked against PX4's size, named by creation (PX4's listed
   time minus the log's span). `px4_log.request` follows it (state,
@@ -321,14 +334,89 @@ PX4's SD card holds every PX4 log until `iii flight-data pull` asks for it.
   before each further log. QGC may show only a generic arming-check failure
   (PX4 has no text for III's event id); the GUI and `iii flight-data status`
   say "arming refused" while `px4_log.blocking`.
-- **III not running.** Without III's mission executor there is no arming
-  check: the daemon then refuses to download ("III's PX4 arming check did not
-  confirm ..."), and the logs stay on PX4 until III runs. If the aircraft
+- **III not running.** The system daemon runs whether III is booted or not
+  (its profile comes from `/etc/iii/runtime.env`): it keeps the PX4 link,
+  lists PX4's logs at its start and whenever the link connects, and answers
+  `iii flight-data px4-logs`. No flight is open, so arming and disarming
+  while III is down neither cut nor list. Without III's mission executor
+  there is no arming check, and no download may run without it (MAVSDK
+  cannot stop one): the arming check answers PX4 every 3 s while it runs, so
+  when it has not answered for 10 s (or ever since the daemon started) the
+  daemon refuses every download at once (`PX4_LOG_ARMING_CHECK_NOT_RUNNING`:
+  "III's PX4 arming check has not answered PX4 ...; boot and start III ('iii
+  system boot', then 'iii system start') and pull again"), and the logs stay
+  on PX4. The lock is never skipped. An arming check that answers but does
+  not confirm the lock within 10 s refuses the same way once the request is
+  accepted (`PX4_LOG_ARMING_CHECK_NOT_CONFIRMED`). `iii flight-data pull`
+  then copies nothing and names `iii system boot` and `iii system start`.
+  If the aircraft
   arms during a download anyway (the mission executor stopped mid-download),
   the daemon stops following the download, moves its `.part` aside and
   watches it until PX4 has finished sending it (`draining`; lifecycle
   commands stay refused), and the log stays `on_px4` for the next pull. The
   PX4 link is never restarted, armed or not.
+
+## PX4 logs of no flight
+
+A pilot-only flight (flown while III was not booted) leaves a PX4 log that
+ends outside every flight. `iii flight-data pull --px4-log <which>`
+(repeatable) has the daemon download it by name, in the same download
+request, under the same gate (link up, disarmed and landed, clock trusted)
+and arming lock; with III not booted and started it is refused (above).
+
+- **Which.** Each `--px4-log` names one of PX4's closed logs in the
+  request's own fresh listing:
+  - `latest`: the newest log PX4 lists;
+  - `latest-flown`: the newest log that holds a flight. Walking back from the
+    newest log, the daemon downloads one candidate at a time (or reads it
+    where the host has it already) and stops at the first with a flight: a
+    `vehicle_land_detected` sample with `landed` 0, or a `vehicle_status`
+    `takeoff_time` other than 0 (PX4's commander sets it at the takeoff and
+    resets it at the disarm). At most 5 candidates; the ones without a flight
+    stay downloaded (marked "no flight in it"). The log's size is no test:
+    a log PX4 kept from boot while the aircraft sat on the bench is as large
+    as a flight (a 97 MB log of the OptiTrack lab holds none);
+  - `<id>`: PX4's log id (`iii flight-data px4-logs`);
+  - `<UTC time>` (`2026-12-04T14:06:04Z`, `2026-12-04 14:06:04` or a log
+    name `2026-12-04_14-06-04Z[.ulg]`): the log whose listed time (PX4's last
+    write, the disarm) is closest, within `--px4-log-tolerance` (default
+    60 s). A match within 2 s wins; otherwise more than one log within the
+    tolerance is ambiguous and refused, naming the candidates.
+
+  A name that matches no closed log, or is ambiguous, refuses the whole
+  request before anything downloads (`PX4_LOG_SELECTION_FAILED`).
+- **Where.** A named log that ends in a closed flight goes into that flight
+  like any other (and the pull copies that flight); one that ends in the open
+  flight waits until it closes; one that ends in no flight goes into
+  `<flight-data root>/<profile>/px4-only/<UTC close time>Z.ulg` on the host,
+  named by PX4's listed time and not renamed to its creation, with the same
+  `.part`, fsync, ledger (`px4_only: true`) and rename rules, and the same
+  torn-file check at start. A log on the host already at PX4's size is not
+  downloaded again.
+- **The copy.** The pull then copies the host's `px4-only/` to
+  `flight-data/<profile>/px4-only/` here. It never overwrites a file here: a
+  log here under the same name is compared by size and SHA-256 (a log
+  fetched by hand earlier counts as pulled when identical); one that differs
+  is kept, reported as WARN and not noted as pulled. Logs here that the host
+  no longer has do not matter. Each log here at the host's size is noted in
+  the host's `px4-only/.pulled.json` (Retention above).
+- **Alone or with flights.** `--px4-log` alone pulls only the logs named
+  (and the flights they end in); with `--latest`, `--name`, `--all` or
+  `--since` it pulls those flights too. A plain `iii flight-data pull` also
+  copies any `px4-only/` log not here yet.
+
+`iii flight-data px4-logs` lists PX4's logs (newest first, `--limit`, 0 for
+all) without downloading anything: id, listed (close) time, size, the flight
+each ends in or "no flight", whether the host has it (`px4-only`, `yes`,
+`no`, `missing`, `being written`) and whether this computer has it. It needs
+the gate (link up, disarmed, clock trusted) but not III, and does not block
+lifecycle commands.
+
+```bash
+iii --runtime-target real --host iii.local flight-data px4-logs
+iii --runtime-target real --host iii.local flight-data pull --px4-log latest-flown
+iii --runtime-target real --host iii.local flight-data pull --px4-log 12 --px4-log 2026-12-04T14:06:04Z
+```
 
 ## The PX4 link
 
@@ -356,8 +444,10 @@ iii --runtime-target opti_track --host iii.local flight-data pull --latest
   missions, PX4 logs (pulled, on PX4, missing), size, here or not.
 - `info <flight>`: the record (each PX4 log's state) and its timeline as
   segments.
+- `px4-logs`: PX4's logs with id, close time, size, their flight or "no
+  flight", on the host, here ("PX4 logs of no flight").
 - `pull`: first has the daemon download the selected flights' PX4 logs still
-  on PX4 onto the runtime host (refused unless the aircraft is disarmed and
+  on PX4 (and the logs `--px4-log` names) onto the runtime host (refused unless the aircraft is disarmed and
   landed: the pull then copies nothing and says why; `--skip-px4-download`
   copies without them), then copies the flights to the same path under
   `flight-data/` here (`--latest`: the newest flown flight; `--since`;
