@@ -167,6 +167,29 @@ depend on it, and still succeeds. The system is then **degraded**:
   reason (see [Mission and behavior layer](mission-and-behavior-layer.md),
   "Mission capabilities"). The field flight-basics missions need none.
 
+An entity can also leave ACTIVE **after** a start, on its own: a wrapper whose
+process exits or whose monitor topic goes quiet (the cable camera's
+`image_raw` for 2 s at a 10 s check) deactivates itself and stops the
+process; nothing reactivates it. The daemon sees this: it subscribes to every
+managed node's `transition_event` (the cached state changes at once) and asks
+every node for its state without blocking every 8 s (transition events are not
+latched; this catches a missed one). Outside a lifecycle operation, an entity
+wanted active whose node is not ACTIVE is then
+
+- listed by `iii system status` with its real state, and among the degraded
+  entities (optional) with the state, where it came from and its age, for
+  example `cable_camera (perception): inactive (per event 12 s ago), not
+  active as wanted`;
+- `degraded` (optional) or `inactive` (required, so the system is not
+  `active`) in the Runtime's system status and `/supervision/system_health`;
+- recorded in the open flight (`node_not_active`, and `node_active` when it
+  comes back) and in the entity's log.
+
+`iii system restart --select-nodes <entity>` brings it back. Before 2026-12-08
+the daemon reported the state its own last transition verified, so a camera
+wrapper that deactivated itself stayed `active` in `iii system status` while
+the executor refused the perception missions.
+
 A later `iii system start` (for example after plugging the camera in) retries
 the degraded entities and clears them once they come up. This needs the
 entity's node to return to Unconfigured or Inactive when its transition fails,

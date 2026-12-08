@@ -138,6 +138,7 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `gripper_closed`, `gripper_opened` | |
 | `cut_held` | `reason` (`mission`, `gripper_on_cable`) |
 | `node_started`, `node_stopped` | `node`, (`reason`) |
+| `node_not_active`, `node_active` | `node`, `source` (`event`, `query`), (`state`); a node wanted active and not stopped by supervision that is not ACTIVE (a wrapper whose process died or stopped publishing deactivated itself), and its return |
 | `recording_started`, `recording_stopped` | `bag`, (`error`) |
 | `recording_dropped` | `bag`, `reason` |
 | `px4_log_listed`, `px4_log_missing` | `file`, `size`, (`listed`) |

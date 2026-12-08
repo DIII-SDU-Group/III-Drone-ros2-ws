@@ -132,14 +132,22 @@ overview: `GetPowerlineOverview`, `UpdatePowerlineOverview`, `GetPylonOverview`;
 
 Supervision passes the executor the profile's optional lifecycle nodes
 (`capability_lifecycle_nodes`, `capability=/namespace/node`). The executor asks
-each for its lifecycle state every 2 s without blocking; a capability is active
-while every node providing it answered ACTIVE within the last 6 s. A capability
-no onboard node provides (payload in HIL) counts as active; without the
-parameter (`opti_track`, a direct launch) nothing is refused.
+each for its lifecycle state every 2 s without blocking (at most one request
+per node in flight, ~4 requests/s for the real profile's 8 nodes); a capability
+is active while every node providing it answered ACTIVE within the last 6 s. It
+uses no transition events, so a node that changes state on its own, activated
+before the executor started, or was restarted by supervision is seen within
+one poll. A node without a lifecycle service counts as not active (`not
+running`), and so does one that does not answer within 5 s (`no answer to
+get_state`). A capability no onboard node provides (payload in HIL) counts as
+active; without the parameter (`opti_track`, a direct launch) nothing is
+refused.
 
-A mission whose capability is not active is refused, with a reason such as
-`mission inspection-production needs perception, which is not active
-(cable_camera_manager: inactive); see iii system status`:
+A mission whose capability is not active is refused. The reason names each
+node and what its last get_state answer said, and how old that answer is, for
+example `mission inspection-production needs perception, which is not active
+(cable_camera_manager: inactive (get_state answer 0.8 s ago)); see iii system
+status`:
 
 - **selection**: `iii mission select` / Runtime `mission.catalog.select`
   (the executor's `select_mission_catalog_entry` service). The profile default
