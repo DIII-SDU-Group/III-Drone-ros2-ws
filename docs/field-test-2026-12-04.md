@@ -299,7 +299,10 @@ ends it at once.
 
 ### F6. `field-maneuvers`
 
-- [ ] Started from the GUI while hovering.
+- [x] 2026-12-08 (flight `2026-12-08_13-25-46Z`): Started from the GUI while hovering.
+      All 14 fly-to-position targets and both waypoint paths completed, all
+      within 2.5 m; slow to finish each target (see the arrival threshold in
+      the tuning section).
 
 Pass: each target reached, all within 2.5 m of the origin, without overshoot.
 
@@ -508,6 +511,17 @@ Parameters set in the 2026-12-04 review that must be tuned on site:
       perception during P1/P2 and tune if target lines drop out near the edge
       of the radar's view, false lines appear, or the match to the overview is
       unstable.
+
+- [ ] Arrival threshold `/control/maneuver_controller/reached_position_euclidean_distance_threshold`
+      (0.1 m; `reached_yaw_error_threshold` 0.087 rad = 5°). F6 on 2026-12-08
+      (flight `2026-12-08_13-25-46Z`): the references arrived on time, but the
+      aircraft often trailed by 0.13–0.30 m (yaw steps: 0.15–0.30 m drift
+      during the turn), then took up to 4–5 s to come inside 0.1 m: 31 s of
+      the 121 s spent in fly-to-position. Position error to PX4's setpoint:
+      median 0.08 m, 95 % 0.17 m, max 0.31 m; speed at most 0.57 m/s. Autotune
+      first (the scaled-down rate gains make the tracking loose), then decide
+      whether 0.15–0.2 m suits outdoor flight. Cable landing has its own
+      threshold (`cable_landing_reached_position_euclidean_distance_threshold`).
 
 ## Record
 
