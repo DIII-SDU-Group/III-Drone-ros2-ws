@@ -186,6 +186,19 @@ hovers 3 m above the take-off point until PX4 reports its low-battery warning
 hover 1.5 m below the target conductor and ends in Hold, without gripper
 command or landing; it needs perception and overview only.
 
+Reach Cable, `powerline-approach-experimental` and the other trees that use
+`PowerlineWaypointProvider` keep the start heading during transit and turn
+only at the sensing position (`align_with_cable_at_sensing_position`).
+Nothing on the aircraft must face the conductor, so that turn's yaw
+(`cable_facing_yaw`) is the cable-facing heading folded to whichever of
+facing and facing + 180 degrees is nearer the start heading: the turn is at
+most 90 degrees, and an exact 90 degree tie keeps the facing heading. The
+approach side and approach point are unchanged. The mission log line
+`Under-cable target overview line id` gives `start_yaw`,
+`raw_cable_facing_yaw` and the folded `cable_facing_yaw`.
+`GetGripperAlignmentYaw` then folds the gripper's alignment to the cable axis
+the same way.
+
 ### 5.4 Fault-Injection Exercises
 
 The `fault-*` missions (field test P4) exercise the inspection mission's

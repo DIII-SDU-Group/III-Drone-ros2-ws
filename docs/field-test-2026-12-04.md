@@ -364,6 +364,13 @@ conductor, then Hold; no gripper command, no landing.
 Pass: captures complete, the accepted and refused starts match the geometry,
 and the approach ends below the conductor where planned.
 
+Note (after the 2026-12-08 P2 flight, which yawed 176 degrees at the sensing
+position): the sensing-position turn is now at most 90 degrees. The aircraft
+turns to whichever of facing the conductor and facing away from it is nearer
+its start heading; nothing on it must face the conductor. Check the turn at
+`align_with_cable_at_sensing_position` and the mission log's
+`raw_cable_facing_yaw` / `cable_facing_yaw`. Not SIM-qualified yet.
+
 ### P3. Cable landing and take-off (only when every gate holds)
 
 Gates, all required:
