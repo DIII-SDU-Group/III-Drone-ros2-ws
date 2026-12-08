@@ -74,6 +74,85 @@ Perception stack is staged:
 
 `pl_mapper` state management appears central to mission landing workflows (explicit BT commands to start/pause/freeze/stop mapper).
 
+### 6.1 PL mapper: one radar scan to the tracked lines
+
+`Powerline::UpdateLines` (`src/perception/powerline.cpp`) runs once per radar
+scan, on the points that passed the field-of-view gate (`min_point_dist`,
+`max_point_dist`, `view_cone_slope`) in the drone frame:
+
+1. Each point is projected onto the plane perpendicular to the power-line
+   direction (from `pl_dir_computer`), so a cable is one point in that plane.
+2. **Grouping.** Projected points closer than
+   `/perception/pl_mapper/point_cluster_radius` to each other, directly or
+   through a chain of points (single linkage), are one cable. Each group gives
+   one measurement, its centroid. The radar often returns two or more points
+   from one conductor in one scan: split detections, a thick conductor, a bundle
+   or multipath. The radar profile reports a second object in the same range bin
+   at another angle (`multiObjBeamForming`).
+3. **Matching.** Each measurement-line pair closer than `matching_line_max_dist`
+   is a candidate. Candidates are taken nearest first, one measurement per line
+   and one line per measurement. A matched line runs its Kalman update
+   (`kf_r`; `kf_q` is added on each 25 ms prediction) and its alive count
+   rises by 2.
+4. **New lines.** A measurement left over registers a new line, up to
+   `max_lines`, unless a line lies closer than
+   `/perception/pl_mapper/new_line_exclusion_radius`. In that case the
+   measurement is dropped, not added to that line. A leftover measurement lost
+   its line to a nearer one in the same scan, so with
+   `new_line_exclusion_radius` ≤ `matching_line_max_dist` that line already had
+   its one update in that scan. Each line keeps one Kalman update and one
+   alive-count step per scan.
+
+A new line starts at alive count (`alive_cnt_low_thresh` +
+`alive_cnt_high_thresh`) / 2. Every scan takes 1 off each line inside the
+strict field of view (`strict_*`), and a line is removed at
+`alive_cnt_low_thresh`. A line is published (`powerline`, `points_est`) from
+`alive_cnt_high_thresh` on. Lines outside the field of view keep their place
+through the inter-line positions (`use_inter_line_positions`).
+
+Without grouping, the extra returns of one cable each registered a new line.
+When that happened in every scan, the duplicate was fed, became visible and
+could be picked as a target conductor. The replay of the 2026-12-04 and
+2026-12-08 field bags shows the effect. Without the two radii, a pair of
+visible lines closer than 1 m existed 50–99 % of the time, with 5.0–5.7
+visible lines on average. With the defaults, it existed 0 % of the time, with
+3.2–4.4 visible lines, as many as the separate objects in each scan.
+
+| Parameter | Default (real, sim) | 0 means |
+| --- | --- | --- |
+| `point_cluster_radius` | 0.6 m | no grouping, every point is a measurement |
+| `new_line_exclusion_radius` | 1.0 m | every leftover measurement may register a line |
+
+With both radii at 0 the association is exactly the one before. Both are
+runtime-changeable like the other `pl_mapper` parameters and are read on
+every scan.
+
+How the defaults were chosen:
+
+- The radar's range resolution is about 4.4 cm (a 3.4 GHz sweep). Its angular
+  resolution is coarse (about 29° for the AOP array), so one conductor's
+  returns spread across the cable. The angle errors are a few degrees, which at
+  5–9 m is 0.4–0.7 m.
+- In the 2026-12-04 and 2026-12-08 bags, the returns of one object were
+  0.1–0.8 m apart within a scan. Separate objects were 1.45 m apart or more.
+  Single linkage at 0.6 m groups the chained returns of one object.
+- Bundled sub-conductors, about 0.3–0.5 m apart, **merge into one cable** at
+  0.6 m. Each bundle is one line at its centre, which is the intended result.
+- Keep `point_cluster_radius` below half the narrowest phase spacing, so that
+  one stray point between two phases cannot chain them. Keep
+  `new_line_exclusion_radius` below the narrowest phase spacing, minus the
+  line-estimate error, and at most `matching_line_max_dist`. On a line whose
+  phases are closer than about 1.2 m, lower both. A real neighbouring
+  conductor that never appears as a line is the sign that a radius is too
+  large.
+
+Grouping comes before matching, and line identities are unchanged.
+`SelectTargetLine`, the overview capture's stability gate (the same visible
+line ids in consecutive samples) and `CombinedDroneAwarenessHandler` (the
+target and on-cable line by id) only see fewer duplicate lines. A duplicate
+that already exists gets no more measurements while its cable's group feeds
+the nearer line. It ages out in view.
+
 ## 7. Stored Overviews (Mission Package)
 
 The PL mapper's live powerline estimate is in the `world` frame, PX4's local

@@ -522,6 +522,18 @@ Parameters set in the 2026-12-04 review that must be tuned on site:
       first (the scaled-down rate gains make the tracking loose), then decide
       whether 0.15–0.2 m suits outdoor flight. Cable landing has its own
       threshold (`cable_landing_reached_position_euclidean_distance_threshold`).
+- [ ] PL mapper grouping (`/perception/pl_mapper/point_cluster_radius` 0.6 m,
+      `/perception/pl_mapper/new_line_exclusion_radius` 1.0 m, added
+      2026-12-08 against duplicate lines next to real cables; see
+      [the association](core-control-perception.md#61-pl-mapper-one-radar-scan-to-the-tracked-lines)).
+      In P1/P2, watch `iii viz` perception: each conductor must show **one**
+      line, and no second line may appear or stay within about 1 m of it. A real
+      neighbouring conductor must still get its own line. If duplicates remain,
+      raise `point_cluster_radius` towards 0.8 m (the largest spread of one
+      conductor in the 12-04/12-08 bags). If two real conductors become one
+      line, or a neighbour never appears, lower both radii below half and below
+      the full phase spacing. 0 disables each one (the behaviour before).
+      Changeable at runtime; record the values and the line's phase spacing.
 - [ ] Radar tilt in `/tf/drone_to_mmwave` (the pitch entry, 0.0524 rad = 3°,
       an estimate of the radar's few-degree roll about the drone's x axis).
       Measure it (inclinometer on the radar face against the level top plate)
