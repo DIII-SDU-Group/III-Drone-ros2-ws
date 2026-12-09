@@ -12,8 +12,7 @@ source:
   conductors: world_models/hcaa_pylon_setup/conductors.yaml
   pylons: 'world_models/hcaa_pylon_setup/meshes/V1_world_slimmer.dae (PylonAligned* nodes: placement, geometry, colour, bounding
     boxes)'
-  ground: 'world_models/hcaa_pylon_setup/meshes/V1_world_collisions_no_conductors.dae (EXPORT_GOOGLE_SAT_WM: placement) and
-    world_models/hcaa_pylon_setup/meshes/V1_world_slimmer.dae (EXPORT_GOOGLE_SAT_WM: texture)'
+  ground: 'world_models/hcaa_pylon_setup/meshes/V1_world_collisions_no_conductors.dae (EXPORT_GOOGLE_SAT_WM: height; not drawn)'
   extracted_by: scripts/workspace/extract_powerline_truth.py
   gazebo_origin:
     latitude_deg: 55.47009678
@@ -31,21 +30,12 @@ vertical_datum: {name: sim_world_elevation_approx_amsl, note: 'altitude_m = the 
 meshes:
   placement: 'mesh.position is the WGS84 position of the mesh frame''s origin, mesh.yaw_deg its turn about up counterclockwise
     from east, mesh.scale its uniform scale: the world''s include pose and mesh node matrix. mesh.file is relative to this
-    file.'
+    file. Only the pylons are meshes; nothing else of the world is drawn.'
   meshes/pylon.stl: {source: world_models/hcaa_pylon_setup/meshes/V1_world_slimmer.dae geometry of node PylonAligned (every
       pylon instances it), source_triangles: 147752, triangles: 44102, decimation: vertex clustering on a 0.01 m grid (RViz
       load; the source draws bolts and fillets in millimetre triangles)}
-  meshes/ground.dae: {source: 'EXPORT_GOOGLE_SAT_WM quad, placed as in V1_world_collisions_no_conductors.dae (the surface
-      the SIM aircraft stands on; the visual''s copy lies under the photogrammetry terrain)'}
-  meshes/ground.jpg: {source: 'world_models/hcaa_pylon_setup/meshes/EXPORT_GOOGLE_SAT_WM.tif as JPEG, quality 90'}
-ground:
-  altitude_m: 15.97
-  note: the SIM world's ground (Gazebo z = -0.03 m, the collision mesh's ground quad; pylon bases at -0.04 and -0.18 m)
-  mesh:
-    file: meshes/ground.dae
-    position: [55.4704062006, 10.3290917502, 15.9701]
-    yaw_deg: 0.0
-    scale: 0.5622476
+ground: {altitude_m: 15.97, note: 'the SIM world''s ground (Gazebo z = -0.03 m, the collision mesh''s ground quad; pylon bases
+    at -0.04 and -0.18 m), for the datum estimate; not drawn'}
 conductor_geometry: 'as the SIM world''s conductor collisions (Gazebo-simulation-assets scripts/generate_conductor_collisions.py):
   one cylinder of radius radius_m per pair of consecutive points, extended by radius_m at both ends so that the joints leave
   no gap'
