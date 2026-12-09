@@ -40,7 +40,8 @@ API, after which the daemon boots III by itself on a provisioned Pi but never
 starts the stack ([auto-boot](supervision-and-process-management.md#8-auto-boot)).
 The deployment waits (up to 180 s) for that boot and reports it: booted with the
 stack stopped (next: `iii system start`), held down by an earlier operator
-shutdown or auto-boot off (reported, next: `iii system boot`), or not booted
+shutdown in the same OS boot or auto-boot off (reported, next: `iii system
+boot`), or not booted
 with the reason, which fails the deployment.
 
 A deployment keeps the living parameters the Pi already has (`--parameters

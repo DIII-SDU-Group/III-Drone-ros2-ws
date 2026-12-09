@@ -274,7 +274,7 @@ system](configuration-system.md), section 5.1). The boot opens a flight as a man
 | Profile | Host | Auto-boot |
 | --- | --- | --- |
 | `real`, `opti_track` | Pi | boots at every daemon start |
-| `hil` | Pi | boots at every daemon start. The HIL coordinator (`./iii-dev hil start`, `restart` and `stop`) still shuts the Pi runtime down before it restarts the workstation simulation and boots it again afterwards, so simulator time never runs backwards under a booted runtime. Its stop leaves III held down (below). |
+| `hil` | Pi | boots at every daemon start. The HIL coordinator (`./iii-dev hil start`, `restart` and `stop`) still shuts the Pi runtime down before it restarts the workstation simulation and boots it again afterwards, so simulator time never runs backwards under a booted runtime. Its stop leaves III held down until the next boot or a power cycle of the Pi (below). |
 | `sim` | workstation devcontainer | never: the devcontainer has no `/etc/iii/runtime.env`; `iii system boot` boots as before (with its mission catalog preflight) |
 
 The workstation half of split-host HIL talks to the Pi's Runtime API and runs
@@ -302,16 +302,37 @@ start; `off` also cancels a pending retry. A file that cannot be read leaves
 auto-boot on and `iii system status` says why. With auto-boot off the daemon
 behaves as before: nothing boots until `iii system boot`.
 
-### The operator's shutdown holds
+### The operator's shutdown holds until a power cycle
 
 An explicit shutdown (`iii system shutdown`, the GUI's shutdown, the HIL
-coordinator's stop) is recorded in the same file and holds III down through
-every later daemon start, deployments, provisioning and power-on included,
-until the next explicit boot (`iii system boot`, the GUI's boot or **Start
-aircraft system**), which lifts it. The operator said "stay down" and only the
-operator lifts it; `iii system status` shows the hold with its time and reason.
-A cold full restart (`iii system restart --cold`) is not a shutdown and leaves
-no hold.
+coordinator's stop) is recorded in the same file with the OS boot identity
+(`/proc/sys/kernel/random/boot_id`, a new random id at every OS boot). Within
+that OS boot it holds III down through every later daemon start (daemon
+restarts, `iii deploy dev`, `iii host provision`, `iii deploy missions`) until
+the next explicit boot (`iii system boot`, the GUI's boot or **Start aircraft
+system**), which lifts it. `iii system status` shows the hold with its time and
+reason. A cold full restart (`iii system restart --cold`) is not a shutdown and
+leaves no hold.
+
+A power cycle (an OS reboot) clears the hold. The first daemon start of a new
+OS boot finds a hold with another boot id, clears it in the file, logs it in
+the daemon's journal and then auto-boots as usual when the switch is on.
+`iii system status` says so for the rest of that daemon start, for example
+`Auto-boot: on - booted profile real at daemon start (attempt 1); shutdown hold
+from an earlier power cycle cleared (shut down at 2026-12-08T10:00:00Z, iii
+system shutdown)`, and the daemon's `autoboot` state carries it as
+`cleared_shutdown`. The flight timeline gets a `shutdown_hold_cleared` event
+(`cause: power_cycle`, the shutdown's time, reason and boot id) in the first
+flight a boot opens after that: the auto-boot's or, with auto-boot off, the
+next `iii system boot`'s (no flight is open while III is down).
+
+A hold written before holds carried a boot id (no `boot_id` in the file's
+`shutdown`) counts as one from an earlier power cycle and is cleared the same
+way, with `recorded without a boot id` in the status. If the current boot id
+cannot be read the hold is kept and the status says why. If the cleared hold
+cannot be written back to the file, this daemon start proceeds without it and
+the status says the file could not be written; the next daemon start clears it
+again.
 
 ### Failure
 
