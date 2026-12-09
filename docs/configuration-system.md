@@ -659,8 +659,8 @@ workspace built (Configuration, Core, Mission, Simulation and Supervision from
 the same sources); it skips when a package is not installed, and
 `III_SKIP_DRY_CONFIGURE=1` skips it locally. For each profile it seeds a
 private configuration root from the installed contract, starts the
-configuration server as the specification launches it (with its
-`managed_parameter_nodes` allowlist), and launches the profile's
+configuration server as the specification starts it (with its managed-node
+allowlist), and launches the profile's
 managed-parameter entities one at a time, as the system daemon does. A
 lifecycle node is configured and must succeed; every node of the process that
 declares managed parameters must be served by the server, and each declared
