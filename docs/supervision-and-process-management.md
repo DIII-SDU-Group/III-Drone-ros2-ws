@@ -67,6 +67,8 @@ For each daemon-managed service it defines:
 - restart policy (`restart_delay_sec`, `restart_backoff_max_sec`,
   `health_restart_after_sec`)
 - readiness topic checks
+- `status_topic`: the service's own `DiagnosticStatus`, whose message the
+  status shows as its `detail` (and a not-ready reason carries)
 - `sources` or `external`: where its source is, for the managed-parameter
   test (a boot-level entity must not use the Configurator)
 
@@ -165,7 +167,8 @@ These wrappers are useful where:
 - a nested launch fragment should appear as one managed entity
 - process-level monitoring should stay inside the supervision package
 
-`configuration_server`, `micro_ros_agent` and `arming_authority` are
+`configuration_server`, `micro_ros_agent`, `arming_authority` and, in
+`opti_track`, the OptiTrack pose relay `opti_track_pose_relay` are
 boot-level entities: supervised processes (not lifecycle wrappers) that run
 whenever III is booted. `iii
 system boot` starts them, `iii system shutdown` stops them, and `iii system
@@ -191,7 +194,10 @@ ready`, so `iii system start` waits for the configuration server the same way
 and the managed nodes find it ready when they configure. Because it stays up
 while the stack is stopped, parameters can be read and written for the booted
 profile at any time ([Configuration system](configuration-system.md), section
-5.1). See
+5.1). The relay is ready only while it forwards motion-capture poses to PX4,
+which needs a valid body-alignment calibration; its status detail says
+`forwarding: ...` or `not calibrated: <reason>` (see
+[OptiTrack lab readiness](opti-track-lab-readiness.md#how-the-aircraft-uses-motion-capture)). See
 [Runtime launch and node graph](runtime-launch-and-node-graph.md), sections
 2.3 (boot-level entities), 7 (arming authority) and 8 (managed parameters).
 
@@ -211,7 +217,7 @@ opens the tmux session):
    - starts `iii-system-daemon.service` through systemd if needed
    - boots the canonical launch graph for the selected profile
    - starts the boot-level entities (`configuration_server`, `micro_ros_agent`,
-     `arming_authority`)
+     `arming_authority`; in `opti_track` also `opti_track_pose_relay`)
    - returns a tmux session description to the CLI
 
 Daemon service control is available through:
@@ -231,7 +237,7 @@ iii system daemon logs --follow
 3. `iii system start`
    - starts the stack services (never a boot-level entity)
    - waits for the services the nodes depend on (the configuration server's
-     and the agent's readiness)
+     and the agent's readiness; in `opti_track` the pose relay's)
    - configures and activates managed nodes in dependency order
    - leaves service-blocked nodes inactive and reports them
 
@@ -256,7 +262,9 @@ It never starts the stack: Start stays a deliberate operator action.
 
 **Boot** and **shutdown** are the III runtime: the supervisor and its
 boot-level entities (the configuration server `configuration_server`, the DDS
-agent `micro_ros_agent` and the arming authority `arming_authority`). **Start** and **stop** are the supervised ROS 2 stack.
+agent `micro_ros_agent`, the arming authority `arming_authority` and, in
+`opti_track`, the pose relay `opti_track_pose_relay`). **Start** and **stop**
+are the supervised ROS 2 stack.
 
 ### When
 
@@ -266,7 +274,8 @@ Once per daemon start, when the host has a provisioned aircraft profile:
 daemon restart (`iii system daemon restart`, a crash), `iii deploy dev`,
 `iii host provision` and `iii deploy missions`. Afterwards III is booted and
 the stack is stopped: the configuration server, the agent and the arming
-authority run, every managed node is unconfigured. Parameters can be adjusted
+authority run (and the pose relay on `opti_track`, feeding PX4 once
+calibrated), every managed node is unconfigured. Parameters can be adjusted
 for the booted profile at once (the GUI, `iii config sync`): the always-on
 configuration server takes every write ([Configuration
 system](configuration-system.md), section 5.1). The boot opens a flight as a manual boot does.

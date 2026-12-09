@@ -161,6 +161,50 @@ def test_real_and_opti_track_each_keep_a_required_wifi_slot():
     ) < names.index("Activate this profile's Wi-Fi client")
 
 
+def test_opti_track_keeps_its_rigid_body_id_in_a_host_environment_file():
+    """The pose relay's rigid body is a host setting (/etc/iii/opti_track.env),
+    given once and required for opti_track before anything changes."""
+    values = yaml.safe_load(VARS.read_text(encoding="utf-8"))
+    assert values["iii_opti_track_env_file"] == "/etc/iii/opti_track.env"
+    assert values["iii_opti_track_rigid_body_id"] == ""
+    given = "(iii_opti_track_rigid_body_id | default('') | string | length) > 0"
+    missing = "(iii_opti_track_rigid_body_id | default('') | string | length) == 0"
+
+    preflight = {
+        task["name"]: task
+        for task in yaml.safe_load((ANSIBLE / "roles/preflight/tasks/main.yml").read_text(encoding="utf-8"))
+    }
+    read = preflight["Read the stored OptiTrack rigid-body ID"]
+    assert read["ansible.builtin.command"]["argv"][-1] == "{{ iii_opti_track_env_file }}"
+    assert read["check_mode"] is False and read["changed_when"] is False
+    assert read["when"] == ["iii_profile == 'opti_track'", missing]
+    require = preflight["Require the OptiTrack rigid-body ID for opti_track"]
+    assert require["ansible.builtin.assert"]["that"] == ["iii_opti_track_rigid_body_stored.rc == 0"]
+    assert require["when"] == ["iii_profile == 'opti_track'", missing]
+    assert "--opti-track-rigid-body-id" in require["ansible.builtin.assert"]["fail_msg"]
+
+    tasks = {
+        task["name"]: task
+        for task in yaml.safe_load(
+            (ANSIBLE / "roles/runtime_control_plane/tasks/main.yml").read_text(encoding="utf-8")
+        )
+    }
+    store = tasks["Store the OptiTrack rigid-body ID"]["ansible.builtin.lineinfile"]
+    assert store["path"] == "{{ iii_opti_track_env_file }}"
+    assert store["regexp"] == "^III_OPTI_TRACK_RIGID_BODY_ID="
+    assert store["line"] == "III_OPTI_TRACK_RIGID_BODY_ID={{ iii_opti_track_rigid_body_id }}"
+    assert store["create"] is True and store["mode"] == "0644"
+    assert tasks["Store the OptiTrack rigid-body ID"]["when"] == given
+
+    # The daemon (and so the relay, a boot-level entity) and the Runtime API read it.
+    for unit in ("iii-system-daemon.service", "iii-runtime-api.service"):
+        text = (ANSIBLE.parent / "systemd" / unit).read_text(encoding="utf-8")
+        lines = text.splitlines()
+        assert lines.index("EnvironmentFile=-/etc/iii/opti_track.env") > lines.index(
+            "EnvironmentFile=/etc/iii/runtime.env"
+        )
+
+
 def test_provisioning_ends_by_restarting_the_daemon_and_the_runtime_api():
     tasks = yaml.safe_load(
         (ANSIBLE / "roles/runtime_control_plane/tasks/main.yml").read_text(encoding="utf-8")

@@ -16,6 +16,19 @@
     mode: "0644"
   register: iii_runtime_env_file
 
+# The OptiTrack pose relay's rigid body (iii_opti_track_env_file): set only
+# when given, so later runs keep it; other III_OPTI_TRACK_* lines are kept.
+- name: Store the OptiTrack rigid-body ID
+  ansible.builtin.lineinfile:
+    path: "{{ iii_opti_track_env_file }}"
+    regexp: '^III_OPTI_TRACK_RIGID_BODY_ID='
+    line: "III_OPTI_TRACK_RIGID_BODY_ID={{ iii_opti_track_rigid_body_id }}"
+    create: true
+    owner: "{{ iii_runtime_owner_effective }}"
+    group: "{{ iii_runtime_group_effective }}"
+    mode: "0644"
+  when: (iii_opti_track_rigid_body_id | default('') | string | length) > 0
+
 - name: Create logind drop-in directory
   ansible.builtin.file:
     path: /etc/systemd/logind.conf.d

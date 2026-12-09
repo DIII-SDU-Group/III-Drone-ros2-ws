@@ -40,6 +40,14 @@ iii_ros_domain_id: 42
 # ground computer's RViz (docs/live-visualization.md). Must differ from the
 # stack domain and from the OptiTrack lab domain 0.
 iii_viz_ros_domain_id: 43
+# The OptiTrack pose relay's host settings (docs/opti-track-lab-readiness.md):
+# III_OPTI_TRACK_* in this file, read by the system daemon (and so the relay,
+# a boot-level entity) and the Runtime API. `iii host provision --profile
+# opti_track --opti-track-rigid-body-id <id>` sets the aircraft's Motive
+# rigid-body ID in it once; later runs keep it, and keep other settings added
+# by hand. opti_track provisioning is refused while it holds no ID.
+iii_opti_track_env_file: /etc/iii/opti_track.env
+iii_opti_track_rigid_body_id: ""
 # Optional Wi-Fi client (for example the OptiTrack lab network). The SSID and
 # passphrase are supplied only at provision time by `iii host provision
 # --wifi-ssid ...` through a private extra-vars file; never set them here.

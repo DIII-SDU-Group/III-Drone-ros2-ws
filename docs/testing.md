@@ -235,7 +235,11 @@ Samples the recorder lost are reported separately.
 The rehearsal flies the installed tracked default of the `real` parameter
 family, which `opti_track` uses, and the missions' placeholder geometry. For
 the run it sets the host's own living `opti_track` parameters aside and puts
-them back when the environment stops. It does not replace the lab acceptance in
+them back when the environment stops. The pose relay gets the rehearsal's
+rigid body and an identity calibration in a file of its own
+(`$CONFIG_BASE_DIR/opti_track/rehearsal/calibration.yaml`, through
+`.config/iii-opti-track.env`, which the devcontainer's daemon and Runtime API
+units read): the simulated gateway publishes the vehicle's own axes. It does not replace the lab acceptance in
 [the session checklist](opti-track-lab-session-checklist.md): axes, the
 rigid-body ID, the cage geometry and hover thrust are only known at the lab.
 
@@ -253,7 +257,9 @@ scripts/workspace/run_opti_track_rehearsal.py --target hil --host 192.168.1.251
 workstation simulation with the vision-only estimator and the simulated lab
 gateway, whose pose publisher is in lab ROS domain 0, as the lab's gateway is.
 On the Pi it adds a systemd drop-in that switches the daemon and the Runtime
-API to `opti_track` while keeping the HIL transport. `stop` removes the
+API to `opti_track` while keeping the HIL transport, and points the pose relay
+at the rehearsal's rigid body and its own identity calibration file, so the
+Pi's own calibration file is never touched. `stop` removes the
 drop-in and returns the Pi to its provisioned HIL profile. The report is
 `runtime/rehearsal/hil-<UTC>/report.json`, judged as in SIM from the Pi's node
 logs; rcl's start-up notice about the Pi's provisioned `ROS_LOCALHOST_ONLY=0`

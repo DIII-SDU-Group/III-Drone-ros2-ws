@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Living `opti_track` parameters for an OptiTrack rehearsal.
+"""Living `opti_track` parameters and the relay calibration for an OptiTrack rehearsal.
 
 A rehearsal qualifies the installed tracked default, not whatever values the
 host's living configuration has retained. `prepare` sets the host's own
-opti_track scope aside, seeds a fresh one from the installed default and sets
-the relay's rigid-body ID (a boot-time constant the lab sets from the GUI).
-`restore` puts the host's own scope back.
+opti_track scope aside and seeds a fresh one from the installed default. The
+pose relay is no managed node: its rigid-body ID and calibration file are
+host settings (III_OPTI_TRACK_RIGID_BODY_ID, III_OPTI_TRACK_CALIBRATION_FILE)
+that the rehearsal scripts give the system daemon and the Runtime API.
+`prepare` also writes the rehearsal's own calibration of the rigid body, the
+identity: the simulated lab gateway publishes the vehicle's own axes. It goes
+to a file of its own, so the host's calibration file is never touched, and
+its path is printed on the last line. `restore` puts the host's own scope
+back and removes the rehearsal calibration.
 
 Usage: opti_track_rehearsal_parameters.py prepare <rigid_body_id> | restore
 """
@@ -14,16 +20,19 @@ import shutil
 import sys
 from pathlib import Path
 
-import yaml
-
 from iii_drone_configuration.schema_utils import (
-    resolve_active_parameter_file,
+    resolve_config_base_dir,
     resolve_iii_config_dir,
     seed_runtime_configuration,
 )
+from iii_drone_runtime.opti_track_calibration_file import StoredCalibration, write_calibration
 
 PROFILE = "opti_track"
 SCOPE = (f"parameter_sets/{PROFILE}", f"profiles/{PROFILE}.yaml", f"state/{PROFILE}", f"shadows/{PROFILE}")
+
+
+def rehearsal_calibration_file() -> Path:
+    return Path(resolve_config_base_dir()) / "opti_track" / "rehearsal" / "calibration.yaml"
 
 
 def remove_scope(root: Path) -> None:
@@ -48,14 +57,19 @@ def prepare(rigid_body_id: int) -> None:
                 (backup / relative).parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(root / relative, backup / relative)
     seed_runtime_configuration(PROFILE)
-    path = Path(resolve_active_parameter_file(PROFILE))
-    document = yaml.safe_load(path.read_text())
-    document["/**"]["ros__parameters"]["/opti_track/pose_relay/rigid_body_id"] = rigid_body_id
-    path.write_text(yaml.safe_dump(document, sort_keys=False))
-    print(f"installed default with rigid_body_id {rigid_body_id} in {path}")
+    calibration = rehearsal_calibration_file()
+    write_calibration(calibration, StoredCalibration(
+        rigid_body_id=rigid_body_id, roll_deg=0.0, pitch_deg=0.0, yaw_deg=0.0, source="rehearsal",
+        note="the simulated lab gateway publishes the vehicle's own axes",
+    ))
+    print(f"installed opti_track default; identity calibration of rigid body {rigid_body_id}:")
+    print(calibration)
 
 
 def restore() -> None:
+    calibration = rehearsal_calibration_file()
+    if calibration.parent.is_dir():
+        shutil.rmtree(calibration.parent)
     root = Path(resolve_iii_config_dir())
     backup = root.parent / f"{root.name}.before-opti-track-rehearsal"
     if not backup.exists():

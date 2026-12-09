@@ -26,7 +26,10 @@ field test document, with an RC safety pilot.
   - rigid body 10, the Pi on `OptiTrack_5G` with stack domain 42, the PX4
     `opti_track` baseline and the pose relay;
   - the body-alignment calibration (yaw 88.47°, saved only in the Pi's
-    opti_track parameter set) and a hand check of the Motive axes;
+    opti_track parameter set; the relay now reads it from its own calibration
+    file, so import it once with `iii opti-track import-calibration`, see
+    [commissioning](opti-track-lab-readiness.md#5-calibrate-or-import-the-earlier-calibration-once))
+    and a hand check of the Motive axes;
   - `EKF2_EV_DELAY` 15 ms measured;
   - GUI custom operations: take-off, hover and land work; two fly-to-position
     rejections were correct (below the minimum target altitude, lowered to

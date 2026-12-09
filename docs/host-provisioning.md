@@ -230,6 +230,24 @@ iii host inspect --host iii-wired.local   # the enx* line lists only 10.42.0.15/
 ssh iii@10.42.0.15 'ip -4 addr show; systemctl is-active iii-wired-mdns.service'
 ```
 
+## OptiTrack rigid-body ID
+
+`opti_track` also needs the aircraft's Motive rigid-body ID for the pose
+relay. It is a host setting, not a managed parameter: give it once,
+
+```bash
+iii host provision --host <pi> --profile opti_track --opti-track-rigid-body-id 10
+```
+
+and provisioning stores it as `III_OPTI_TRACK_RIGID_BODY_ID` in
+`/etc/iii/opti_track.env`, which the system daemon (and so the relay, a
+boot-level entity) and the Runtime API read. Later runs keep it; the option
+replaces it. An `opti_track` run is refused, before anything changes, while
+the Pi has none stored and the option is not given. Other relay settings
+(`III_OPTI_TRACK_*`, see
+[OptiTrack lab readiness](opti-track-lab-readiness.md#how-the-aircraft-uses-motion-capture))
+may be added to that file by hand; provisioning keeps them.
+
 ## Wi-Fi client per profile
 
 `real` and `opti_track` require a Wi-Fi client, and each keeps its own on the
