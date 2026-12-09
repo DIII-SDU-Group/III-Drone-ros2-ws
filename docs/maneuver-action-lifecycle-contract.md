@@ -184,11 +184,10 @@ restarts the measured one-second rest proof; it never certifies physical rest.
 ## Object Approach Tracking
 
 `FlyToObject` and its following `HoverByObject` share an
-`ObjectTrackingSession` when the configured cable-landing controller supports
-its command-seed transition (currently `line_pid`). Selection depends on the
-controller capability, not on a SIM/HIL profile name. With the other landing
-controller (`trajectory_generator`), the approach interpolates to the live
-target without the tracking session.
+`ObjectTrackingSession` on every profile: cable landing always runs the line
+PID, which supports its command-seed transition. A fly-to-object replanned from
+a stopped state (rebase) continues without the session and interpolates to the
+live target.
 The original live object target, filtered nominal
 target, tracking correction and commanded target remain distinct. Arrival,
 feedback and successful results refer to the original nominal target; the
@@ -253,8 +252,7 @@ Before the subsequent CableLanding handover, the session finishes an owned
 bounded stop and requires an applied rest command. Line PID receives the stopped
 pose anchor before taking ownership through its existing mixed position/velocity
 channels. The first landing command remains subject to the ordinary reference
-guard. This does not establish corrected-session continuity through a
-`trajectory_generator` landing.
+guard.
 
 `minimum_target_altitude` remains a target constraint, including the current
 ground-altitude estimate. A session starting below that target level may still

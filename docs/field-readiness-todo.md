@@ -128,14 +128,21 @@ mounts, gripper geometry, RC and battery values).
       defaults; a living set that still holds them retires them into a shadow
       record at its next start. Nothing that flies changed: the defaults
       already used interpolation for every maneuver.
+- [x] 2026-12-09: **Cable landing is line PID only.** The user decided that
+      interpolation does not replace the MPC: `cable_landing_controller_type`
+      and the trajectory-generator landing path are gone, with the parameters
+      only that path read (`cable_landing_reference_truncate_radius`,
+      `cable_landing_target_upwards_velocity`) and trajectory mode 1. A living
+      set that still holds them retires them into a shadow record at its next
+      start.
 - [ ] **Unused parameters to retire** (found in the 2026-12-04 review): in
       both parameter sets `cable_landing_safety_margin_max_xy_position_error`,
       `cable_landing_safety_margin_cone_slope` and
       `cable_landing_safety_margin_cone_tolerance` are read but discarded
       (`cable_landing_maneuver_server.cpp:1632,1684-1685`: replaced by the
-      gripper V-gate), and `cable_landing_target_upwards_velocity` has no
-      effect with `line_pid`. Retire them (parameter manifest, both sets)
-      or document them as inert.
+      gripper V-gate). Retire them (parameter manifest, both sets) or document
+      them as inert. (`cable_landing_target_upwards_velocity` was retired
+      2026-12-09 with the cable-landing controller choice.)
 - [ ] **`cable_landing_max_retries` is not used** (found 2026-12-03). It is
       `mission/continuous_mission_orchestrator/cable_landing_max_retries: 3`
       in `III-Drone-Configuration/config/_params.yaml` and in

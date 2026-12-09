@@ -42,29 +42,11 @@ Validation:
 - Confirm selected candidate is the closest-to-center candidate according to the implemented metric.
 - Confirm powerline yaw is stable across repeated runs with the same image/candidate ordering.
 
-### Step 3. Shape final capture reference instead of dropping position/yaw
+### Step 3. (dropped)
 
-Goal:
-
-- Keep active lateral correction during final cable capture.
-
-Implementation:
-
-- Replace the current `truncateReferenceWithinSafetyZone()` behavior that returns `NaN` position/yaw near the cable.
-- When inside the capture transition radius, project `target_world - current_world` onto:
-  - conductor axis;
-  - horizontal axis perpendicular to conductor;
-  - vertical axis.
-- Suppress or clamp the conductor-axis component.
-- Preserve perpendicular-horizontal and vertical correction.
-- Reconstruct a normal world-frame setpoint and publish that downstream.
-- Keep controlled upward velocity, but combine it with the shaped position target.
-
-Validation:
-
-- Plot conductor position in the gripper yz-plane during final approach.
-- Confirm the conductor converges toward the V-gate center instead of drifting laterally once inside the old truncate radius.
-- Confirm the drone does not chase along-cable displacement near contact.
+Step 3 replaced the near-cable truncation of the trajectory-generator landing
+path. That path was removed (2026-12-09): cable landing always runs the line
+PID, which keeps cross-line and yaw correction active down to capture.
 
 ### Step 4. (dropped)
 
@@ -92,61 +74,10 @@ Validation:
 
 - For each failed or retried landing, the recorded data should show whether the issue came from perception freshness, yaw selection, target shaping, final lateral correction, or gripper latch/contact.
 
-### 1. Final approach gives up lateral correction too early
+### 1. (dropped)
 
-Current behavior:
-
-- `CableLandingManeuverServer::computeReference()` computes a target reference from the detected cable and sends it through the cable-landing trajectory generator.
-- The result is then passed through `truncateReferenceWithinSafetyZone()`.
-- Once `(state.position() - target_reference.position()).norm()` is within `/control/maneuver_controller/cable_landing_reference_truncate_radius`, currently `0.25 m`, the returned reference has `NaN` position and yaw but keeps velocity, acceleration, and yaw-rate fields.
-- Practically, this means the final close-range phase stops actively commanding lateral position/yaw toward the cable target and mostly continues with the vertical/upward behavior.
-
-Why this can cause misses:
-
-- The gripper V-gate is much tighter than the `0.25 m` truncate radius. Current V-gate config uses `/control/maneuver_controller/cable_landing_gripper_v_gate_half_width_at_reference_z = 0.08`.
-- A lateral error that is acceptable at the truncation radius can still be too large for the conductor to enter the gripper correctly.
-- If the drone enters the truncate radius with residual lateral error, there is no explicit close-range correction loop to drive the cable into the center of the V-gate.
-
-Code anchors:
-
-- `src/III-Drone-Core/src/control/maneuver/cable_landing_maneuver_server.cpp`
-- `CableLandingManeuverServer::computeReference()`
-- `CableLandingManeuverServer::truncateReferenceWithinSafetyZone()`
-- `/control/maneuver_controller/cable_landing_reference_truncate_radius`
-- `/control/maneuver_controller/cable_landing_gripper_v_gate_*`
-
-Suggested direction:
-
-- Replace the final `NaN` truncation behavior with a close-range gripper-frame servo.
-- In the close phase, ignore or de-weight along-cable error, keep correcting lateral gripper-frame error, and command a controlled upward velocity.
-- Add explicit telemetry for final-phase lateral error, vertical error, yaw error, target freshness, and latch state.
-
-Selected fix:
-
-- Do not simply keep ordinary full 3D position control enabled unchanged all the way through the maneuver.
-- The final reference is still published as a world-frame setpoint. The distinction between along-cable and perpendicular correction is made before publishing by projecting the world-frame error onto a cable-relative basis, shaping that error, and then reconstructing a world-frame target.
-- In practice:
-  - derive `cable_axis_world` from the matched conductor direction;
-  - derive `perpendicular_horizontal_world` as the horizontal axis orthogonal to `cable_axis_world`;
-  - decompose `error_world = target_world - current_world` into cable-axis, perpendicular-horizontal, and vertical components;
-  - clamp or suppress the cable-axis component;
-  - keep the perpendicular-horizontal and vertical components;
-  - reconstruct `shaped_target_world = current_world + shaped_error_world`.
-- Do keep position correction active all the way through in the axes that matter for capture:
-  - horizontal axis perpendicular to the conductor;
-  - vertical closure relative to the conductor/gripper;
-  - yaw-axis alignment using the undirected conductor direction.
-- Suppress or clamp along-cable position correction in the final capture phase. Along-cable error does not determine whether the conductor enters the gripper, and chasing it can inject unnecessary motion.
-- Replace `truncateReferenceWithinSafetyZone()` with a capture-phase reference shaper instead of returning `NaN` position/yaw. The shaped reference should continue to publish a valid position reference for the perpendicular and vertical components while allowing the along-cable component to remain current/start/clamped.
-- Keep the controlled upward velocity behavior, but combine it with active lateral correction rather than switching to velocity-only behavior near the cable.
-- Add a parameterized transition distance for entering this capture-phase controller. The existing truncate radius can be reused initially, but its meaning should become "start gripper-frame capture servo" rather than "drop position/yaw reference."
-- This is the fix to implement for item 1.
-
-Acceptance criteria:
-
-- Inside the current truncate radius, the cable landing controller still actively reduces gripper-frame lateral error.
-- A rosbag/plot can show conductor position in gripper yz-plane converging toward the V-gate center during the final phase.
-- Final approach does not rely on retry luck when entering the last 25 cm with small but nonzero lateral error.
+Finding 1 concerned the truncation in the trajectory-generator landing path,
+removed 2026-12-09; the line PID keeps lateral correction active to capture.
 
 ### 2. Perception can lose or bias the cable exactly when close
 
