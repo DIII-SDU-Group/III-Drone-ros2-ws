@@ -183,6 +183,13 @@ reading, is never written to. `hil` and `sim` fly a simulated PX4 and are not
 gated. The Runtime API route applies the same gate again, and refuses during a
 mission or custom operation. Refusals are `III_CONFIG_SYNC_VEHICLE_GATE`.
 
+Arming is held at III's arming authority (owner
+`runtime_api/configuration_sync`) while the sync writes: the Runtime API route
+holds it from the moment its gate passes until the server's result; the file
+write asks the Runtime API to hold it (`POST /cli/configuration/sync-hold`,
+released after the write, or by the Runtime after a 60 s lease). With III shut
+down no authority runs and nothing is held; the result says which applied.
+
 From a ground computer the command runs on the Pi and this checkout's tracked
 default travels with it, so an edited default needs no build. A parameter that
 is new in the default but not yet in the Pi's installed schema is reported and
