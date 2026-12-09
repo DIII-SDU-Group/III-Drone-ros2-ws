@@ -8,13 +8,28 @@
 
 1. `hough_transformer`
 - Ingests cable camera stream.
-- Computes cable angle-like features.
-- Publishes status and angle outputs.
+- Publishes the angle of the detected line nearest the image centre on
+  `cable_yaw_angle`, chosen by the normal-form distance
+  `|x0 cos(theta) + y0 sin(theta) - rho|`. A frame with no finite line (or
+  that does not convert) publishes nothing.
+- Publishes status.
 - Exposes start/stop `SystemCommand` service.
 
 2. `pl_dir_computer`
 - Consumes hough output and powerline estimates.
-- Publishes orientation/quaternion and status.
+- Validates every camera direction against the corridor axis of the stored
+  overview (pylon span, else the overview's direction, from the overview
+  providers' `overview_status`): a direction more than
+  `/perception/pl_dir_computer/corridor_axis_tolerance_rad` off is rejected,
+  and a fused direction off the corridor is dropped, not published. Without a
+  stored overview nothing is validated.
+- Publishes orientation/quaternion and status, and
+  `camera_direction_status` once a second while running: `available`, or
+  `unavailable: <reason>` when fewer than 3 camera directions in 3 s, or fewer
+  than half of them, agree with the corridor (low light, no cable in view).
+  While it is unavailable the mission takes no cable yaw
+  (`GetGripperAlignmentYaw` holds and the mission status reports it as a
+  degraded reason) and fly-to-object and hover-by-object hold the heading.
 - Exposes `SystemCommand` service.
 
 3. `pl_mapper`
@@ -287,3 +302,20 @@ again at use time. Operator behaviour, the capture gate, durability and the
 RTK base-session procedure:
 [Stored overviews](field-inspection-operations.md#stored-overviews).
 
+
+## Object maneuver heading under the conductor
+
+Fly-to-object and hover-by-object freeze the heading they start with (the
+mission aligned it with the cable just before, folded to the nearest
+cable-axis direction, at most 90 degrees). The perceived cable axis may then
+correct it by at most `/control/maneuver_controller/object_yaw_max_correction_rad`
+at `object_yaw_max_correction_rate_rad_s`; an axis more than
+`object_yaw_consistency_tolerance_rad` from the frozen heading is not followed,
+and a persistent inconsistency, or an unavailable camera direction, holds the
+heading with a throttled WARN. Hover-by-object continues the heading and
+correction of the fly-to-object it follows. The three limits are read at every
+update (they are runtime-editable); a reduced correction limit applies at once.
+Before 2026-12-09 both re-aligned
+with the perceived direction every cycle; with a camera direction that turns
+with the aircraft that loop has no fixed point (12-08 15-30-16Z: about 270
+degrees in 23 s under the conductor).
