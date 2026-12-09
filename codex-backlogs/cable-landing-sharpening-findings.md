@@ -66,26 +66,11 @@ Validation:
 - Confirm the conductor converges toward the V-gate center instead of drifting laterally once inside the old truncate radius.
 - Confirm the drone does not chase along-cable displacement near contact.
 
-### Step 4. Shape cable landing target before MPC
+### Step 4. (dropped)
 
-Goal:
-
-- Prevent the cable landing MPC from spending authority on irrelevant/noisy along-cable target error.
-
-Implementation:
-
-- Add a helper near `CableLandingManeuverServer::getUpdatedTargetReference()`.
-- Decompose the target error using the matched conductor direction.
-- Preserve current/start along-cable coordinate, or clamp along-cable movement to a small limit.
-- Keep perpendicular-horizontal and vertical target components.
-- Feed the reconstructed world-frame target into the existing `trajectory_mode_t::cable_landing` MPC path.
-- Do not modify the generated MATLAB MPC solver in this step.
-
-Validation:
-
-- Add debug telemetry for along-cable, perpendicular-horizontal, and vertical target error before and after shaping.
-- Confirm the MPC reference no longer moves meaningfully along the conductor in response to perception noise.
-- Confirm cable landing accuracy improves or remains stable across varied start positions.
+Step 4 shaped the cable-landing target before the legacy MPC. It was dropped
+when the MPC was removed (2026-12-09); the default `line_pid` landing already
+controls only the cross-line and yaw errors, with along-cable control off.
 
 ### Step 5. Add focused debug telemetry and plots
 
@@ -155,7 +140,7 @@ Selected fix:
 - Replace `truncateReferenceWithinSafetyZone()` with a capture-phase reference shaper instead of returning `NaN` position/yaw. The shaped reference should continue to publish a valid position reference for the perpendicular and vertical components while allowing the along-cable component to remain current/start/clamped.
 - Keep the controlled upward velocity behavior, but combine it with active lateral correction rather than switching to velocity-only behavior near the cable.
 - Add a parameterized transition distance for entering this capture-phase controller. The existing truncate radius can be reused initially, but its meaning should become "start gripper-frame capture servo" rather than "drop position/yaw reference."
-- This is the fix to implement for item 1 before considering larger MPC changes.
+- This is the fix to implement for item 1.
 
 Acceptance criteria:
 
@@ -259,79 +244,10 @@ Acceptance criteria:
 - Powerline yaw no longer depends on candidate ordering except through the intended metric.
 - A regression test catches the missing `best_dist` update.
 
-### 4. Cable landing MPC likely chases dimensions that do not matter enough
+### 4. (dropped)
 
-Current behavior:
-
-- Cable landing computes a world-frame target reference with position and yaw.
-- The trajectory generator uses `trajectory_mode_t::cable_landing` and cable-landing MPC parameters.
-- The cable landing safety checks now de-emphasize along-cable error in some places, but the target reference itself is still a full 3D position/yaw objective.
-- Along-cable position is not critical for successful gripper capture; perpendicular-to-cable lateral error, vertical closure, and yaw-axis alignment are critical.
-- The current generated MATLAB MPC interface exposes diagonal weight vectors only: `weights.y[6]` for `[x, y, z, vx, vy, vz]`, `weights.u[3]` for acceleration effort, and `weights.du[3]` for jerk/input-rate effort.
-- The III wrapper currently fills those vectors from scalar config parameters such as `/control/trajectory_generator/cable_landing_MPC_wx`, `wy`, `wz`, `wvx`, `wvy`, and `wvz`.
-
-Why this can cause misses:
-
-- If the MPC spends effort reducing along-cable error or following noisy along-cable target motion, that authority is not being used for the lateral/vertical contact problem.
-- Perception noise along the conductor should not cause meaningful drone motion.
-- The final success condition is physical capture by the gripper, not exact world-position convergence.
-- A full-position objective can introduce unnecessary lateral/yaw motion close to the cable if the detected line pose shifts.
-
-Code anchors:
-
-- `src/III-Drone-Core/src/control/maneuver/cable_landing_maneuver_server.cpp`
-- `CableLandingManeuverServer::computeReference()`
-- `CableLandingManeuverServer::getUpdatedTargetReference()`
-- `src/III-Drone-Core/src/control/trajectory_generator.cpp`
-- `TrajectoryGenerator::setupMPC()`
-- `TrajectoryGenerator::stepMPC()`
-- `trajectory_mode_t::cable_landing`
-- `/control/trajectory_generator/cable_landing_MPC_*`
-- `src/III-Drone-Core/src/extern/matlab_MPC_5Hz_hp10/mpcmoveCodeGeneration_types.h`
-- `pos_MPC::struct7_T`
-
-Feasibility note:
-
-- A true powerline-orientation-aware quadratic cost in world coordinates needs a rotated/dense position weight matrix, for example high weight on the horizontal axis perpendicular to the conductor and low weight along the conductor.
-- The current generated solver path does not expose a dense `Q` matrix or cross terms. It exposes only diagonal output weights, so dynamic dense weight construction is not directly available without changing/regenerating the MPC interface.
-- A world-axis-only approximation is possible by recomputing effective `wx/wy` from conductor yaw, but it drops the cross term of the rotated quadratic. It is only exact when the conductor axes are aligned with the world axes, so it is not the preferred fix.
-- The most feasible near-term approach is to precondition the target before it enters MPC: decompose cable landing error into along-cable, horizontal-perpendicular-to-cable, and vertical components, then suppress or clamp the along-cable component. This keeps the existing MPC unchanged while preventing it from chasing irrelevant along-cable motion.
-- The stronger medium-term approach is a cable-frame MPC wrapper: transform state, velocity, target, and bounds into a local frame whose x-axis is the conductor direction, run the existing diagonal-weight MPC with low local-x weight and high local-y/z weights, then transform the planned trajectory/reference back to world. This gives the desired rotated weighting without requiring a dense solver, but it must be validated carefully because acceleration and velocity limits are also currently axis-specific.
-- The full solver-level approach is to regenerate or replace the MPC so it accepts a parameterized dense output weighting matrix, or accepts an online frame transform as part of the generated model. That is feasible but much heavier than the cable landing fixes we need first.
-
-Suggested direction:
-
-- Make cable landing control explicitly operate in a cable/gripper-relative frame for the final phase.
-- Ignore or strongly de-weight along-cable error.
-- Prioritize gripper-frame lateral error, vertical closure rate, and yaw-axis alignment.
-- Start with target preconditioning in `CableLandingManeuverServer::getUpdatedTargetReference()` or a small helper close to it: preserve the current/start along-cable coordinate while still commanding the detected conductor's perpendicular and vertical contact geometry.
-- If target preconditioning is insufficient, add the cable-frame MPC wrapper as a dedicated `trajectory_mode_t::cable_landing` path instead of trying to mutate world-axis weights every tick.
-- Consider a two-phase controller:
-  - acquisition phase: get under the target and align yaw;
-  - capture phase: slow upward motion with continuous lateral gripper-frame correction.
-- Add MPC/reference telemetry that reports error decomposition as along-cable, perpendicular-to-cable, vertical, yaw-axis, and yaw-rate.
-
-Suggested near-term fix:
-
-- Implement this outside the generated MPC implementation.
-- In the cable landing maneuver layer, shape the target before it is passed to the trajectory generator/MPC.
-- Add a helper near `CableLandingManeuverServer::getUpdatedTargetReference()` that decomposes the target error using the matched conductor direction:
-  - `along`: axis parallel to the conductor;
-  - `perpendicular_horizontal`: horizontal axis orthogonal to the conductor;
-  - `vertical`: world/ROS vertical axis.
-- Suppress or clamp the `along` component so cable landing does not chase noisy displacement along the conductor.
-- Preserve active correction in `perpendicular_horizontal` and `vertical`, because those are the dimensions that determine whether the conductor enters the gripper.
-- Keep yaw alignment using the existing undirected cable-axis convention, where gripper x-axis may align with either positive or negative conductor direction.
-- Feed the resulting shaped world-frame target into the existing `trajectory_mode_t::cable_landing` MPC path.
-- Do not modify the generated MATLAB MPC solver for this first fix.
-- Do not add dense weight matrices for this first fix.
-- Do not dynamically rewrite `wx/wy/wz` as a substitute for rotated weights; that is only an approximation and loses the cross term.
-
-Acceptance criteria:
-
-- Cable landing control objective explicitly separates along-cable error from perpendicular and vertical error.
-- Close-range cable landing does not command meaningful along-cable chasing in response to noisy target estimates.
-- Logs/plots show perpendicular gripper-frame error decreasing monotonically or with bounded transient during the capture phase.
+Finding 4 concerned the legacy cable-landing MPC weighting and was dropped with
+the MPC (2026-12-09).
 
 ## In Progress
 

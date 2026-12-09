@@ -72,8 +72,8 @@ field test document, with an RC safety pilot.
 - [x] 2026-12-04: **CableTakeoff on the real profile.** Resolved: CableTakeoff
       always builds one jerk-bounded quintic from the measured state
       (`cable_takeoff_maneuver_server.cpp:363`), on every profile; the
-      `cable_takeoff_MPC_*` parameters are no longer read (see the unused
-      parameters below).
+      `cable_takeoff_MPC_*` parameters were retired with the legacy MPC
+      (2026-12-09, see the unused parameters below).
 - [ ] **Pi USB-Ethernet carrier loss.** The adapter lost carrier for 3 s during
       a soak. Check whether the aircraft's flight-controller link uses the same
       kind of adapter, and how the stack rides through a dropout.
@@ -118,14 +118,23 @@ mounts, gripper geometry, RC and battery values).
       reads it today (perception uses only the line direction), but bags and
       future features need the real intrinsics: calibrate with a checkerboard
       and point `camera_info_url` at the stored file.
+- [x] 2026-12-09: **Legacy MPC parameters retired.** The legacy MATLAB MPC
+      was removed from the whole system, with every parameter that belonged to
+      it: `cable_takeoff_MPC_*`, `cable_landing_MPC_*`, `position_MPC_*`,
+      `MPC_N`, `MPC_use_state_feedback`, `cable_landing_use_mpc`,
+      `fly_to_position_use_mpc`, `fly_to_object_use_mpc` and
+      `generate_trajectories_asynchronously_with_delay` (it only acted on MPC
+      requests). They are gone from the parameter manifest and both tracked
+      defaults; a living set that still holds them retires them into a shadow
+      record at its next start. Nothing that flies changed: the defaults
+      already used interpolation for every maneuver.
 - [ ] **Unused parameters to retire** (found in the 2026-12-04 review): in
       both parameter sets `cable_landing_safety_margin_max_xy_position_error`,
       `cable_landing_safety_margin_cone_slope` and
       `cable_landing_safety_margin_cone_tolerance` are read but discarded
       (`cable_landing_maneuver_server.cpp:1632,1684-1685`: replaced by the
-      gripper V-gate), the `cable_takeoff_MPC_*` set is unused (quintic
-      take-off), and `cable_landing_use_mpc` / `cable_landing_target_upwards_velocity`
-      have no effect with `line_pid`. Retire them (parameter manifest, both sets)
+      gripper V-gate), and `cable_landing_target_upwards_velocity` has no
+      effect with `line_pid`. Retire them (parameter manifest, both sets)
       or document them as inert.
 - [ ] **`cable_landing_max_retries` is not used** (found 2026-12-03). It is
       `mission/continuous_mission_orchestrator/cable_landing_max_retries: 3`

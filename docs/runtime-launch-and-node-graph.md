@@ -288,7 +288,7 @@ mission is refused; `opti_track` runs no optional entity.
 - `pl_mapper`: line mapping/stateful powerline estimate manager.
 
 ### 3.2 Core Control Nodes
-- `trajectory_generator`: reference trajectory generation (MPC interactions present).
+- `trajectory_generator`: reference trajectory generation (jerk-bounded interpolation, the cable-takeoff quintic and the cable-aware A* + LLS planner).
 - `maneuver_controller`: action servers for maneuver primitives and scheduling.
 - `drone_frame_broadcaster`: publishes frame transform/heartbeat status.
 
