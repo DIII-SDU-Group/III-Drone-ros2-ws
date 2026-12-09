@@ -231,14 +231,19 @@ aircraft's measured PX4 battery state.
 ## Configuration Changes
 
 Every configuration change requires the configuration server to be available
-and to accept the typed value. Changes are rejected while Mission owns control.
+(it runs whenever III is booted, also with the stack stopped) and to accept the
+typed value. With the stack stopped, a value is saved and each node takes it
+when it starts; the GUI's answer says which values were applied live. Changes are rejected while Mission owns control.
 Non-constant parameters may be updated while disarmed and landed or while PX4
 is in Hold. Constant parameters may be edited only while disarmed and landed;
 the GUI marks them **Only valid after system restart** after persistence.
 
-Use **Parameter cold restart** on the engineering Runtime page to restart all
-managed nodes except the configuration server and promote accepted constant
-values. An ordinary full cold restart also consumes the same saved values.
+Use **Parameter cold restart** ("Apply pending constants") on the engineering
+Runtime page to restart III cold (shutdown and boot, the open flight continues,
+then start; also from a stopped stack) and promote accepted constant values:
+a constant is read only when a process starts, so a stack stop and start does
+not take it. An ordinary full cold restart also consumes the same saved
+values.
 Neither restart is automatic, and both remain gated by fresh disarmed-and-landed
 state.
 

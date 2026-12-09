@@ -165,14 +165,18 @@ These wrappers are useful where:
 - a nested launch fragment should appear as one managed entity
 - process-level monitoring should stay inside the supervision package
 
-`micro_ros_agent` and `arming_authority` are boot-level entities: supervised
-processes (not lifecycle wrappers) that run whenever III is booted. `iii
+`configuration_server`, `micro_ros_agent` and `arming_authority` are
+boot-level entities: supervised processes (not lifecycle wrappers) that run
+whenever III is booted. `iii
 system boot` starts them, `iii system shutdown` stops them, and `iii system
 start`, `stop` and warm `restart` leave them alone unless named in
 `--select-nodes`. An exit restarts them with a bounded backoff (2 s doubling
 up to 30 s for quick exits); the arming authority is also restarted when its
 status heartbeat stays away for 10 s. Each exit and restart is logged and
-noted in the open flight's timeline. They can still be controlled by hand:
+noted in the open flight's timeline. The configuration server is restarted
+when its heartbeat stays away for 15 s, and a stop gives it 20 s to finish a
+write in progress (it exits on SIGTERM once that write ends). They can still be
+controlled by hand:
 
 ```bash
 iii system service start micro_ros_agent
@@ -181,7 +185,13 @@ iii system service restart micro_ros_agent
 ```
 
 The agent's readiness is based on FMU topic heartbeats, so the process can be
-alive while PX4 is unavailable; `iii system start` waits for it. See
+alive while PX4 is unavailable; `iii system start` waits for it. Every entity
+whose nodes use III managed parameters depends on `configuration_server:
+ready`, so `iii system start` waits for the configuration server the same way
+and the managed nodes find it ready when they configure. Because it stays up
+while the stack is stopped, parameters can be read and written for the booted
+profile at any time ([Configuration system](configuration-system.md), section
+5.1). See
 [Runtime launch and node graph](runtime-launch-and-node-graph.md), sections
 2.3 (boot-level entities), 7 (arming authority) and 8 (managed parameters).
 
@@ -200,7 +210,8 @@ opens the tmux session):
 1. `iii system boot`
    - starts `iii-system-daemon.service` through systemd if needed
    - boots the canonical launch graph for the selected profile
-   - starts the boot-level entities (`micro_ros_agent`, `arming_authority`)
+   - starts the boot-level entities (`configuration_server`, `micro_ros_agent`,
+     `arming_authority`)
    - returns a tmux session description to the CLI
 
 Daemon service control is available through:
@@ -219,7 +230,8 @@ iii system daemon logs --follow
 
 3. `iii system start`
    - starts the stack services (never a boot-level entity)
-   - waits for the services the nodes depend on (the agent's readiness)
+   - waits for the services the nodes depend on (the configuration server's
+     and the agent's readiness)
    - configures and activates managed nodes in dependency order
    - leaves service-blocked nodes inactive and reports them
 
@@ -243,8 +255,8 @@ On a provisioned Pi the system daemon boots III by itself whenever it starts.
 It never starts the stack: Start stays a deliberate operator action.
 
 **Boot** and **shutdown** are the III runtime: the supervisor and its
-boot-level entities (the DDS agent `micro_ros_agent` and the arming authority
-`arming_authority`). **Start** and **stop** are the supervised ROS 2 stack.
+boot-level entities (the configuration server `configuration_server`, the DDS
+agent `micro_ros_agent` and the arming authority `arming_authority`). **Start** and **stop** are the supervised ROS 2 stack.
 
 ### When
 
@@ -253,8 +265,11 @@ Once per daemon start, when the host has a provisioned aircraft profile:
 `hil` (written by `iii host provision`). A daemon start is a power-on, a
 daemon restart (`iii system daemon restart`, a crash), `iii deploy dev`,
 `iii host provision` and `iii deploy missions`. Afterwards III is booted and
-the stack is stopped: the agent and the arming authority run, every managed
-node is unconfigured. The boot opens a flight as a manual boot does.
+the stack is stopped: the configuration server, the agent and the arming
+authority run, every managed node is unconfigured. Parameters can be adjusted
+for the booted profile at once (the GUI, `iii config sync`): the always-on
+configuration server takes every write ([Configuration
+system](configuration-system.md), section 5.1). The boot opens a flight as a manual boot does.
 
 | Profile | Host | Auto-boot |
 | --- | --- | --- |
@@ -267,7 +282,8 @@ no daemon of its own, so it is unaffected.
 
 Auto-boot does not run the PX4 parameter baseline check or the
 disarmed-and-landed check that the Runtime API and the CLI apply to an
-operator's boot: it only brings up the agent and the arming authority, which
+operator's boot: it only brings up the configuration server, the agent and the
+arming authority, which
 holds arming while a lifecycle command runs. `iii system start` still checks
 the baseline (and the Runtime API the vehicle state) before the stack starts.
 

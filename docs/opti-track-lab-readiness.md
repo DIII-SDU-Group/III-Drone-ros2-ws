@@ -140,9 +140,10 @@ QGroundControl <--telemetry radio--> PX4
   yaw; vision is the height reference and the barometer is the backup. There is
   no GPS and no magnetometer. Without vision the EKF dead-reckons for at most
   1 s (`EKF2_NOAID_TOUT`) before PX4's position failsafes act.
-- **Reduced graph.** Supervision runs `configuration_server`, `tf`,
-  `trajectory_generator`, `maneuver_controller`, `mission_executor`,
-  `custom_operation`, `micro_ros_agent`, and the pose relay. There is no
+- **Reduced graph.** Supervision runs `tf`, `trajectory_generator`,
+  `maneuver_controller`, `mission_executor`, `custom_operation`, the
+  boot-level `configuration_server`, `micro_ros_agent` and `arming_authority`,
+  and the pose relay. There is no
   payload, perception, overview provider, cable camera, or mmWave node; see
   [the node graph](runtime-launch-and-node-graph.md). The system daemon
   records one rosbag per flight; see [Flight data](flight-data.md).

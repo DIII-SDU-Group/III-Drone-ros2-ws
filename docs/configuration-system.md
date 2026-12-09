@@ -11,9 +11,13 @@
 ## 2. Key Components
 
 1. `configuration_server_node.py`
-- Optional coordination authority while running.
-- Provides manifest, snapshot, durable batch-Apply, and session-status services.
-- Handles profile-scoped active parameter-set selection for `real` and `sim`.
+- The coordination authority, always on while III is booted (section 5.1): a
+  plain ROS 2 node, not a lifecycle node, run by the system daemon as a
+  boot-level entity.
+- Provides manifest, snapshot, durable batch-Apply, default-sync and
+  session-status services.
+- Handles profile-scoped active parameter-set selection for the booted
+  profile.
 
 2. `tuning.py`
 - Owns immutable baselines, monotonic revisions, canonical checksummed WALs,
@@ -47,7 +51,7 @@ The schema manifest stores managed parameter definitions with:
 - optional: `constant`, `min`, `max`, `options`
 
 ### 3.3 Snapshot Files (`$CONFIG_BASE_DIR/iii_drone/parameter_sets/<profile>/snapshots/*.yaml`)
-Saved runtime snapshots use the normal ROS parameter-file format and are managed by the optional configuration server.
+Saved runtime snapshots use the normal ROS parameter-file format and are managed by the configuration server.
 
 ## 4. Runtime Selection Logic
 
@@ -59,6 +63,89 @@ Paths are resolved under:
 - `$CONFIG_BASE_DIR/iii_drone/...`
 
 ## 5. Service Contract Role
+
+### 5.1 Always on while III is booted
+
+The configuration server is a boot-level entity of the system daemon, like the
+DDS agent and the arming authority
+([Runtime launch and node graph](runtime-launch-and-node-graph.md), section
+2.3). It is a plain ROS 2 node; lifecycle nodes are only the managed stack
+nodes.
+
+- `iii system boot` starts it for the booted profile (`III_SYSTEM_PROFILE` and
+  `III_CONFIGURATION_MANAGED_PARAMETER_NODES` are set on its command line). At
+  process start it loads the schema and the profile's active living set, opens
+  the tuning session (WAL) and creates every service, then publishes its
+  readiness heartbeat `/configuration/configuration_server/heartbeat`
+  (`std_msgs/Header`, 1 Hz, `frame_id` = the profile). A server that cannot
+  load exits with code 1.
+- `iii system start`, `stop` and warm `restart` never start, stop or restart
+  it. A start waits for its readiness (up to 60 s) before it configures any
+  entity whose nodes use III managed parameters (each has
+  `service_depend: configuration_server: ready`), so the managed nodes find it
+  ready when they configure. A selected start waits for it while it is still
+  starting.
+- An exit restarts it after 2 s, doubling for quick exits up to 30 s; a
+  heartbeat missing for 15 s (a hung process) restarts it too. `iii system
+  shutdown` stops it; a cold full `iii system restart --cold` is a shutdown
+  and a boot, so it restarts it like every boot-level entity.
+- On SIGTERM it finishes the write in progress (a batch Apply or sync holds
+  the server's state lock from start to end; up to 15 s, within the daemon's
+  20 s stop timeout), then refuses every further write ("the configuration
+  server is stopping; nothing was written") and exits 0. Each WAL record is
+  written atomically, so even a hard kill leaves a consistent journal: the
+  restarted server continues the same session and revision, and a batch cut
+  off between its prepared and commit records is terminalized from the
+  observed values at the next full graph pass (committed, aborted, or a
+  divergent fault).
+
+Parameters are therefore adjustable whenever III is booted, for the booted
+profile, with the stack started or stopped:
+
+| Value | Stack running | Stack stopped |
+| --- | --- | --- |
+| runtime-changeable, a running node declares it | set on every node that declares it, read back, persisted | - |
+| runtime-changeable, no running node declares it | persisted in the active set and held by the server, which sets it on the node when the node starts and announces itself | the same, for every node at the stack's next start |
+| boot-only (`constant`/`static`) | persisted, pending until III restarts | the same |
+
+How a node gets its values: a node declares its managed parameters from the
+parameter file its process was launched with (the active set resolved when
+III booted), then announces itself
+(`/configuration/configuration_server/managed_node_available`) at its
+configure, and the server sets every runtime-changeable value that differs
+from its own. A stack stop and start keeps each node's process, so it is this
+reconciliation that brings the values applied in between. Boot-only values are
+read only when a process starts: a node refuses to change them live, a
+lifecycle stop and start keeps them, and a respawned process reuses its boot's
+parameter file. They take effect when III boots again (`iii system shutdown`
+and `boot`, a cold full `iii system restart --cold`, or the parameter cold
+restart below).
+
+A value no running node declares is accepted by every write path (GUI Apply,
+snapshot load, `iii config sync`, the legacy single-parameter service): its
+per-parameter result is `persisted; no running node declares it, so its node
+takes it when it starts`, and the Runtime API's Apply answer says how many
+values were applied live, saved for their node's start, or are boot-only and
+pending. Before deciding that no node declares a value, the server reconciles
+a node that has just announced itself, so it is set live. A divergent fault
+left while no node runs is reconciled from the persisted values (nothing live
+is left to set back).
+
+Pending boot-only values survive the stack's stop and the server's restart
+(the journal holds them). The server confirms them from a fresh readback of
+the whole graph with the **parameter cold restart**
+(`runtime.parameter_cold_restart`, "Apply pending constants" on the GUI's
+Runtime page): a cold full restart of III (the daemon's `restart --cold`
+without `--select-nodes`: shutdown and boot, the open flight continues, then
+a whole start), so every process reads the active set, followed by the
+confirmation. The configuration server restarts with that boot like every
+boot-level entity; its journal session and revision continue. The stack runs
+afterwards, also when it was stopped. It is gated like every constant write:
+the aircraft disarmed and landed, no mission or custom operation. A whole
+start through the Runtime API (`runtime.start`) also tries to confirm pending
+values; it succeeds only when III has booted since they were written.
+
+### 5.2 Clients and the managed-node allowlist
 
 Configuration server services are used by:
 - core nodes during configuration
@@ -85,10 +172,11 @@ High-value services in operations:
 - `get_parameter_file` (non-destructive arbitrary-set retrieval)
 
 Batch Apply validates every edit before a durable prepare record, applies and
-reads back all live values, atomically persists the active set, then durably
-commits. Failure compensates prior updates; failed compensation enters an
-explicit divergent fault and blocks writes. Restart-required values stay pending
-until fresh whole-graph readback after full stop/start or a cold restart.
+reads back all live values (a value no running node declares is persisted
+only, section 5.1), atomically persists the active set, then durably commits.
+Failure compensates prior updates; failed compensation enters an explicit
+divergent fault and blocks writes. Restart-required values stay pending until
+a fresh whole-graph readback after III restarts (section 5.1).
 
 ## 6. Snapshot Retrieval And Mirror Contract
 
@@ -153,13 +241,15 @@ iii config sync --host <pi> --profile opti_track --mode defaults
   (a named snapshot, or the runtime snapshot of earlier GUI applies) is left in
   place.
 
-The command runs on the runtime host and picks one of two ways to write:
+The command runs on the runtime host and picks one of two ways to write. The
+system daemon says whether III is booted and with which profile (when the
+daemon cannot be asked, a running configuration server process counts as
+booted):
 
-| The runtime host has | Write | Takes effect |
+| III on the runtime host | Write | Takes effect |
 | --- | --- | --- |
-| an active configuration server running this profile (the stack started) | through the server: the local Runtime API's `POST /cli/configuration/sync-defaults` calls the server's `sync_default_parameter_set`, the same durable batch as the GUI's Apply | runtime-changeable values at once (set on every running node and read back); boot-only (`constant`/`static`) values are persisted and pending until their node starts next, as for a GUI apply; a value no running node declares is persisted and taken by its node when it starts |
-| no active configuration server (III shut down, or booted with the stack stopped as after every daemon start), or one running another profile | the living files directly; nothing writes them back | at the next system start |
-| a configuration server configured but not active | refused: stop the stack (`iii system stop`) or start it | nothing changes |
+| booted with this profile, stack started or stopped (its configuration server is always on) | through the server: the local Runtime API's `POST /cli/configuration/sync-defaults` calls the server's `sync_default_parameter_set`, the same durable batch as the GUI's Apply | runtime-changeable values at once on every running node (set and read back); a value no running node declares (the stack is stopped, or its node does not run) is persisted and set by the server on its node when the node starts; boot-only (`constant`/`static`) values are persisted and pending until III restarts, as for a GUI apply |
+| shut down, or booted with another profile | the living files directly; no server holds them | when III next boots and starts this profile |
 
 Through the server the sync is one transaction: the server checks that its
 revision and the living default's SHA-256 are still those the plan was made
@@ -171,9 +261,11 @@ for byte; the result is `rejected` and nothing changed. When setting a value
 back fails too, the result is `partial` (`III_CONFIG_SYNC_PARTIAL`): the server
 holds a divergent fault, blocks further writes and retries the exact prior
 values itself; the findings name what may differ and the kept snapshot, and
-`iii config status` shows the session. A server that runs but that the Runtime
-API cannot reach refuses the sync; the files are never written underneath a
-running server.
+`iii config status` shows the session. While III is booted the command waits up
+to 60 s for the server to answer through the Runtime API (it loads for a few
+seconds after a boot, an auto-boot included, or an automatic restart); when it
+still does not answer, the sync is refused: the files are never written
+underneath a booted III.
 
 Vehicle gate: on an aircraft profile (`real`, `opti_track`; the host's
 provisioned profile decides) PX4 must report the aircraft disarmed and
@@ -199,20 +291,17 @@ left out: it arrives with `iii deploy dev --build`. On the runtime host itself
 
 `iii deploy dev --parameters defaults` runs the same synchronization for the
 Pi's provisioned profile after the restart. The restarted daemon boots III by
-itself but never starts the stack, so the configuration server is unconfigured
-and the sync writes the files. How it runs depends on a fresh vehicle reading
+itself but never starts the stack; the booted III's configuration server runs,
+so the sync writes through it (values no running node declares are persisted
+for the nodes' start). How it runs depends on a fresh vehicle reading
 (see [build and environments](build-and-environments.md)): without `--force`
 after a fresh disarmed-and-landed reading, not at all after a fresh armed or
 flying one, and with `--force` only when no fresh reading arrived within 45 s.
 `--parameters keep` is the default.
 
-`iii config sync` writes through the configuration server only while it is
-active (the stack started). With III shut down, or booted with the stack
-stopped (the state after every daemon start), the server holds nothing and the
-files are written directly; they take effect at the next start. A server that
-is configured but not active (`iii system start --skip-activate`, `iii system
-stop --skip-cleanup`) holds values without serving writes, so the sync is
-refused until the stack is stopped or started.
+`iii config sync` writes through the configuration server whenever III is
+booted with the profile, stack started or stopped (the server is always on,
+section 5.1); only with III shut down are the files written directly.
 
 ### 7.2 Inspecting The Pi And Adopting Its Values (`iii config`)
 
@@ -241,8 +330,9 @@ selected.
 
 Where the values come from: for the profile the configuration server runs,
 the server itself (live values; a boot-only value set but not yet booted counts
-with its pending value). For any other profile, or while the system is
-stopped, the profile's active living set on the runtime host's disk, through
+with its pending value), also while the stack is stopped. For any other
+profile, or while III is shut down, the profile's active living set on the
+runtime host's disk, through
 the read-only `GET /cli/configuration/living-set` (contract
 `ConfigurationLivingSet`); the output says so. Pending boot-only values and the
 journal exist only for the profile the server runs. Snapshots are downloaded

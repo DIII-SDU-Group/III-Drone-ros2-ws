@@ -22,19 +22,21 @@ Operational sequence:
 4. The daemon instantiates the canonical `LaunchDescription` through ROS 2 launch.
 5. The daemon prepares the supervised processes of the same system
    specification and starts the **boot-level entities** (section 2.3): the
-   DDS agent `micro_ros_agent` and the arming authority `arming_authority`.
-   They run from now until `iii system shutdown`.
+   configuration server `configuration_server`, the DDS agent
+   `micro_ros_agent` and the arming authority `arming_authority`. They run
+   from now until `iii system shutdown`.
 6. The CLI requests the tmux view model from `iii_drone_supervision/tmux_spec.py` and creates the operator session.
 7. `iii system start` starts the stack services and performs lifecycle-style
-   configure/activate control over managed nodes. It waits for the agent's
-   readiness as before but never starts, stops or restarts a boot-level
-   entity; `iii system stop` leaves them running.
+   configure/activate control over managed nodes. It waits for the
+   configuration server's and the agent's readiness but never starts, stops
+   or restarts a boot-level entity; `iii system stop` leaves them running.
 
 Important distinction:
 - ROS 2 launch is the canonical source of process existence.
 - The system daemon owns non-lifecycle supervised processes: boot-level
-  entities (`micro_ros_agent`, `arming_authority`) and stack services
-  (`opti_track_pose_relay`).
+  entities (`configuration_server`, `micro_ros_agent`, `arming_authority`)
+  and stack services (`opti_track_pose_relay`). A direct `ros2 launch` of the
+  system graph runs only the entities, none of these.
 - The system daemon records flight data on every profile: one rosbag per flight,
   plus the flight's III and PX4 logs. There is no recorder node in the graph; see
   [Flight data](flight-data.md).
@@ -72,8 +74,8 @@ The model is organized as:
 - `common services`
   Daemon-owned non-lifecycle processes present in the selected profile
   (`SystemServiceSpec`). `scope="boot"` makes one a boot-level entity
-  (`micro_ros_agent`, `arming_authority`); `scope="start"` a stack service
-  (`opti_track_pose_relay`).
+  (`configuration_server`, `micro_ros_agent`, `arming_authority`);
+  `scope="start"` a stack service (`opti_track_pose_relay`).
 
 - `profile entities`
   Present only in selected profiles, for example simulation sensor launch wrappers or hardware sensor nodes.
@@ -85,7 +87,6 @@ Examples from the specification:
 
 ### 2.1 Common entities
 
-- `/configuration/configuration_server/configuration_server`
 - `/payload/charger_gripper/charger_gripper`
 - `/perception/hough_transformer/hough_transformer`
 - `/perception/pl_dir_computer/pl_dir_computer`
@@ -104,6 +105,11 @@ Examples from the specification:
 
 Boot-level entities run whenever III is booted, on every profile:
 
+- `configuration_server` (III-Drone-Configuration): III's parameter authority,
+  `/configuration/configuration_server/configuration_server`, a plain ROS 2
+  node (not a lifecycle node); parameters can be read and written for the
+  booted profile also while the stack is stopped
+  ([Configuration system](configuration-system.md), section 5.1);
 - `micro_ros_agent`: the one DDS agent (Micro XRCE-DDS) between PX4 and the
   stack;
 - `arming_authority` (III-Drone-Mission): III's one PX4 arming check
@@ -119,7 +125,13 @@ exactly while III is booted) owns them:
   mission restarts. Named in `--select-nodes` (`iii system stop
   --select-nodes arming_authority`), or through `iii system service
   start|stop|restart <id>`, they are acted on;
-- a start waits for the agent's readiness (PX4 on the agent) as before. A
+- a start waits for the agent's readiness (PX4 on the agent) as before, and
+  for the configuration server's (its 1 Hz heartbeat
+  `/configuration/configuration_server/heartbeat`, published once its living
+  set is loaded, its journal open and every service up): every entity whose
+  nodes use III managed parameters depends on `configuration_server: ready`.
+  A selected start waits for a boot-level entity it needs while that entity
+  is still within its `ready_timeout_sec` of its start. A
   boot-level entity stopped by hand is not waited for: the start reports it
   (`boot entity micro_ros_agent is not running; start it with 'iii system
   service start micro_ros_agent'`);
@@ -128,7 +140,10 @@ exactly while III is booted) owns them:
   doubling for each exit within 30 s of its start up to
   `restart_backoff_max_sec` (30 s); `arming_authority` is also restarted when
   its status heartbeat stays away for `health_restart_after_sec` (10 s: a
-  hung process). The agent has no heartbeat restart: it is unready whenever
+  hung process), `configuration_server` when its heartbeat stays away for
+  15 s. A stop sends SIGTERM and waits `stop_timeout_sec` (20 s for the
+  configuration server, which first finishes a write in progress) before
+  SIGKILL. The agent has no heartbeat restart: it is unready whenever
   PX4 is absent. Each exit and restart is logged in the entity's
   `output.log` and noted in the open flight's timeline (`node_stopped`,
   `node_started` with the reason);
@@ -167,10 +182,11 @@ settings.
 `opti_track` is a reduced flight-basics graph for the OptiTrack lab, where there
 is no cable. It runs with and without the payload mounted:
 
-- `configuration_server`, `tf`, `trajectory_generator`, `maneuver_controller`,
-  `mission_executor`, and `custom_operation`
-- daemon services: `micro_ros_agent` (UDP 8888) and the motion-capture pose
-  relay (`opti_track_pose_relay`)
+- `tf`, `trajectory_generator`, `maneuver_controller`, `mission_executor`,
+  and `custom_operation`
+- daemon services: the boot-level `configuration_server`, `micro_ros_agent`
+  (UDP 8888) and `arming_authority`, and the motion-capture pose relay
+  (`opti_track_pose_relay`)
 
 There is no payload node, perception chain, overview provider, cable camera, or
 mmWave node. The relay subscribes to the lab gateway's
@@ -273,7 +289,8 @@ mission is refused; `opti_track` runs no optional entity.
 - `powerline_overview_provider` (lifecycle): stores and serves powerline overviews.
 
 ### 3.4 Configuration Nodes
-- `configuration_server`: Python configuration server.
+- `configuration_server`: Python configuration server, a plain node run as a
+  boot-level entity (section 2.3), not a lifecycle node.
 - `configuration_client`: operator/developer utility.
 
 ### 3.5 Supervision Nodes
@@ -447,9 +464,9 @@ per managed entity, the nodes it runs that use them (`parameter_nodes`):
 | `custom_operation` (wrapper) | `/custom_operation` |
 | `tf` (wrapper) | `/drone_frame_broadcaster/drone_frame_broadcaster` |
 
-The daemon passes the profile's list to the configuration server
-(`managed_parameter_nodes` parameter; `III_CONFIGURATION_MANAGED_PARAMETER_NODES`,
-comma separated, also works). The server reconciles and serves III managed
+The daemon passes the profile's list to the configuration server in
+`III_CONFIGURATION_MANAGED_PARAMETER_NODES` (comma separated) on its command
+line (a `managed_parameter_nodes` ROS parameter also works). The server reconciles and serves III managed
 parameters only to those nodes; any other node that declares them is
 refused, logged once as an error with the reason, published on
 `/configuration/configuration_server/managed_node_refused` (transient local)
@@ -462,7 +479,8 @@ open to clients.
 Always-on code never uses the Configurator: the system daemon and supervisor
 (III-Drone-Supervision, `flight_data/` included), the Runtime API (a client
 of the configuration server, which is allowed), the CLI and every boot-level
-entity. Tests in each package's suite enforce it:
+entity. The configuration server is a boot-level entity too: it serves the
+Configurator and never uses it, and its sources are scanned like the others'. Tests in each package's suite enforce it:
 `test_managed_parameters.py` (Supervision: the package itself and every
 boot-level entity found in the spec through its `sources`; a third-party
 entity is `external`), `test_runtime_no_configurator.py` (Runtime),
