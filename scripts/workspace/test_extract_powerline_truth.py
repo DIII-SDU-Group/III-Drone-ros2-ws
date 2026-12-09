@@ -113,24 +113,32 @@ def test_the_pylon_mesh_is_the_worlds_geometry_decimated():
 
 
 @needs_assets
-def test_the_ground_is_the_collision_quad_with_the_satellite_texture():
+def test_only_the_pylons_are_meshes_and_the_ground_is_only_an_altitude():
     world = extract.read_world(ASSETS / extract.WORLD)
-    lat0, lon0, h0 = world["lat"], world["lon"], world["elevation"]
+    h0 = world["elevation"]
     m = _world_nodes(ASSETS / extract.COLLISION_MESH)[extract.GROUND_NODE]
     site = yaml.safe_load((extract.CHECKOUT / extract.DEFAULT_OUTPUT).read_text())
-    mesh = site["ground"]["mesh"]
-    enu = site_truth.geodetic_to_enu(*mesh["position"], lat0, lon0, h0)
-    assert enu == pytest.approx((10.0 + m[3], 19.0 + m[7], -0.55 + m[11]), abs=2e-3)
-    assert mesh["scale"] == pytest.approx(m[0]) and mesh["yaw_deg"] == 0.0 and "rgba" not in mesh
-    assert site["ground"]["altitude_m"] == pytest.approx(h0 + m[11] - 0.55, abs=1e-3)
+    # The datum estimate's ground: the collision ground quad's height (Gazebo z -0.03 m); it is not drawn.
+    assert site["ground"]["altitude_m"] == pytest.approx(h0 + m[11] - 0.55, abs=1e-3) == pytest.approx(15.97)
+    assert "mesh" not in site["ground"]
     _, files = extract.extract(ASSETS)
-    dae = ET.fromstring(files[extract.GROUND_MESH])
-    ns = "{http://www.collada.org/2005/11/COLLADASchema}"
-    assert dae.findtext(f".//{ns}image/{ns}init_from") == "ground.jpg"
-    from PIL import Image
-    import io
-    with Image.open(io.BytesIO(files[extract.GROUND_TEXTURE])) as image:
-        assert image.size == (2304, 1536) and image.mode == "RGB"
+    assert list(files) == [extract.PYLON_MESH]
+    mesh_dir = extract.CHECKOUT / extract.DEFAULT_OUTPUT.parent / extract.MESH_DIR
+    assert sorted(path.name for path in mesh_dir.iterdir()) == ["pylon.stl"]  # no ground, photo or terrain
+
+
+@needs_assets
+def test_check_flags_a_mesh_that_is_no_longer_extracted(tmp_path):
+    committed = extract.CHECKOUT / extract.DEFAULT_OUTPUT
+    target = tmp_path / "powerline_truth.yaml"
+    target.write_text(committed.read_text())
+    assert extract.main(["--output", str(target)]) == 0
+    assert extract.main(["--output", str(target), "--check"]) == 0
+    stray = tmp_path / extract.MESH_DIR / "ground.jpg"
+    stray.write_bytes(b"old")
+    assert extract.main(["--output", str(target), "--check"]) == 1
+    assert extract.main(["--output", str(target)]) == 0 and not stray.exists()  # regeneration drops it
+    assert extract.main(["--output", str(target), "--check"]) == 0
 
 
 def test_vertex_clustering_merges_within_a_cell_and_keeps_orientation():

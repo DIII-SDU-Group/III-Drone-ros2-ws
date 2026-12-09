@@ -208,7 +208,7 @@ iii viz play 2026-12-04_10-12-40Z --profile flight --no-tui
   are played with the replay view (`rviz/replay.rviz`, fixed frame `world`,
   the camera follows the aircraft): radar points, mapper lines, direction,
   trajectory, the stored overview topic, the true structure (the SIM
-  world's pylon meshes, yellow conductors, the satellite ground) and the
+  world's pylon meshes and yellow conductors) and the
   stored overview files (cyan lines, magenta pylons). `--profile <p>` plays only that profile's topics
   with its view. Bags hold no images, so the perception view replays
   without the camera.
@@ -255,18 +255,15 @@ overviews, in the stack's `world` frame:
     extended by the radius at both ends, exactly the SIM's conductor collision
     cylinders. They are yellow (the SIM draws them near black) and thin: at
     25 mm they flicker at a distance, as a real conductor would;
-  - the ground: the world's ground quad (where the collision mesh puts it, the
-    surface the SIM aircraft stands on) with its satellite image, self-lit;
   - labels and a caption with the field alignment and the datum offset.
 
-  The photogrammetry terrain of the SIM world (185 000 triangles with a
-  10 000 × 10 000 px texture) is left out.
+  Nothing else of the SIM world is drawn: no ground, satellite image,
+  photogrammetry terrain or buildings.
 - **Site file** (shared, versioned):
   `deployment/sites/hca/powerline_truth.yaml`, the HCA airport site (2
   pylons, 4 conductors), WGS84 latitude/longitude plus an altitude whose
   datum the file states (`vertical_datum`), and its meshes in
-  `deployment/sites/hca/meshes/`: `pylon.stl`, `ground.dae` and
-  `ground.jpg`. Each pylon's and the ground's `mesh` entry gives the mesh
+  `deployment/sites/hca/meshes/`: `pylon.stl` only. Each pylon's `mesh` entry gives the mesh
   file (relative to the site file), the WGS84 position of the mesh frame's
   origin, its yaw (counterclockwise from east) and its scale; the layers
   project them like the conductors, so the field alignment and the datum
@@ -295,16 +292,17 @@ overviews, in the stack's `world` frame:
   `<spherical_coordinates>` and include pose, `conductors.yaml` (the same
   conductor samples the SIM radar and gripper use), the visual mesh
   `V1_world_slimmer.dae` (the `PylonAligned*` nodes' placement, geometry,
-  colour and bounding boxes; the satellite image) and the collision mesh
-  `V1_world_collisions_no_conductors.dae` (the ground quad's placement).
+  colour and bounding boxes) and the collision mesh
+  `V1_world_collisions_no_conductors.dae` (the ground quad's height: the
+  site's ground altitude for the datum estimate; the ground is not drawn).
   From a worktree it uses the main checkout's assets.
 - **Decimated pylon mesh.** Both pylons instance one geometry of 147 752
   triangles, half of whose edges are under 6 mm (bolts, fillets). The
   extractor writes a decimated copy, `pylon.stl` (vertex clustering on a
   1 cm grid, about 44 000 triangles, 2.2 MB); its bounding box matches the
   source to within a cell. Never edit the meshes by hand: rerun the
-  extractor. `--check` compares the STL and the DAE byte for byte and the JPEG
-  by its pixels (JPEG encoders differ in their bytes).
+  extractor. `--check` compares the STL byte for byte and fails on a file in
+  `meshes/` that the extraction no longer writes; a regeneration removes it.
 - **Projection:** through PX4's CURRENT EKF origin
   (`/fmu/out/vehicle_local_position` ref_lat/ref_lon/ref_alt), with PX4's
   azimuthal equidistant projection (R = 6371000 m), the overview provider's
@@ -375,8 +373,8 @@ overviews, in the stack's `world` frame:
     its meshes are up to date, a known conductor sample and pylon
     round-trip through WGS84, every pylon of the world is in the site file
     once with the world's position, yaw and scale, the pylon mesh is the
-    world's geometry decimated, the ground is the collision quad with the
-    satellite texture.
+    world's geometry decimated, the pylon STL is the only mesh, the ground
+    only an altitude, and `--check` flags a mesh no longer extracted.
   - CLI `test_viz_replay.py`: the terminal UI's keys against a fake player,
     timeline events, the session command. `test_viz.py`: `viz play` command
     lines, the live ground layers, and in the devcontainer a generated
