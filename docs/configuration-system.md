@@ -467,21 +467,44 @@ object built at configure time (a timer period, a filter size, a helper
 object's constructor argument) is forbidden. A `constant: true` parameter is
 boot-only and may be read once and kept.
 
-A value that must be kept anyway (a timer period, a buffer size) is either
-declared `constant: true`, or the object is rebuilt when the parameter changes
-and the store is marked on its line or the line above:
+A value that must be kept anyway is handled in one of three ways:
 
-```cpp
-// iii-parameter-cache: /a/b/period_ms rebuilt on change by OnParameterChange
-```
+1. Declared `constant: true` (a timer period, a buffer size that nothing
+   needs changed in flight).
+2. Rebuilt on change: the object is rebuilt when the parameter changes, and
+   the store is marked on its line or up to four lines above:
 
-```python
-# iii-parameter-cache: /a/b/period_ms rebuilt on change by on_parameter_change
-```
+   ```cpp
+   // iii-parameter-cache: /a/b/period_ms rebuilt on change by OnParameterChange
+   ```
 
-The named callback must be defined in the same package, name the parameter in
-its body and be registered (referenced somewhere else), for example as the
-Configurator's `after_parameter_change_callback`.
+   ```python
+   # iii-parameter-cache: /a/b/period_ms rebuilt on change by on_parameter_change
+   ```
+
+   The named callback must be defined in the same package, name the parameter
+   in its body and be registered (referenced somewhere else), for example as
+   the Configurator's `after_parameter_change_callback`.
+3. Per-event snapshot: a plan computed from the values current when an event
+   begins and kept, unchanged, until that event ends (for example a bounded
+   stop, which a mid-stop change must not reshape); the next event reads the
+   values again. The store is marked on its line or in the comment lines
+   directly above it, with the parameter (a glob is allowed) and the reason:
+
+   ```cpp
+   // iii-parameter-snapshot: /control/maneuver_controller/controlled_cancel_* <reason>
+   ```
+
+   ```python
+   # iii-parameter-snapshot: /a/b/limit <reason>
+   ```
+
+   The name must match a schema parameter and the reason must not be empty.
+
+A value read through a `Configuration` view inside a function the object
+calls at each use (a `std::function<double()>` source capturing the view, as
+the terminal tracking hold and the reference safety guard take) is a fresh
+read, not a store.
 
 ### 10.2 Static Test
 
@@ -522,10 +545,15 @@ How it works:
   `create_subscription`, `make_shared`, `make_unique`, `new`, threads), a lambda
   capturing the value that is stored or handed to one of them, and an argument
   of a function of the package that itself stores that argument.
-- A store of a `constant: true` parameter is allowed; a marked store whose
-  callback checks out is allowed; every other store fails unless its key
-  (`path::target::parameter`) is in `KNOWN_VIOLATIONS`. A listed violation that
-  no longer occurs fails too, so the list only shrinks.
+- A store of a `constant: true` parameter is allowed; a store marked
+  `iii-parameter-cache:` whose callback checks out is allowed; a store marked
+  `iii-parameter-snapshot:` (on its line or in the comment lines directly
+  above it, naming a schema parameter, with a reason) is allowed; every other
+  store fails unless its key (`path::target::parameter`) is in
+  `KNOWN_VIOLATIONS`. A listed violation that no longer occurs fails too, so
+  the list only shrinks. A marker that does not cover a stored read of its
+  parameter, a cache marker whose callback does not check out, and a snapshot
+  marker without a schema name or a reason fail the test.
 
 Limits: it is a heuristic over source text, not a compiler. Functions are
 matched by name within a package (overloads and virtual overrides are merged);
@@ -536,7 +564,7 @@ threshold) is not followed; a `static` refreshed elsewhere is still reported;
 `declare_parameter` return values and plain ROS parameters that are not in the
 schema are out of scope. It cannot tell a configure-time copy from a snapshot
 taken at an event (a stop trajectory planned with the limits current when it
-starts); both are reported.
+starts); both are reported, and the second is marked `iii-parameter-snapshot:`.
 
 ### 10.3 Runtime Read Tracking
 
@@ -585,30 +613,44 @@ it.
 
 ### 10.4 Known Violations
 
-The static test lists these stored reads of runtime-editable parameters in
-`KNOWN_VIOLATIONS` (December 2026). Fix options: (a) read the value at each
-use (pass the `Configuration` view instead of the value), (b) rebuild the
-object or timer on change and mark the store, (c) declare the parameter
-`constant: true`. The decision is per parameter.
+`KNOWN_VIOLATIONS` in the static test is empty (December 2026): a new
+stored read of a runtime-editable parameter fails the test and is fixed, not
+listed. The stored reads the test found when it was introduced were resolved
+as follows; `MPC_use_state_feedback` went with the legacy MPC trajectory
+generator.
 
-| Package | Store (file:line) | Parameters | How it is stored and used | Suggested fix |
-| --- | --- | --- | --- | --- |
-| Core | `scripts/payload/charger_gripper_node/charger_gripper_node.py:296` | `/payload/charger_gripper/gripper_command_serial_period_ms` | `self.gripper_command_serial_period_ms_` at configure; period of the serial gripper-command timer | (c): a timer period, like `status_timer_period_ms`; nothing needs it changed in flight |
-| Core | `charger_gripper_node.py:317`, `:319` | `battery_voltage_avg_filter_size`, `charging_power_avg_filter_size` | members at configure; moving-average window trimmed on every status frame | (a): read at each frame, the buffer is trimmed to the current size anyway |
-| Core | `control/maneuver/cable_aware_fly_to_position_maneuver_server.cpp:334`, `:338` | `reached_position_euclidean_distance_threshold`, `/control/trajectory_generator/cable_aware_clearance_m` | `TerminalTrackingHold` built at the end of the maneuver with the arrival tolerance and clearance, kept in `terminal_hold_` and adopted by Hover for the rest of the hold | (a): give the hold the `Configuration` view and read both at each evaluation |
-| Core | `cable_takeoff_maneuver_server.cpp:432`, `:436` | `cable_takeoff_reached_pose_norm_threshold` | same terminal hold after cable takeoff | (a), as above |
-| Core | `follow_waypoint_path_maneuver_server.cpp:105`, `:231`, `:331` | `reached_position_euclidean_distance_threshold` | same terminal hold (`createTerminalHold()`) after a waypoint path | (a), as above |
-| Core | `follow_waypoint_path_maneuver_server.cpp:177` | `/control/trajectory_interpolator/interpolation_max_velocity_m_s`, `..._max_acceleration_m_s2`, `..._max_jerk_m_s3` | `active_constraints_` saved at maneuver start and reused when the path is replanned after a stop (`:296`) | (a): resolve the constraints again when replanning |
-| Core | `cable_landing_maneuver_server.cpp:1410`, `:1411` | `hover_on_cable_default_z_velocity`, `hover_on_cable_default_yaw_rate` | passed to `HoverOnCableManeuverServer::Update`, which keeps them as `target_z_velocity_`/`target_yaw_rate_` for the whole hover on cable | (a): hover-on-cable reads its defaults at use when no explicit goal value was given |
-| Core | `fly_to_object_maneuver_server.cpp:212` | the seven `controlled_cancel_*` limits | copied into the `ObjectTrackingSession` (`make_shared`) at maneuver start; used if the session is cancelled | (a): the session reads the limits when it cancels |
-| Core | `fly_to_object_maneuver_server.cpp:739` | `minimum_target_altitude` | passed to `HoverByObjectManeuverServer::UpdateTracked`, kept as `object_minimum_altitude_above_ground_m_` for the hover by object | (a): read at use in hover-by-object |
-| Core | `maneuver_reference_client.cpp:707` | `/mission/reference_loss_timeout_ms`, the six `/mission/reference_continuity_*` tolerances, `controlled_cancel_max_jerk_m_s3`, `controlled_cancel_max_yaw_jerk_rad_s3` | `reference_safety_guard_` rebuilt from `referenceSafetyConfig()` at each `resetReferenceSafety()` (stream start) and used for the whole stream | (a) let the guard take the config at each evaluation, or (b) rebuild it on change |
-| Core | `maneuver_reference_client.cpp:759` | the seven `controlled_cancel_*` limits | `reference_loss_stop_trajectory_` planned when a reference-loss stop starts | (a) already holds: the limits are read when the stop starts and the stored object is that stop's plan; keeping it for one stop is reasonable, so the entry can stay accepted |
-| Core | `control/maneuver_controller_node/maneuver_controller_node.cpp:649` | `hover_by_object_max_euc_dist` | constructor argument of the hover-by-object maneuver server at configure, kept for the node's lifetime | (a): pass the `Configuration` view (it also bounds `reached_position_euclidean_distance_threshold` in the schema) |
-| Mission | `behavior/condition_nodes/battery_recharge_condition_node.cpp:80`-`85` | `/mission/bypass_battery_checks`, `/inspection_demo/battery_voltage_threshold_v`, `..._debounce_s`, `/inspection_demo/battery_topic_timeout_s`, `..._check_retry_count`, `..._check_retry_interval_s` | `configured_` cache refreshed at most once per second (CPU work in Mission commit `353d9e9`); a change applies within 1 s | (a): read at each tick (six reads are cheap), or keep the 1 s bound and mark it |
-
-`/payload/charger_gripper/status_timer_period_ms` was declared
-`constant: true` (December 2026): it sets the status poll timer at configure.
+- Declared `constant: true` (boot-only; the tracked defaults are unchanged):
+  `/payload/charger_gripper/status_timer_period_ms`,
+  `gripper_command_serial_period_ms`, `battery_voltage_avg_filter_size` and
+  `charging_power_avg_filter_size`.
+- Read at each use:
+  - the terminal tracking hold (cable-aware fly-to, cable takeoff, waypoint
+    path, and the Hover that adopts it) reads
+    `reached_position_euclidean_distance_threshold` or
+    `cable_takeoff_reached_pose_norm_threshold` and
+    `/control/trajectory_generator/cable_aware_clearance_m` at every
+    evaluation. The arrival tolerance gates only the non-convergence and
+    authority timers; a larger clearance shrinks the correction ball, and a
+    measured clearance below it fails the hold into its committed stop;
+  - hover on cable after a cable landing reads
+    `hover_on_cable_default_z_velocity` and `_yaw_rate` at every reference;
+  - hover-by-object reads `hover_by_object_max_euc_dist` and
+    `minimum_target_altitude` at use;
+  - the fly-to-object tracking session reads the `controlled_cancel_*` limits
+    at each certified stop and when a cancellation starts;
+  - the waypoint path resolves the interpolator limits again when a stop
+    replans the rest of the path;
+  - the maneuver reference client's continuity guard reads the
+    `/mission/reference_continuity_*` tolerances, the cancel jerk bounds and
+    `/mission/reference_loss_timeout_ms` at every evaluation; a tightened
+    envelope latches the fault and begins the bounded stop, as any violation
+    does;
+  - the Mission battery check reads `/mission/bypass_battery_checks` and the
+    five `/inspection_demo/battery_*` settings at every tick (the 1 s cache is
+    gone).
+- Per-event snapshot (`iii-parameter-snapshot:`): the reference-loss stop is
+  planned with the `controlled_cancel_*` limits current when it begins and
+  flown to completion; the next stop reads them again.
 
 ## 11. Schema Consistency
 
