@@ -18,6 +18,9 @@ Environment=III_RUNTIME_API_MDNS_ENABLED=1
 Environment="III_RUNTIME_API_MDNS_INSTANCE=III Runtime API Devcontainer"
 Environment=III_RUNTIME_API_SYSTEM_ID=iii-drone-dev
 EnvironmentFile=-/home/iii/ws/.config/iii-runtime-api.env
+# The OptiTrack pose relay's host settings (III_OPTI_TRACK_*) for an opti_track
+# rehearsal (tools/simulation/opti_track_rehearsal.sh).
+EnvironmentFile=-/home/iii/ws/.config/iii-opti-track.env
 ExecStart=/bin/bash -lc 'source /home/iii/ws/setup/setup_dev.bash && source /home/iii/ws/install/setup.bash 2>/dev/null || true; exec python3 -m iii_drone_runtime.api.main'
 
 [Install]

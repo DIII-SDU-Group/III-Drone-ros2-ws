@@ -194,7 +194,7 @@ system specification lists for the profile (`managed_parameter_nodes`, from
 the managed entities' `parameter_nodes`); any other node that declares them
 is refused with a logged reason and a message on
 `/configuration/configuration_server/managed_node_refused`. Boot-level
-entities (the DDS agent, the arming authority), the system daemon, the
+entities (the DDS agent, the arming authority, the OptiTrack pose relay), the system daemon, the
 Runtime API and the CLI never use the Configurator; the Runtime API and the
 CLI are clients of the server's services. See
 [Runtime launch and node graph](runtime-launch-and-node-graph.md), section 8.
@@ -363,7 +363,7 @@ takes `--json` and returns the usual result envelope.
 
 `--parameter` globs match the full name (`*` also matches `/`); `--node` globs
 match the parameter's namespace (its name without the last component, for
-example `/opti_track/pose_relay`). Given both, a parameter matching either is
+example `/control/maneuver_controller`). Given both, a parameter matching either is
 selected.
 
 Where the values come from: for the profile the configuration server runs,
@@ -380,17 +380,22 @@ living-set route; both carry the content's SHA-256, which the CLI checks.
 
 #### Adopting values into the tracked default
 
-The concrete case is the OptiTrack body-alignment calibration, which the
-calibration writes into the `opti_track` living set on the Pi while the
-tracked default holds 0.0:
+The typical case is values tuned on the Pi that should become the tracked
+default, for example gains tuned in the `opti_track` living set:
 
 ```bash
 iii config adopt --profile opti_track --host iii.local \
-  --parameter '/opti_track/pose_relay/body_alignment_*' --dry-run
+  --parameter '/control/maneuver_controller/cable_landing_line_pid_along_k*' --dry-run
 iii config adopt --profile opti_track --host iii.local \
-  --parameter '/opti_track/pose_relay/body_alignment_*' \
+  --parameter '/control/maneuver_controller/cable_landing_line_pid_along_k*' \
   --operation-id <id from the dry-run> --confirm --non-interactive
 ```
+
+The OptiTrack body-alignment calibration and the pose relay's settings are no
+managed parameters (they are aircraft host state: the calibration file and
+`/etc/iii/opti_track.env`, see
+[OptiTrack lab readiness](opti-track-lab-readiness.md#how-the-aircraft-uses-motion-capture)),
+so they are never adopted into a tracked default.
 
 1. The source values are read: the Pi's live set (`--from live`, the default),
    a set on the Pi (`snapshot:<id>`) or a pulled file (`file:<path>`).
@@ -406,7 +411,7 @@ iii config adopt --profile opti_track --host iii.local \
    other numbers are written stay. Refused: parameters missing from the
    tracked default or the parameter manifest, read-only entries, and values
    outside the manifest's type, options, `min` or `max`. `constant: true`
-   entries are boot-only parameters (the calibration's are) and are adopted.
+   entries are boot-only parameters and are adopted.
 5. The package manifest (`config/configuration_contract/package-manifest.json`)
    is regenerated exactly as the package authenticates it: the tracked
    default's SHA-256 in `artifacts` and `tracked_sets`, then `manifest_id` as

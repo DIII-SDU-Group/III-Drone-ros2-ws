@@ -7,7 +7,9 @@
 #     publishes the rigid-body pose in lab ROS domain 0 only.
 #   - Pi: a removable systemd drop-in switches the daemon and Runtime API to
 #     profile opti_track while keeping the HIL transport (agent port, MAVLink
-#     endpoint, stack domain). The relay subscribes the pose in domain 0 over
+#     endpoint, stack domain), and gives the pose relay the rehearsal's rigid
+#     body and its own identity calibration file (the Pi's calibration file
+#     stays untouched). The relay subscribes the pose in domain 0 over
 #     the Pi-workstation link, as it does over the lab Wi-Fi. III_PX4_SIMULATED
 #     tells the runtime that the PX4 is not the flight controller, so its
 #     transport parameters are not held to the opti_track PX4 baseline.
@@ -43,12 +45,15 @@ pi_runtime() {
 }
 
 pi_profile_opti_track() {
+    local calibration="$1"
     "${SSH[@]}" "sudo tee ${PI_ENV} >/dev/null <<'ENV'
 III_SYSTEM_PROFILE=opti_track
 III_RUNTIME_API_PROFILE=opti_track
 SIMULATION=false
 III_MICRO_ROS_AGENT_UDP_PORT=8890
 III_PX4_SIMULATED=1
+III_OPTI_TRACK_RIGID_BODY_ID=${RIGID_BODY_ID}
+III_OPTI_TRACK_CALIBRATION_FILE=${calibration}
 ENV
 for unit in iii-system-daemon iii-runtime-api; do
   sudo mkdir -p /etc/systemd/system/\${unit}.service.d
@@ -97,8 +102,8 @@ case "${ACTION}" in
     start)
         pi_shutdown_runtime
         "${LAUNCHER}" stop --host "${PI}" >/dev/null 2>&1 || true
-        pi_profile_opti_track
-        rehearsal_parameters prepare "${RIGID_BODY_ID}"
+        calibration="$(rehearsal_parameters prepare "${RIGID_BODY_ID}" | tail -n 1)"
+        pi_profile_opti_track "${calibration}"
         III_HIL_PX4_EXTRA_ENV="${PX4_VISION_ENV}" "${LAUNCHER}" start --host "${PI}" --headless
         start_gateway
         pi_runtime "iii system boot --profile opti_track --confirm --non-interactive && \

@@ -60,11 +60,13 @@ stack domain (42); prefix lab-topic commands with `ROS_DOMAIN_ID=0`.
 
 ## 3. Runtime
 
-- [ ] Set `/opti_track/pose_relay/rigid_body_id` to `<id>` on the GUI
-      Configuration page while disarmed and landed. It is a boot-time
-      constant: restart the runtime (stop, then start) after changing it. Until
-      it is set, the relay stays alive but never ready and reports
-      `rigid_body_id not configured`.
+- [ ] The Pi holds the aircraft's rigid-body ID `<id>`: a host setting
+      (`III_OPTI_TRACK_RIGID_BODY_ID` in `/etc/iii/opti_track.env`), not a
+      GUI parameter. Set or change it from the ground computer over Ethernet,
+      disarmed and landed, with `iii host provision --host <pi> --profile
+      opti_track --opti-track-rigid-body-id <id>` (it restarts the daemon and
+      the Runtime API). Until it is set, the relay stays alive but idle and
+      reports `III_OPTI_TRACK_RIGID_BODY_ID is not configured`.
 - [ ] The flight controller is powered and connected to the Pi over Ethernet
       before the III system is started from the GUI. On `opti_track` the
       runtime API refuses boot, start, stop, restart, shutdown, and service
@@ -86,10 +88,13 @@ stack domain (42); prefix lab-topic commands with `ROS_DOMAIN_ID=0`.
       iii system status
       ```
 
-      Every managed node is active, `micro_ros_agent` is ready, and the pose
-      relay is ready. `system start` waits up to 120 s for the relay's
-      `/opti_track/pose_relay/fresh` heartbeat; a timeout means no fresh pose
-      (wrong or unset ID, no stream, or no Wi-Fi).
+      Every managed node is active, and among the boot entities
+      `micro_ros_agent` and the pose relay are ready, the relay showing
+      `forwarding: ok`. The relay runs from the boot, so a calibration can run
+      before the start. `system start` waits up to 120 s for the relay's
+      `/opti_track/pose_relay/fresh` heartbeat; a timeout means it does not
+      forward: `not calibrated: <reason>` (calibrate, section 3a), or no fresh
+      pose (wrong or unset ID, no stream, or no Wi-Fi). The status says which.
 - [ ] The onboard clock is settled (GUI preflight, or `chronyc tracking` on the
       Pi: `Leap status: Normal`, offset within 0.1 s); arming and missions wait
       for it. The Pi normally gets NTP over the lab network's internet. If it
@@ -107,18 +112,24 @@ stack domain (42); prefix lab-topic commands with `ROS_DOMAIN_ID=0`.
       `/fmu/out/vehicle_status_v1` sample in the stack domain.
 - [ ] On the Pi, `ros2 topic hz /fmu/in/vehicle_visual_odometry --window 50`
       reads about 50 Hz (the relay output rate).
-- [ ] The GUI shows the external-vision state fresh.
+- [ ] The GUI shows the external-vision state fresh, "Relay to PX4:
+      forwarding".
 
 ## 3a. Body-alignment calibration (first session, or after the rigid body or the markers change)
 
 The pose relay measures the rotation between the rigid body and the flight
 controller by comparing the OptiTrack orientation with the flight
-controller's gyro while you move the aircraft by hand, then applies it to the
-pose it sends to PX4. A wrong rotation makes PX4's heading wrong, and the
-aircraft flies sideways.
+controller's gyro while you move the aircraft by hand; the runtime saves it to
+the aircraft's calibration file and the relay applies it to the pose it sends
+to PX4. A wrong rotation makes PX4's heading wrong, and the aircraft flies
+sideways. Without a calibration the relay sends PX4 nothing; the calibration
+itself needs no forwarding. An aircraft calibrated before the calibration file
+existed imports that calibration once instead
+([commissioning](opti-track-lab-readiness.md#5-calibrate-or-import-the-earlier-calibration-once)).
 
-- [ ] The aircraft is disarmed, propellers off or held clear, and the GUI
-      shows the external-vision state fresh.
+- [ ] The aircraft is disarmed, propellers off or held clear, and the relay
+      receives poses (GUI external-vision input fresh, or `iii system status`
+      shows `pose stream: ok`).
 - [ ] Start it: GUI Flight page → *Body Alignment Calibration* → hold
       *Start calibration*, or from the ground computer:
 
@@ -131,13 +142,15 @@ aircraft flies sideways.
       left and right, each by 30–60°, at a steady pace. Follow the hint shown
       (for example "roll it left and right") until the progress bar fills.
 - [ ] A tone (GUI) or the terminal bell (CLI) ends it. Success shows the
-      applied roll, pitch, and yaw, a residual and uncertainty within limits,
-      and "saved to the opti_track parameters". It times out after 180 s; a
-      failure keeps the previous alignment, so start again.
-- [ ] The relay applies the new alignment at once and resets PX4's heading;
-      the saved values (`/opti_track/pose_relay/body_alignment_*_deg`) are used
-      from the next start. `iii opti-track calibrate --status --host <pi>`
-      shows the applied values.
+      roll, pitch, and yaw, a residual and uncertainty within limits, and
+      "saved to .../opti_track/calibration.yaml; the relay is forwarding with
+      ...". It times out after 180 s; a failure keeps the current calibration
+      (or none), so start again.
+- [ ] The relay forwards with the new calibration at once and resets PX4's
+      heading; it reads the same file at every start.
+      `iii opti-track calibrate --status --host <pi>` and the GUI panel show
+      the calibration in use, its time and source, and whether the relay
+      forwards.
 - [ ] Record the result in the
       [readiness worksheet](opti-track-lab-readiness.md#still-to-capture-at-the-lab).
 

@@ -7,7 +7,9 @@
 #   - the Gazebo bridges for the clock and the ground-truth odometry;
 #   - the simulated lab gateway, which republishes the ground truth as the
 #     lab's rigid-body pose topic;
-#   - the Runtime API and the system daemon in profile opti_track.
+#   - the Runtime API and the system daemon in profile opti_track, with the
+#     pose relay's host settings (rigid-body ID, the rehearsal's own identity
+#     calibration file) in .config/iii-opti-track.env.
 # Everything shares ROS domain 0, as the SIM stack does.
 #
 # Usage (inside the devcontainer): opti_track_rehearsal.sh start|stop|status
@@ -19,6 +21,8 @@ ADAPTER_SESSION="iii_opti_track_rehearsal"
 RIGID_BODY_ID="${III_OPTI_TRACK_REHEARSAL_RIGID_BODY_ID:-1}"
 API_ENV_FILE="${WORKSPACE_ROOT}/.config/iii-runtime-api.env"
 API_ENV_BACKUP="${API_ENV_FILE}.before-opti-track-rehearsal"
+# The pose relay's host settings; the daemon and Runtime API units read it.
+OPTI_TRACK_ENV_FILE="${WORKSPACE_ROOT}/.config/iii-opti-track.env"
 # deployment/px4/parameters/opti_track.params, without its transport and battery lines.
 PX4_VISION_ENV="PX4_PARAM_EKF2_EV_CTRL=11 PX4_PARAM_EKF2_HGT_REF=3 PX4_PARAM_EKF2_GPS_CTRL=0 PX4_PARAM_EKF2_BARO_CTRL=1 PX4_PARAM_EKF2_MAG_TYPE=5 PX4_PARAM_SYS_HAS_MAG=0 PX4_PARAM_SYS_HAS_GPS=0 PX4_PARAM_SENS_EN_GPSSIM=0 PX4_PARAM_SENS_EN_MAGSIM=0 PX4_PARAM_EKF2_EV_NOISE_MD=0 PX4_PARAM_EKF2_EVP_NOISE=0.05 PX4_PARAM_EKF2_EVA_NOISE=0.05 PX4_PARAM_EKF2_EV_QMIN=0 PX4_PARAM_EKF2_EV_DELAY=30 PX4_PARAM_EKF2_NOAID_TOUT=1000000 PX4_PARAM_COM_POSCTL_NAVL=0 PX4_PARAM_COM_POS_FS_EPH=1.0 PX4_PARAM_MIS_TAKEOFF_ALT=1.2"
 
@@ -61,9 +65,15 @@ start() {
     mkdir -p "$(dirname "${API_ENV_FILE}")"
     # The PX4 is SITL, not the flight controller the opti_track baseline is for.
     printf 'III_RUNTIME_API_PROFILE=opti_track\nIII_PX4_SIMULATED=1\n' >"${API_ENV_FILE}"
-    sudo systemctl restart iii-runtime-api.service
 
-    python3 "${REHEARSAL_PARAMETERS}" prepare "${RIGID_BODY_ID}"
+    local calibration
+    calibration="$(python3 "${REHEARSAL_PARAMETERS}" prepare "${RIGID_BODY_ID}" | tail -n 1)"
+    printf 'III_OPTI_TRACK_RIGID_BODY_ID=%s\nIII_OPTI_TRACK_CALIBRATION_FILE=%s\n' \
+        "${RIGID_BODY_ID}" "${calibration}" >"${OPTI_TRACK_ENV_FILE}"
+    # The units read the relay's settings at their start (the installer
+    # refreshes the daemon unit and restarts it).
+    "${WORKSPACE_ROOT}/scripts/systemd/install_dev_systemd_service.sh"
+    sudo systemctl restart iii-runtime-api.service
     iii system boot --profile opti_track --confirm --non-interactive
     iii system start --confirm --non-interactive
 }
@@ -78,7 +88,8 @@ stop() {
     else
         rm -f "${API_ENV_FILE}"
     fi
-    sudo systemctl restart iii-runtime-api.service
+    rm -f "${OPTI_TRACK_ENV_FILE}"
+    sudo systemctl restart iii-system-daemon.service iii-runtime-api.service
 }
 
 status() {

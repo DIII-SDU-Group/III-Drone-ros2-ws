@@ -15,6 +15,8 @@ Group=iii
 SupplementaryGroups=systemd-journal
 WorkingDirectory=/home/iii/ws
 EnvironmentFile=/etc/iii/runtime.env
+# The OptiTrack pose relay's host settings (III_OPTI_TRACK_*; opti_track).
+EnvironmentFile=-/etc/iii/opti_track.env
 ExecStart=/bin/bash -lc 'source /opt/ros/jazzy/setup.bash && source /home/iii/ws/install/setup.bash && exec /home/iii/ws/.venv/bin/python -m iii_drone_supervision.system_daemon --socket /run/iii/system_manager.sock'
 Restart=on-failure
 RestartSec=2s
