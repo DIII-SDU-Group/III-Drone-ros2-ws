@@ -685,7 +685,11 @@ profile it checks:
 - (d) the tracked default holds every parameter the profile's nodes declare,
   nothing that the nodes of the profiles sharing it do not declare, and each
   value with the schema type (an integer for a float parameter is refused at
-  declaration);
+  declaration). Every tracked default must hold the whole schema
+  (reconciliation refuses a set whose inventory differs), so a parameter only
+  one family's nodes use is inert in the other family's set; `FAMILY_INERT`
+  lists those with the reason (the Core charger/gripper parameters in `sim`,
+  the other family's TF extrinsics);
 - (e) a `SCHEMA_ONLY` parameter is `constant: true`, and a parameter marked
   `iii-parameter-cache:` is not;
 - (f) a declared parameter is read somewhere;
@@ -722,7 +726,11 @@ managed-parameter entities one at a time, as the system daemon does. A
 lifecycle node is configured and must succeed; every node of the process that
 declares managed parameters must be served by the server, and each declared
 parameter must be in the tracked default with the tracked value and type. Its
-own `KNOWN_FAILURES` list works like `KNOWN_FINDINGS`.
+own `KNOWN_FAILURES` list works like `KNOWN_FINDINGS`. The mission executor's
+behavior tree node (Mission `TreeProvider`) is checked as a managed parameter
+node of its own. `custom_operation` is checked only to survive its
+declarations: it spins only after PX4 has registered its mode, so without PX4
+nothing can read its values.
 
 Success evidence: both tests pass, and the dry-configure output lists every
 managed parameter node of every profile under "Dry-configure coverage" with

@@ -47,8 +47,8 @@ Package names and roles:
 - Executables: `mission_executor`, `powerline_overview_provider`.
 
 5. `iii_drone_simulation` (ament_cmake)
-- Simulation-side node(s) and launch assets.
-- Executable: `depth_cam_to_mmwave`.
+- Simulation-side nodes, the Gazebo mmWave conductor sensor plugin and launch assets.
+- Executables: `sim_charger_gripper_node`, `rate_limited_image_relay`, `ground_truth_frame_broadcaster`.
 
 6. `iii_drone_supervision` (ament_python)
 - System daemon, runtime manager, and managed node/process wrappers.

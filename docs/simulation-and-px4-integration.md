@@ -15,7 +15,7 @@ In simulation mode (`SIMULATION=true`):
 3. The III daemon starts `micro_ros_agent` as a daemon-managed service during system bringup.
 4. `iii_drone_simulation/sim_assets.launch.py` provides simulated Gazebo asset ingress through the supervised system graph.
 5. `ros_gz_bridge` bridges simulated camera and depth point cloud topics.
-6. `depth_cam_to_mmwave` converts incoming depth cloud to mmWave-like output topic (`/sensor/mmwave/points`).
+6. The Gazebo mmWave conductor sensor plugin publishes the simulated radar on `/sensor/mmwave/points`.
 7. `tf_sim.launch.py` publishes sim-specific static transforms and dynamic drone frame updates.
 
 QGroundControl is an ordinary host-native PX4 client. The simulation launcher
