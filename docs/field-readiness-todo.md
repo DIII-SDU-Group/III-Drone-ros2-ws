@@ -536,9 +536,13 @@ template. Sign the stages in order and do not skip one:
   by design. The OptiTrack network is shared with other groups.
 - **Sim radar.** It does not model line-of-sight occlusion (`mmwave-conductor-sensor-plan.md`).
 - **GitHub issues:**
-  - `DIII-SDU-Group/III-Drone-ros2-ws#45`: the launch smoke test
-    (`tests/integration/test_launch_stack_smoke.py`) passes again (three
-    named-argument static TFs; 2026-12-09); close the issue.
+  - `DIII-SDU-Group/III-Drone-ros2-ws#45`: the launch smoke test fails on
+    `powerline-slam`, whose Simulation adds static TFs (4, 5 with Radar-F);
+    the fix there is `396ab08`. It stays open until that Simulation change and
+    the test fix reach `deployment-infrastructure-redesign` together. That
+    merge conflicts with the 2026-12-09 rewrite of
+    `tests/integration/test_launch_stack_smoke.py` (supervised system graph):
+    keep the rewrite and carry over the per-layout TF checks.
   - `#15`–`#27` (`needs-triage`, May 2026): mostly delivered by later work.
     Triage and close them.
 - **MCP tooling:**
