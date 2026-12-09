@@ -164,7 +164,9 @@ finishes every task (the PX4 link, the daemon and Runtime API restarts, host
 health) and then switches about 15 s after the run. `iii host provision` says so
 in its summary and a note: connect this computer to the new network and find the
 Pi at `iii.local` or in that network's client list; the remembered fallback
-address belongs to the old network. Over the workstation USB-Ethernet link the
+address belongs to the old network. On a Pi already on `real` or
+`opti_track` such a run over Wi-Fi needs `--force` (see the
+[vehicle gate](#vehicle-gate)). Over the workstation USB-Ethernet link the
 switch happens during the run, as before. If a run fails after it deferred a
 switch, the next run applies it (or defers it again). Each run uses its own SSH
 connection sockets, so a connection left from an earlier or interrupted run to
@@ -172,17 +174,41 @@ the old network is never reused.
 
 ## Vehicle gate
 
-`iii host provision` and `iii deploy dev` restart the system daemon and the
-Runtime API, which stops a running aircraft system. Both are therefore allowed
-only while the aircraft is provably disarmed and landed:
+`iii host provision`, `iii deploy dev` (every run, including a `--path`-only
+sync) and `iii deploy missions` restart the system daemon and the Runtime API,
+which stops a running aircraft system. They are therefore allowed only while
+the aircraft is provably disarmed and landed and while the SSH session to the
+Pi runs over Ethernet:
 
 - A Pi without a provisioned profile, and a Pi on `hil` (which flies the
-  simulated PX4), pass.
-- A Pi on `real` or `opti_track` must report a fresh disarmed and landed
-  vehicle state through its Runtime API.
-- `--force` proceeds when that state cannot be read, for example with the
-  flight controller unpowered on the bench. It never overrides an aircraft
-  reported armed or in flight.
+  simulated PX4 without a propulsion battery), pass both rules: there is no
+  aircraft whose runtime a restart could take away in flight.
+- A Pi on `real` or `opti_track` (or an unknown profile) must report a fresh
+  disarmed and landed vehicle state through its Runtime API, and the session
+  must reach it over Ethernet.
+- The Pi decides the link itself, in the SSH round trip that reads its
+  profile: it takes the session's client address from `SSH_CONNECTION` and
+  runs `ip -o route get <client>` to find the interface it answers on.
+  Ethernet is a physical, non-wireless interface: the onboard port, the USB
+  Ethernet adapter, or a USB-gadget link. Loopback (the CLI on the Pi itself)
+  passes. Wi-Fi (`/sys/class/net/<dev>/wireless`, or a `wl*` name), cellular,
+  a tunnel, a bridge, and a route the Pi cannot read do not. A refusal names
+  the interface and its type, for example
+  `the session to the Pi runs over wlan0 (Wi-Fi), not Ethernet`.
+- `--force` proceeds when the session is not Ethernet, when the vehicle state
+  cannot be read (for example with the flight controller unpowered on the
+  bench), or when a PX4 log download would be cut. It never overrides an
+  aircraft reported armed or in flight. A forced run ends with outcome
+  `warning` (exit code 10) and a `III_VEHICLE_GATE_FORCED` warning naming what
+  was overridden.
+
+Every result reports the session link: a `III_VEHICLE_GATE_LINK` note
+(`session to the Pi: enx806d97376322 (USB Ethernet adapter, driver
+ax88179_178a)`) and, in the JSON payload, `vehicle_gate.link` with `kind`
+(`ethernet`, `usb-gadget`, `loopback`, `wireless`, `virtual` or `unknown`),
+`interface`, `detail`, `ethernet`, `client` and `route`, next to
+`ethernet_required`, `forced` and `problems`. The `iii deploy dev` receipt
+keeps the same `vehicle_gate` object.
 
 The cross-deployed Pi runtime intentionally skips the desktop-only
 `iii_drone_simulation` package and build-only sample packages. HIL sensor and

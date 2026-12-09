@@ -31,6 +31,10 @@ For a Pi change, use:
 iii deploy dev --host <pi-host-or-ip> --build --restart
 ```
 
+On `real` and `opti_track` every deployment (also a `--path`-only sync) is
+refused unless the aircraft is disarmed and landed and the SSH session to the
+Pi runs over Ethernet; see the [vehicle gate](host-provisioning.md#vehicle-gate).
+
 A deployment keeps the living parameters the Pi already has (`--parameters
 keep`, the default). `--parameters defaults` sets them to this checkout's
 tracked default after the restart, saving the replaced set as a snapshot; see

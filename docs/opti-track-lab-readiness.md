@@ -21,7 +21,8 @@ here arms the aircraft or authorizes a flight on its own.
   `iii px4 param-baseline`, which refuses unless PX4 reports disarmed and
   landed.
 - Provisioning and deployment restart the Pi's runtime services and are refused
-  unless the aircraft is provably disarmed and landed
+  unless the aircraft is provably disarmed and landed and the session to the Pi
+  runs over Ethernet, not the lab Wi-Fi
   ([vehicle gate](host-provisioning.md#vehicle-gate)).
 - Lab rules: change nothing in Motive or on the lab gateway except your own
   rigid body. Motive must stay on, and be returned to, its default

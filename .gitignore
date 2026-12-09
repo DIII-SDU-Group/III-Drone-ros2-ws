@@ -53,3 +53,6 @@ docs/references/OptiTrack_setup.pdf
 
 # Parameter sets pulled from a runtime host (iii config snapshot pull).
 config-snapshots/
+
+# Agent git worktrees of the superproject and its submodules.
+.worktrees/

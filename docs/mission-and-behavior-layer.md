@@ -96,8 +96,9 @@ that differ. It then copies them to a staging directory on the Pi, verifies them
 there, keeps the installed catalogs under
 `share/iii_drone_mission/catalog-backups/<UTC time>/`, swaps the new ones in,
 syncs the Mission source copy, and restarts the runtime services. Like
-`iii deploy dev` it needs the aircraft disarmed and landed (`--force` only when
-that state cannot be read).
+`iii deploy dev` it needs the aircraft disarmed and landed and an Ethernet
+session to the Pi (`--force` only when the session is not Ethernet or that
+state cannot be read); see the [vehicle gate](host-provisioning.md#vehicle-gate).
 
 It refuses a change that is not soft: when a source the installed catalog
 records as a build input (C++ sources, CMake files, the generator, the runtime

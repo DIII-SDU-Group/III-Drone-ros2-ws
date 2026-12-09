@@ -253,8 +253,10 @@ reason.
   stop|restart`, `iii px4 reboot` and the parameter baseline apply keep only
   the rules they had before. `iii deploy dev`, `iii deploy missions` and `iii
   host provision` are refused unless PX4 reports the aircraft disarmed and
-  landed (a perched aircraft is), with `--force` only when that state cannot
-  be read. A restart is safe because:
+  landed (a perched aircraft is) and the session to the Pi runs over
+  Ethernet, with `--force` only when the session is not Ethernet or that
+  state cannot be read
+  ([vehicle gate](host-provisioning.md#vehicle-gate)). A restart is safe because:
   - the charger/gripper node writes nothing before the board's first frame,
     adopts the board's state (a latched gripper gives CLOSE) and never sends
     OPEN by itself; configure, activate, deactivate, cleanup, shutdown and a
