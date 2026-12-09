@@ -41,6 +41,44 @@ Runtime flow implemented by `MissionExecutorNode` + `MissionExecutor`:
 - `onActivate()` starts BT execution with `TreeExecutor::StartExecution()` using the XML from mission spec entry.
 - `GenericModeExecutor` advances between modes using `next_mode` from mission spec, and can also inject action-based transitions (arm/takeoff/land/disarm).
 
+### 3.1 Every Activation Starts The Mission From The Beginning
+
+A **run** is one executor activation (`GenericModeExecutor::onActivate()`,
+`MissionControl::BeginRun()`): III Mission on the RC switch, the GUI start, or
+a QGroundControl selection of the owned mode. A run ends by completion,
+failure, abort, or Mission Exit (the pilot's mode change or stick override, a
+PX4 failsafe). Activating the mission again, in the air or on the ground and
+however the earlier run ended, starts a new run from the beginning; nothing of
+the earlier run is resumed, adopted or read again.
+
+`MissionControl::AdmitModeStart()` classifies each mode start:
+
+- **FreshRun**, the first mode start of a run and every standalone mode start.
+  The mode never adopts a Core terminal hold. It hovers at the measured
+  position (the reference client drops every retained, degraded or stopped
+  hold). It waits, holding, until no behavior tree of an earlier execution is
+  still being torn down (at most 5 s, then the start fails). It then empties
+  the global blackboard and every tree's own blackboard, and asks Core,
+  awaiting the answer, to release every maneuver owner this process minted so
+  far (`ReleaseConsumerControl`, `REASON_OTHER`: queued and executing goals,
+  terminal holds, object sessions, retained callbacks). Only then does it
+  start its tree. A tree an earlier run left running is stopped, never
+  resumed. A pending executor-action callback or stay-alive flag of an
+  earlier run is dropped. If Core does not confirm the release, the start
+  fails closed: the mode holds and PX4 switches to Hold.
+- **RunSuccessor**, the executor's next mode inside the same run (for example
+  Reach Cable, then Cable Charging). It alone may take over its predecessor's
+  live terminal hold (`TryAdoptTerminalHold`, `TerminalHoldTransfer`), so the
+  vehicle keeps the predecessor's live correction under the cable. Its tree
+  keeps its own blackboard within the run, so a mode that runs again in the
+  same run (Inspection Demo after a recharge) resumes its own progress.
+- **Refused**, a stale activation processed while a Mission Exit of the
+  active run is in progress.
+
+Normal start gates (arming, capability, offboard registration) still apply.
+An executor arming retry or deferred completion of an earlier run never acts
+on a later one.
+
 ## 4. Behavior Tree Execution Model
 
 `TreeExecutor` characteristics:

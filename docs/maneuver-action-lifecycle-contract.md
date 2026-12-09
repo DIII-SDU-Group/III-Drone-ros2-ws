@@ -66,7 +66,12 @@ Successful action metadata still names the original target. A mission or
 custom-operation client must retain the live command instead of substituting
 the nominal target or current measured position. Cross-mode transfer uses
 `TerminalHoldTransfer`: a fresh applied reference, the exact request and stream,
-and a bounded offer/claim exchange identify the successor. A different target
+and a bounded offer/claim exchange identify the successor. Only the mission
+executor's next mode inside the same run transfers; a new run (and a standalone
+mode start) never queries or claims a hold. It releases every owner the
+process minted before it (`ReleaseConsumerControl`, `REASON_OTHER`, awaited
+before its tree starts) and starts from fresh measured state
+([mission layer, section 3.1](mission-and-behavior-layer.md)). A different target
 first quiesces the correction and seeds its planner with the acknowledged finite
 rest command. Same-target Hover retains the controller. Delayed predecessors
 must not clear or report failure against the successor's ownership.
@@ -125,8 +130,8 @@ evidence of Hold after the external-owner epoch retires only the matching
 completed owner, callback and stream. Missing or stale status is insufficient,
 and a newer execution or consumer claim fences the old evidence. Retirement
 records the previous hold phase and failure reason without clearing action
-outcomes or mission fault latches. The next explicit mission activation receives
-`NoOffer` and starts from fresh measured state. This also applies when the old
+outcomes or mission fault latches. The next mission activation starts from
+fresh measured state (it releases, never adopts). This also applies when the old
 hold degraded before the Hold status arrived; its old command is never treated
 as continuously applied through native control.
 Retirement and callback ownership changes share one serialization boundary.
@@ -316,7 +321,12 @@ Ordered cleanup:
    (canceled if a cancel was requested, else aborted) without controlled-stop
    ACK waits, ends a late goal of the scope before it executes, and retires a
    completed retained owner (terminal hold, object session, retained callback)
-   of the scope. Goal admission is unchanged: a goal that cannot register is
+   of the scope. A terminal hold whose owner is in the scope is retired even
+   when the callback binding names a later request that was started from it,
+   or when that binding is already gone; only a live callback of a request
+   outside the scope keeps it (field 2026-12-08 15:14: the hold of a
+   same-target Hover outlived the Mission Exit of the yaw alignment started
+   from it and rejected every in-air re-activation). Goal admission is unchanged: a goal that cannot register is
    rejected in every PX4 state. The scope is sticky, so an owner left behind
    by an in-scope goal that ends later is retired on the next scheduler tick.
    Later runs mint larger counters and are unaffected.

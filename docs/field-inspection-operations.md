@@ -56,7 +56,10 @@ request as its internal Mission mode and never puts the executor in charge
   those from the GUI. Armed on the ground, the switch starts the mission's
   first mode after the 1 s hold, which for those missions takes off.
 - **Ending it.** Position or Hold ends the mission, as before. Mission again
-  starts it again.
+  starts it again, in the air too, after any end (a pilot takeover,
+  completion, abort or failure). The mission then starts from the beginning;
+  nothing of the earlier run is resumed or adopted
+  ([mission layer, section 3.1](mission-and-behavior-layer.md)).
 - **The GUI start checks more.** Started from the switch or QGroundControl,
   the mission skips the Runtime API's start checks (mission catalog state,
   clock, operator lease); PX4's arming checks and the mission executor's own
