@@ -83,6 +83,35 @@ tests run only from the main checkout (they find the container by its
 `devcontainer.local_folder` label) and skip elsewhere. Remove the sibling
 worktrees with `git -C <submodule> worktree remove` when done.
 
+### Configuration roots in a git worktree
+
+Every devcontainer shell sources the main workspace's `setup/setup_dev.bash`,
+so `CONFIG_BASE_DIR` and the configuration operations root point at the main
+workspace's `.config/iii_drone` and `.iii/operations` in a worktree too.
+Resolving a profile's parameters (a developer startup, the configuration
+server, `iii system boot`, `iii config sim ...`) reconciles that living set to
+the running install's parameter schema. Worktree installs with other schemas
+reconciled the one shared living set back and forth until the main install's
+startup needed a review (2026-12-09: 63 retired parameters, failing
+`test_system_spec` for `opti_track`). Therefore:
+
+- **Tests** never use the live roots. The test conftest of every III package
+  that can reach the configuration (Configuration, Supervision, Runtime, GC,
+  Core, CLI, `scripts/workspace`) gives each test empty roots of its own
+  (`CONFIG_BASE_DIR`, `III_OPERATIONS_ROOT`, `III_TUNING_STATE_ROOT`) and
+  fails a test that still writes into the main workspace's `.config` or
+  `.iii`, `~/.config/iii_drone` or `~/.local/state/iii` (a Python audit hook
+  sees every write). A test that needs particular roots sets them itself.
+- **Runs from a worktree install** (a startup, the configuration server,
+  `iii config sim`) use the worktree's own roots: source
+  `<worktree>/setup/paths.bash` after the login shell, or set private
+  `CONFIG_BASE_DIR` and `III_OPERATIONS_ROOT`. Configuration refuses a
+  reconciliation plan whose install lies in `<workspace>/.worktrees/<name>/`
+  while its living set or operations root lies in the main workspace outside
+  that worktree (`refuse_main_workspace_roots_from_worktree`).
+- Do not resolve a review in the main workspace's `.iii` by hand; rebuilding
+  the main `install/` from the current sources clears it.
+
 ## Mutation Boundary
 
 Before push, PR create/edit/close, merge, tag, publication, deployment, receiver
