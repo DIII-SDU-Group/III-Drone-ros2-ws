@@ -149,9 +149,39 @@ iii config sync --host <pi> --profile opti_track --mode defaults
   limits it to those parameters; without it every parameter is set.
 - Nothing is overwritten without a copy: the set that is replaced is first
   saved as `snapshots/pre_sync_<UTC time>.yaml` in the same profile, where the
-  operator interface can load it again.
-- The system must be shut down to write, because the configuration server
-  would write its own values back. The values take effect at the next start.
+  operator interface can load it again. An active set other than the default
+  (a named snapshot, or the runtime snapshot of earlier GUI applies) is left in
+  place.
+
+The command runs on the runtime host and picks one of two ways to write:
+
+| The runtime host has | Write | Takes effect |
+| --- | --- | --- |
+| a configuration server running this profile (III running) | through the server: the local Runtime API's `POST /cli/configuration/sync-defaults` calls the server's `sync_default_parameter_set`, the same durable batch as the GUI's Apply | runtime-changeable values at once (set on every running node and read back); boot-only (`constant`/`static`) values are persisted and pending until their node starts next, as for a GUI apply; a value no running node declares is persisted and taken by its node when it starts |
+| no configuration server, or one running another profile (III shut down) | the living files directly; nothing writes them back | at the next system start |
+
+Through the server the sync is one transaction: the server checks that its
+revision and the living default's SHA-256 are still those the plan was made
+from, saves the replaced default as the snapshot, applies the values, writes
+`tracked/default.yaml` and selects it, then commits the revision to its journal
+(the GUI sees the new revision at once). When a step fails, every live value
+already set is set back and the default file and selector are restored byte
+for byte; the result is `rejected` and nothing changed. When setting a value
+back fails too, the result is `partial` (`III_CONFIG_SYNC_PARTIAL`): the server
+holds a divergent fault, blocks further writes and retries the exact prior
+values itself; the findings name what may differ and the kept snapshot, and
+`iii config status` shows the session. A server that runs but that the Runtime
+API cannot reach refuses the sync; the files are never written underneath a
+running server.
+
+Vehicle gate: on an aircraft profile (`real`, `opti_track`; the host's
+provisioned profile decides) PX4 must report the aircraft disarmed and
+landed, read from the host's own Runtime API (no Ethernet or other link
+requirement). `--force` proceeds only when that state is unknown or cannot be
+read; an aircraft reported armed or in flight, even by a stale or disputed
+reading, is never written to. `hil` and `sim` fly a simulated PX4 and are not
+gated. The Runtime API route applies the same gate again, and refuses during a
+mission or custom operation. Refusals are `III_CONFIG_SYNC_VEHICLE_GATE`.
 
 From a ground computer the command runs on the Pi and this checkout's tracked
 default travels with it, so an edited default needs no build. A parameter that
@@ -160,7 +190,10 @@ left out: it arrives with `iii deploy dev --build`. On the runtime host itself
 (the Pi, or the devcontainer for `sim` and `hil`) run it without `--host`.
 
 `iii deploy dev --parameters defaults` runs the same synchronization for the
-Pi's provisioned profile after the restart; `--parameters keep` is the default.
+Pi's provisioned profile after the restart, with III down, so it writes the
+files; it passes `--force` because the deployment's own gate has just checked
+the aircraft and the restarted Runtime API may not report it yet (an aircraft
+reported armed is still refused). `--parameters keep` is the default.
 
 ### 7.2 Inspecting The Pi And Adopting Its Values (`iii config`)
 
