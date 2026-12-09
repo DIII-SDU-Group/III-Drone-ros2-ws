@@ -94,7 +94,10 @@ ANSIBLE_CONFIG=deployment/ansible/ansible.cfg ansible-playbook -i <pi-host-or-ip
 `iii host provision --host <pi> --profile hil|opti_track|real` is how the Pi
 changes profile. It ends by restarting the system daemon and the Runtime API,
 so the new profile is live when it returns; no deployment is needed unless the
-code changed. Afterwards bring the flight controller to the same profile with
+code changed. The restarted daemon boots III in the new profile by itself
+(never the stack; [auto-boot](supervision-and-process-management.md#8-auto-boot))
+and provisioning waits for that boot and reports it (a boot that fails ends the
+run with a warning and the reason; a deferred Wi-Fi switch skips the wait). Afterwards bring the flight controller to the same profile with
 `iii px4 param-baseline --profile <profile>`
 (see [PX4 parameter baselines](px4-parameter-baselines.md)).
 
@@ -307,7 +310,9 @@ would add a large, unused dependency without improving HIL coverage.
 `iii deploy dev --dry-run` shows the exact SSH and rsync commands.  Use
 `--mirror` only when deliberately removing remote files absent locally. Every
 deployment ends by restarting the system daemon and the Runtime API (`--restart`
-is accepted and no longer needed).
+is accepted and no longer needed). The daemon then boots III by itself and the
+deployment waits for that and reports it; the stack stays stopped until `iii
+system start` (see [build and environments](build-and-environments.md)).
 
 The deployment path never arms the vehicle or writes PX4 firmware or parameters.
 It never powers off the Pi. Rebooting is allowed when required; normal edits,

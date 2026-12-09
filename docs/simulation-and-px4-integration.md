@@ -61,7 +61,12 @@ install tree to the Pi.
 
 `hil start` preserves a healthy running mission. `hil restart` explicitly
 shuts down Pi-managed ROS processes before resetting workstation simulation
-time, then boots and starts the Pi graph. Virtual SIM/HIL runtime lifecycle
+time, then boots and starts the Pi graph. The Pi's daemon boots its runtime by
+itself after a deployment or power-on (auto-boot, never the stack); `hil start`
+finds it booted but not started and goes through the same shutdown, simulation
+reset, boot and start. `hil stop` shuts the Pi runtime down, and that operator
+shutdown holds it down through later daemon starts until the next boot (see
+[auto-boot](supervision-and-process-management.md#8-auto-boot)). Virtual SIM/HIL runtime lifecycle
 commands do not require armed or airborne telemetry. Workstation HIL stop
 still verifies process ownership and stopped endpoints before shutting down
 the Pi runtime.

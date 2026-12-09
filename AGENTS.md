@@ -51,6 +51,12 @@ Bringup flow:
    - `iii system attach`
 3. Use supervision/configuration services for lifecycle/state management.
 
+On a provisioned Pi (`real`, `opti_track`, `hil`) the system daemon boots the
+runtime by itself whenever it starts (power-on, daemon restart, deploy,
+provision) but never starts the stack; an explicit `iii system shutdown` holds
+it down until the next `iii system boot`, and `iii system autoboot off`
+disables it. See `docs/supervision-and-process-management.md` section 8.
+
 Do not assume direct `ros2 launch ...` alone matches operational behavior.
 
 For agent-operated runtime work, prefer the III-Drone MCP tools over ad hoc

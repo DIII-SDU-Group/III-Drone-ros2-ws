@@ -57,6 +57,7 @@ Team workflow is centered on the III CLI and the supervision daemon:
 4. The daemon launches the canonical ROS 2 system graph for the selected profile and prepares daemon-managed services such as `micro_ros_agent`.
 5. The CLI creates a tmux session from a separate tmux view specification.
 6. Use `iii system start` / `stop` / `restart` / `status` for lifecycle-aware operations.
+   On a provisioned Pi the daemon boots the runtime by itself whenever it starts (never the stack); see [auto-boot](docs/supervision-and-process-management.md#8-auto-boot).
 7. Use `iii system service start|stop|restart <service_id>` for daemon-managed service operations.
 
 The canonical runtime graph lives in `src/III-Drone-Supervision/iii_drone_supervision/system_spec.py`.

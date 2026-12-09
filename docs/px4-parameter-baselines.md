@@ -275,6 +275,12 @@ PX4 parameters differ from the opti_track baseline: UXRCE_DDS_PRT is 8889
 (baseline 8888), ... Run `iii px4 param-baseline --profile opti_track`.
 ```
 
+The daemon's own boot at its start on a provisioned Pi
+([auto-boot](supervision-and-process-management.md#8-auto-boot)) is not
+checked: it starts only the DDS agent and the arming authority, never the
+stack, so a flight controller off its baseline is still refused at `iii system
+start`.
+
 Stop and shutdown are never refused. The current comparison is available from
 `GET /cli/px4/parameter-baseline` on the Runtime API, and the flight
 controller's values from `GET /cli/px4/parameters` (`?name=A&name=B`, or

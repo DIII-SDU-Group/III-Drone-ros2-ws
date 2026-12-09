@@ -157,8 +157,9 @@ The command runs on the runtime host and picks one of two ways to write:
 
 | The runtime host has | Write | Takes effect |
 | --- | --- | --- |
-| a configuration server running this profile (III running) | through the server: the local Runtime API's `POST /cli/configuration/sync-defaults` calls the server's `sync_default_parameter_set`, the same durable batch as the GUI's Apply | runtime-changeable values at once (set on every running node and read back); boot-only (`constant`/`static`) values are persisted and pending until their node starts next, as for a GUI apply; a value no running node declares is persisted and taken by its node when it starts |
-| no configuration server, or one running another profile (III shut down) | the living files directly; nothing writes them back | at the next system start |
+| an active configuration server running this profile (the stack started) | through the server: the local Runtime API's `POST /cli/configuration/sync-defaults` calls the server's `sync_default_parameter_set`, the same durable batch as the GUI's Apply | runtime-changeable values at once (set on every running node and read back); boot-only (`constant`/`static`) values are persisted and pending until their node starts next, as for a GUI apply; a value no running node declares is persisted and taken by its node when it starts |
+| no active configuration server (III shut down, or booted with the stack stopped as after every daemon start), or one running another profile | the living files directly; nothing writes them back | at the next system start |
+| a configuration server configured but not active | refused: stop the stack (`iii system stop`) or start it | nothing changes |
 
 Through the server the sync is one transaction: the server checks that its
 revision and the living default's SHA-256 are still those the plan was made
@@ -197,10 +198,21 @@ left out: it arrives with `iii deploy dev --build`. On the runtime host itself
 (the Pi, or the devcontainer for `sim` and `hil`) run it without `--host`.
 
 `iii deploy dev --parameters defaults` runs the same synchronization for the
-Pi's provisioned profile after the restart, with III down, so it writes the
-files; it passes `--force` because the deployment's own gate has just checked
-the aircraft and the restarted Runtime API may not report it yet (an aircraft
-reported armed is still refused). `--parameters keep` is the default.
+Pi's provisioned profile after the restart. The restarted daemon boots III by
+itself but never starts the stack, so the configuration server is unconfigured
+and the sync writes the files. How it runs depends on a fresh vehicle reading
+(see [build and environments](build-and-environments.md)): without `--force`
+after a fresh disarmed-and-landed reading, not at all after a fresh armed or
+flying one, and with `--force` only when no fresh reading arrived within 45 s.
+`--parameters keep` is the default.
+
+`iii config sync` writes through the configuration server only while it is
+active (the stack started). With III shut down, or booted with the stack
+stopped (the state after every daemon start), the server holds nothing and the
+files are written directly; they take effect at the next start. A server that
+is configured but not active (`iii system start --skip-activate`, `iii system
+stop --skip-cleanup`) holds values without serving writes, so the sync is
+refused until the stack is stopped or started.
 
 ### 7.2 Inspecting The Pi And Adopting Its Values (`iii config`)
 

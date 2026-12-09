@@ -35,10 +35,36 @@ On `real` and `opti_track` every deployment (also a `--path`-only sync) is
 refused unless the aircraft is disarmed and landed and the SSH session to the
 Pi runs over Ethernet; see the [vehicle gate](host-provisioning.md#vehicle-gate).
 
+Every deployment ends with the restart of the system daemon and the Runtime
+API, after which the daemon boots III by itself on a provisioned Pi but never
+starts the stack ([auto-boot](supervision-and-process-management.md#8-auto-boot)).
+The deployment waits (up to 180 s) for that boot and reports it: booted with the
+stack stopped (next: `iii system start`), held down by an earlier operator
+shutdown or auto-boot off (reported, next: `iii system boot`), or not booted
+with the reason, which fails the deployment.
+
 A deployment keeps the living parameters the Pi already has (`--parameters
 keep`, the default). `--parameters defaults` sets them to this checkout's
-tracked default after the restart, saving the replaced set as a snapshot; see
+tracked default after the restart and the boot, saving the replaced set as a
+snapshot; see
 [the configuration system](configuration-system.md#71-living-parameters-and-the-tracked-default).
+On `real` and `opti_track` a fresh vehicle reading decides how it runs. The
+deployment waits, at most 45 s, for the DDS agent (`micro_ros_agent`, when III
+is booted) to be ready and for a fresh armed/in-air reading through the Pi's
+Runtime API, the source of the vehicle gate and of `iii config sync`; a
+`[wait]` line names what it still waits for:
+
+| Within 45 s | Parameter sync |
+| --- | --- |
+| a fresh disarmed-and-landed reading, the agent ready | runs without `--force` |
+| a fresh armed or flying reading (also one that turns armed during the wait) | not run: the code is deployed, the parameters are not written; the result is a warning (`III_DEVELOPER_DEPLOY_PARAMETERS_BLOCKED`) naming the reading, next `iii config sync --mode defaults` once disarmed |
+| no fresh reading (agent not up, PX4 silent, Runtime API not answering) | runs with `--force`, and the result says so (`III_DEVELOPER_DEPLOY_PARAMETERS_FORCED`: no fresh reading within 45 s; the deployment's own disarmed-and-landed check from its start time stands). `iii config sync --force` still refuses an aircraft reported armed or in flight |
+
+45 s covers the restarted Runtime API reading PX4 (its baseline check allows
+30 s to settle) and PX4's DDS client finding the restarted agent (about 10 s),
+with margin, while a deployment that cannot read the vehicle stays short.
+`hil` flies the simulated PX4: no reading is waited for and the sync runs
+without `--force`.
 
 `--build` runs the repository's pinned ARM64 cross-builder on the workstation,
 including `px4_msgs` and the runtime packages, builds the Pi's Micro XRCE-DDS

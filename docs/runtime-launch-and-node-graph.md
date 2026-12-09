@@ -13,7 +13,11 @@ SIM/HIL stack composition and container helpers.
 
 Operational sequence:
 1. Environment profile is loaded from `setup/*.bash` (for example dev/sim profile).
-2. `iii system boot` ensures the system daemon is running.
+2. `iii system boot` ensures the system daemon is running. On a provisioned
+   Pi (`real`, `opti_track`, `hil`) the daemon boots by itself whenever it
+   starts (steps 3 to 5, never the stack; see
+   [auto-boot](supervision-and-process-management.md#8-auto-boot)), and
+   `iii system boot` then only opens the tmux view.
 3. The daemon resolves the selected profile from `iii_drone_supervision/system_spec.py`.
 4. The daemon instantiates the canonical `LaunchDescription` through ROS 2 launch.
 5. The daemon prepares the supervised processes of the same system
@@ -108,7 +112,8 @@ Boot-level entities run whenever III is booted, on every profile:
 The system manager (the daemon's runtime controller; its supervisor exists
 exactly while III is booted) owns them:
 
-- started at `iii system boot`, stopped at `iii system shutdown` (a cold full
+- started at `iii system boot` (or the daemon's auto-boot on a provisioned
+  Pi), stopped at `iii system shutdown` (a cold full
   `iii system restart` is a shutdown and a boot, so it restarts them too);
 - `iii system start`, `stop` and warm `restart` leave them alone, and so do
   mission restarts. Named in `--select-nodes` (`iii system stop

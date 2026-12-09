@@ -193,7 +193,9 @@ Without it, startup sequencing and error recovery would become manual and fragil
 
 ## 7. Practical Bringup Semantics
 
-Workflow:
+Workflow (in the SIM devcontainer; on a provisioned Pi the daemon has
+already done step 1 by itself, see section 8, and `iii system boot` only
+opens the tmux session):
 
 1. `iii system boot`
    - starts `iii-system-daemon.service` through systemd if needed
@@ -234,3 +236,88 @@ This means:
 - tmux is an operator visibility layer, not the startup mechanism
 
 Environment and profile selection are controlled by `setup/*.bash`, the system profile resolution in `system_spec.py`, and the CLI/daemon handshake.
+
+## 8. Auto-boot
+
+On a provisioned Pi the system daemon boots III by itself whenever it starts.
+It never starts the stack: Start stays a deliberate operator action.
+
+**Boot** and **shutdown** are the III runtime: the supervisor and its
+boot-level entities (the DDS agent `micro_ros_agent` and the arming authority
+`arming_authority`). **Start** and **stop** are the supervised ROS 2 stack.
+
+### When
+
+Once per daemon start, when the host has a provisioned aircraft profile:
+`III_SYSTEM_PROFILE` in `/etc/iii/runtime.env` is `real`, `opti_track` or
+`hil` (written by `iii host provision`). A daemon start is a power-on, a
+daemon restart (`iii system daemon restart`, a crash), `iii deploy dev`,
+`iii host provision` and `iii deploy missions`. Afterwards III is booted and
+the stack is stopped: the agent and the arming authority run, every managed
+node is unconfigured. The boot opens a flight as a manual boot does.
+
+| Profile | Host | Auto-boot |
+| --- | --- | --- |
+| `real`, `opti_track` | Pi | boots at every daemon start |
+| `hil` | Pi | boots at every daemon start. The HIL coordinator (`./iii-dev hil start`, `restart` and `stop`) still shuts the Pi runtime down before it restarts the workstation simulation and boots it again afterwards, so simulator time never runs backwards under a booted runtime. Its stop leaves III held down (below). |
+| `sim` | workstation devcontainer | never: the devcontainer has no `/etc/iii/runtime.env`; `iii system boot` boots as before (with its mission catalog preflight) |
+
+The workstation half of split-host HIL talks to the Pi's Runtime API and runs
+no daemon of its own, so it is unaffected.
+
+Auto-boot does not run the PX4 parameter baseline check or the
+disarmed-and-landed check that the Runtime API and the CLI apply to an
+operator's boot: it only brings up the agent and the arming authority, which
+holds arming while a lifecycle command runs. `iii system start` still checks
+the baseline (and the Runtime API the vehicle state) before the stack starts.
+
+### The switch
+
+```bash
+iii system autoboot            # show it (also in `iii system status`)
+iii system autoboot off
+iii system autoboot on         # the default
+```
+
+It is kept on the Pi in `~/.local/state/iii/system-daemon/boot.json`
+(`III_SYSTEM_STATE_DIR` overrides the directory), outside the deployed
+workspace, so deployments never reset it. It takes effect at the next daemon
+start; `off` also cancels a pending retry. A file that cannot be read leaves
+auto-boot on and `iii system status` says why. With auto-boot off the daemon
+behaves as before: nothing boots until `iii system boot`.
+
+### The operator's shutdown holds
+
+An explicit shutdown (`iii system shutdown`, the GUI's shutdown, the HIL
+coordinator's stop) is recorded in the same file and holds III down through
+every later daemon start, deployments, provisioning and power-on included,
+until the next explicit boot (`iii system boot`, the GUI's boot or **Start
+aircraft system**), which lifts it. The operator said "stay down" and only the
+operator lifts it; `iii system status` shows the hold with its time and reason.
+A cold full restart (`iii system restart --cold`) is not a shutdown and leaves
+no hold.
+
+### Failure
+
+A failed boot is logged in the daemon's journal and the open flight's
+timeline (`auto_boot` events) and retried after 10 s and after 30 s: three
+attempts in all. Then auto-boot stays `failed` with the last reason, shown by
+`iii system status`, until the next daemon start or an explicit boot. An
+explicit boot or shutdown meanwhile cancels the remaining attempts. A failed
+boot leaves nothing behind (no services, supervisor or launch), so the next
+attempt starts clean.
+
+`iii system status` prints one line, for example
+`Auto-boot: on - booted profile hil at daemon start (attempt 1)`; the daemon's
+`ping`, `status` and `runtime_status` replies carry the full `autoboot` state
+(`state`: `pending`, `booting`, `retry_wait`, `booted`, `failed`, `held`,
+`off`, `not_provisioned` or `cancelled`).
+
+### Commands that restart the daemon
+
+`iii deploy dev`, `iii deploy missions` and `iii host provision` wait (up to
+180 s) after their restart until the auto-boot has settled and report it:
+booted (next: `iii system start`), held or off (reported, not a failure), or not
+booted (the command fails with the reason; provisioning ends with a warning).
+A provisioning run that defers a Wi-Fi switch does not wait; `iii system
+status` shows the boot after reconnecting.
