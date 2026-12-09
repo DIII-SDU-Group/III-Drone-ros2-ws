@@ -1,7 +1,9 @@
 # Flight data
 
-Everything a flight leaves behind (rosbag, III logs, PX4 logs) is kept
-together in one record per flight, written on the runtime host as it happens
+Everything a flight leaves behind (rosbag, III logs, PX4 logs, the
+parameters and software that ran, the missions as executed, the runtime
+host's resources and the operator's commands) is kept together in one record
+per flight, self-describing for analysis without outside knowledge, written on the runtime host as it happens
 and mirrored to the ground computer. This page is the design and the
 reference for the system daemon's flight data module, the Runtime API, the
 GUI and `iii flight-data`.
@@ -42,7 +44,16 @@ lists them (no download) and the flight names its log(s) `on_px4`; `iii
 flight-data pull` downloads them (see "PX4 logs on demand").
 
 A daemon restart (deploy) or a power loss ends the open flight as cut off;
-the next daemon start opens a new flight.
+the next daemon start opens a new flight, closes the cut-off one
+(`power_loss_or_crash`), reindexes its bag and writes its message
+definitions.
+
+**Idle split.** A flight open for 30 min (`III_FLIGHT_DATA_IDLE_SPLIT_S`, 0:
+never) is cut once the aircraft has been idle for 2 min: disarmed, not in the
+air, no mission or custom operation (end and start reason `idle_split`). III
+left booted for days thus never grows one record without bound (a SIM left
+booted from 12-04 to 12-09 recorded one 86 GB idle flight). The bags overlap
+at the split as at every cut; a flight is never split while armed or held.
 
 The Pi has no real-time clock: after a power cycle its clock is stale (days
 or months behind) until chrony synchronizes it. A flight opened before that
@@ -76,10 +87,17 @@ flight-data/<profile>/<UTC date>/<UTC start>Z/       one flight
   flight.yaml       the record (below), rewritten atomically as things happen
   timeline.jsonl    append-only events, one JSON object per line, fsynced
   rosbag/           the flight's bag: metadata.yaml, *.mcap (split hourly)
+  rosbag_definitions.json    every recorded type's ros2msg definition (also the
+                             action types the MCAP has none for)
   px4/<UTC start>Z.ulg       the PX4 log(s) that end in this flight, named by
                              creation (PX4's listed last-write time minus the log's span)
-  logs/<node>/output.log     each III node's output during the flight
-  logs/journal/runtime_api.log, logs/journal/system_daemon.log
+  parameters/active.yaml     the active III parameter set (every managed value in force)
+  parameters/updates.jsonl   every parameter update during the flight
+  missions/<catalog id>/     each mission run: mission.yaml, its specification and trees
+  resources.jsonl            the runtime host's resources at 1 Hz
+  logs/<process>/output.log  every III process's output during the flight
+  logs/runtime_api/events.jsonl   the Runtime API's events (operator commands, results)
+  logs/journal/runtime_api.log, system_daemon.log, px4_link.log, kernel.log
 flight-data/<profile>/unknown/px4/<UTC start>Z.ulg   PX4 logs no flight claims
 flight-data/<profile>/px4-only/<UTC close>Z.ulg      PX4 logs of no flight, pulled by name
                                                      ('iii flight-data pull --px4-log'), named by
@@ -100,7 +118,7 @@ never configured by hand. The flight id is its folder name, the UTC start
 id: 2026-12-02_14-02-10Z
 profile: opti_track
 host: iii
-source: <git describe of the runtime host's workspace>
+source: <software.summary>             # e.g. III-v2.2-577-gb2198f8-dirty (3 dirty paths, diff 7fabcc79) on main
 started_at: 2026-12-02T14:02:10Z        # ISO 8601 UTC
 start_reason: iii_boot | cut | daemon_start
 ended_at: 2026-12-02T14:12:40Z          # absent while open or if cut off
@@ -121,6 +139,18 @@ rosbag: {directories: [rosbag], size_bytes: 0, topic_count: 31, manifest: opti_t
 clock_synchronized: true                # only on flights opened before the clock was synchronized
 clock_corrected_seconds: 4419332.2      # the clock step their times were corrected by
 clock_reference: {boot_id: 3f1c..., offset: 1796220000.123}   # to re-date them, also after a daemon restart
+software:                               # "Software" below
+  source: deploy_stamp                  # deploy_stamp | git | none
+  summary: III-v2.2-577-gb2198f8-dirty (3 dirty paths, diff 7fabcc7998a2aabf) on main
+  deployed_at: 2026-12-09T15:00:00Z
+  deployed_from: {host: field-laptop, user: ffn}
+  deployment: {version: {commit, describe, branch, dirty, dirty_paths, diff_sha256, submodules, lock_sha256,
+               lock_deviations}, synced_paths, excluded_dirty_components, built}
+  components: {src/III-Drone-Core: {commit, dirty, dirty_paths, deployed_at}, ...}
+  build: {summary, built_at, built_on, version}   # the cross-built install's stamp
+  packages: {iii_drone_core: 1.1.0, ...}          # every installed package's version
+parameters: {parameter_set: tracked/default.yaml, source_file: ..., source_file_sha256: ..., revision: 12,
+             count: 393, pending_boot: []}
 ```
 
 ### timeline.jsonl
@@ -133,7 +163,16 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `px4_log_started_before_flight` | `px4_boot` or `log_start` |
 | `armed`, `disarmed` | |
 | `takeoff`, `landed` | |
-| `mission_started`, `mission_ended` | `mission_id`, (`result`) |
+| `mission_started`, `mission_ended` | `mission_id`, (`entry_hash`, `catalog_hash`: the catalog's content address of what ran), (`result`) |
+| `mission_content_recorded` | `mission_id`, `entry_hash`, `folder`, `files` |
+| `processes_running` | `reason`, `processes` (`name`, `pid`): every process III runs as the flight opens |
+| `process_started` | `node`, `pid`: an entity's process started (its first start; a respawn is `node_started`) |
+| `parameters_recorded` | `parameter_set`, `revision`, `values`, `pending_boot` |
+| `parameters_pending_at_boot` | `names`, `detail`: III booted with boot-only values pending a restart |
+| `parameter_updated` | `source` (`gui`, `cli`, `mcp`, `sync`, `calibration`, `snapshot_load`, `ros_service`, `system`), `kind`, `revision`, `wal_sequence`, `changes` (`name`, `old`, `new`, `result`), (`more_changes`, `reason`) |
+| `parameter_set_changed` | `parameter_set`, `previous`, `revision` |
+| `operator_command`, `operator_command_result` | `command`, `request_id`, `source`, `client`, `accepted`, (`reason`); `status`, (`message`) |
+| `recording_unhealthy`, `recording_healthy` | `reasons`, `arming_held` |
 | `custom_operation_started`, `custom_operation_ended` | `operation_id` |
 | `gripper_closed`, `gripper_opened` | |
 | `cut_held` | `reason` (`mission`, `gripper_on_cable`) |
@@ -178,15 +217,30 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
 - **Cuts.** It decides cuts (above), closes the flight and opens the next.
 - **Recording.** One `ros2 bag record` per flight with the profile's topic
   list (`config/recording/<profile>.yaml` in Supervision; one list per
-  profile, no mission overlays). At a cut the new bag starts before the old
-  one stops. `ros2 bag record` keeps discovering topics, so publishers that
+  profile, no mission overlays; `required_topics` for the recording health).
+  At a cut the new bag starts first and the old one records 5 s longer: a new
+  `ros2 bag record` needs 1.6-2.6 s to subscribe, which left the seconds after
+  every disarm unrecorded (the 12-08 review, R-8); the bags now overlap. `ros2 bag record` keeps discovering topics, so publishers that
   appear later (PX4 topics once the agent connects, nodes started later) are
   recorded. Its own output goes to `logs/ros2_bag/output.log`.
-- **III logs.** Each managed node's captured output goes to the open flight's
-  `logs/<node>/output.log`, switching at each cut. ROS's own log files are
-  disabled (`--disable-external-lib-logs`); the captured output holds the
-  same lines. The Runtime API's and the daemon's journals are copied into
-  `logs/journal/` about every 30 s and at each cut.
+- **III logs.** Every process III runs (each managed entity, each boot-level
+  and stack service, the live visualization) has its captured output in the
+  open flight's `logs/<process>/output.log`, switching at each cut. A log was
+  created only by output, so a process quiet during a flight (mmwave, the
+  configuration server, the DDS agent after its start) had none in a flight
+  that a cut opened: at every flight open the daemon now writes a header line
+  into each running process's log (pid, the flight its earlier output is in)
+  and names them in `processes_running`. Output reaches the log at once:
+  every supervised process runs line buffered (`stdbuf -oL -eL`, inherited
+  by a wrapper's children; `PYTHONUNBUFFERED=1`; the DDS agent at `-v 4`, its
+  session creation and loss). ROS's own log files are disabled
+  (`--disable-external-lib-logs`). The journals of the Runtime API, the
+  daemon, the PX4 link and the kernel (`journalctl -k`: USB disconnects,
+  under-voltage, the OOM killer) are copied into `logs/journal/` about every
+  30 s and at each cut, this boot only (a flight opened before the clock
+  synchronized never pulls in earlier boots' history); the GUI's session
+  heartbeat access lines are left out and counted. The Runtime API's events
+  are copied as well ("Operator commands" below).
 - **PX4 clock.** It keeps PX4's clock on UTC without GPS (`real`,
   `opti_track`): 5 s after the link connects, then every 30 s. A check that
   cannot read PX4's time (PX4's shell not answering yet after a reboot) is
@@ -250,6 +304,9 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
     `low_space`; the hard floor still stops recording.
   - Other processes filling the disk therefore never delete flight data
     that was not pulled.
+  - **Quiet idle flights** (split off while idle, not flown, nothing in the
+    timeline but idle recording) count as pulled: they go first when storage
+    is short, on every profile.
 - **Power loss.** The Pi is powered off at the battery, so everything is
   written as it happens and fsynced: the active bag every 5 s and a stopped
   bag (its `metadata.yaml` included) at once, and a downloaded PX4 log before
@@ -270,6 +327,141 @@ API reports a lost PX4 link as a warning, except while a planned reboot runs
 within its timeout (180 s): then the loss and return are info, and the GUI
 shows the reboot's stages instead of a vehicle fault (see
 [PX4 parameter baselines](px4-parameter-baselines.md)).
+
+## What a flight records
+
+Beside the bag, the timeline and the PX4 logs, every flight of every profile
+holds what an analysis needs without outside knowledge. `iii flight-data
+verify` ("Verification" below) reports each part.
+
+### Parameters
+
+The configuration server (a boot-level entity) is the source of truth, not
+`/parameter_events`. It publishes (`std_msgs/String` JSON, reliable,
+transient local; `iii_drone_configuration.flight_record_feed`):
+
+- `/configuration/configuration_server/active_set` (depth 1): the complete
+  active set: every managed parameter value it holds in force, the set's
+  reference (`parameter_set`), its source file and SHA-256, the tuning
+  revision, the session and WAL position, the boot-only values pending a
+  restart and when the server started. At its start and after every change.
+- `/configuration/configuration_server/parameter_updates` (depth 200): one
+  document per record of the tuning WAL, which every write goes through (the
+  GUI's and CLI's Apply, the default-set sync, the MCP, other ROS service
+  writes, snapshot loads, boot-only values and their confirmation after a
+  cold restart): time, `source` (from the writer's operator id), kind
+  (`committed`, `rejected`, `aborted`, `divergent`, `boot-confirmed`, ...)
+  and per parameter `old`, `new` and `result`: `applied_live`,
+  `saved_for_node_start` (no running node declares it), `pending_boot_only`,
+  `boot_value_confirmed`, `rejected`, `aborted`.
+
+The daemon writes the active set into `parameters/active.yaml` when a flight
+opens (right after III boot, as soon as the server publishes) and notes it in
+flight.yaml (`parameters`) and the timeline (`parameters_recorded`;
+`parameters_pending_at_boot` when the server started in this flight with
+values pending). Each update during the flight is a line of
+`parameters/updates.jsonl` and a `parameter_updated` event; another set
+selected without a WAL record (or a server restart) is an `active_set` line.
+Updates from before the flight (the topic's history after a daemon restart)
+are not the flight's. The MCP writes through the batch Apply as `iii-mcp`.
+Both topics are recorded in the bag too.
+
+PX4's parameters are in the flight's ULog: PX4's logger writes every used
+parameter at the log's start (1,156 in a 12-08 log) and each change while it
+logs; verify checks it once the log is pulled.
+
+### Software
+
+`iii deploy dev` reads the deploying tree before it sends anything
+(`iii_drone_contracts.software_version`: the superproject commit, `git
+describe --always --dirty`, the branch, every dirty path also inside
+submodules, a short hash of the uncommitted content so that dirty trees can
+be told apart, every submodule's commit, the lock file's hash and every
+deviation from it) and, after the sync, writes the deployment stamp on the
+Pi, `<workspace>/.iii-deployment/stamp.json` (plus `history.jsonl`): the
+deployment (time, deploying host and user, the paths it synchronized, the
+dirty components it left out, whether it built) and, per synchronized path,
+the deployment it last came from (a deployment may send only some paths).
+A cross-build writes `install/iii-build-stamp.json` with the tree it built,
+which travels with the install. A dirty tree is recorded, never refused.
+
+At every flight open the daemon copies the stamp, the build stamp and the
+installed packages' versions into flight.yaml (`software`, `source` is its
+summary). Without a stamp it reads the workspace's git (SIM, the
+devcontainer); otherwise `unknown (no deploy stamp)`. `iii system status`
+shows it (`Software: ...`).
+
+### Missions
+
+At each mission start the daemon copies the catalog entry that runs, by its
+content address (`/mission/status`: `active_entry_hash`, `catalog_hash`, the
+specification's and behaviour trees' asset ids), from the installed catalog
+into `missions/<catalog id>/` once per flight (`<catalog id>@<hash>` for
+other content of the same id later in the flight): `mission.yaml` (ids,
+hashes, the catalog entry, each asset's id, kind and file) and each file at
+its logical name, checked against its address. `mission_started` names the
+entry and catalog hashes.
+
+### Resources
+
+The daemon samples the runtime host once a second into `resources.jsonl`:
+CPU total and per core, load, memory, SoC temperature, the firmware's
+throttling and under-voltage bits (sysfs `get_throttled` every sample,
+`vcgencmd get_throttled` with the bits since boot every 30 s), disk free,
+and per III process (each entity and service with its descendants, the
+daemon, the recorder, the PX4 link, the Runtime API) CPU and resident
+memory. Everything comes from `/proc` and `/sys`; the process tree is
+rebuilt every 10 s. Each sample carries its own cost (`monitor_ms`). On the
+Pi 5 under the 12-09 load (46 % CPU, 28 III processes) the monitor took
+0.63 % of one core: 6.3 ms per sample on average, 32 ms for a sample with a
+vcgencmd call.
+
+### Operator commands
+
+The Runtime API appends its events to
+`$III_RUNTIME_SESSION_LOG_ROOT/sessions/<session>/runtime-api.jsonl`
+(rotated at 20 MB, the newest 50 sessions kept). The daemon copies the new
+lines into `logs/runtime_api/events.jsonl` every 5 s and at each cut, and
+writes each command decision and result into the timeline
+(`operator_command`, `operator_command_result`, with the source: `gui`,
+`cli`, `mcp`, ...).
+
+### Message definitions
+
+`ros2 bag record` (Jazzy) stores no definition for the types an action
+generates (`*/_action/feedback`, `*/_action/status`: "Message definition ...
+not found"), so those topics could not be decoded offline. After each bag
+stops the daemon writes `rosbag_definitions.json`: every recorded type's
+complete `ros2msg` definition (with its nested types, as MCAP's schema
+encoding has them), built from the installed interfaces that ran.
+
+### Recording health
+
+`iii_drone_contracts.flight_record.recording_health` judges the recording
+once a second: an open flight while III is booted, the recorder running (not
+stopped at the disk floor), at least 5 GB free, and each of the manifest's
+`required_topics` (`/fmu/out/vehicle_local_position`, `/mission/status`)
+delivering within 3 s and subscribed by the recorder. On `real` and
+`opti_track` an unhealthy recording holds arming at III's arming authority
+(`system_daemon/recording`, with the reasons; `recording_unhealthy` in the
+timeline), never while a mission or custom operation runs (a disarm on the
+cable must be followed by an arm to leave it). `iii flight-data status`
+shows it on every profile.
+
+### Verification
+
+`iii flight-data verify [<flight>|--all|--since]` checks each record here
+(`iii_drone_contracts.flight_record.verify_flight`), part by part, OK, WARN
+or FAIL: the record, `software`, `parameters` (every value, set, hash,
+revision), `parameter updates` (one line per event), `PX4 parameters` (in
+the ULog), `bag definitions` (every topic decodes offline), `missions`
+(content hash and every file at its address), `resources` (about 1 Hz over
+the flight; throttling or under-voltage is a WARN), `logs` (every process the
+flight saw) and the journal, plus the rosbag and PX4 log lines of `pull`. A
+flight on the host not pulled here, flown or not, is a FAIL naming `pull
+--all`. Any FAIL fails the command; `pull` ends with the same report and
+names the closed flights it left on the host. A pre-flight check can run the
+same functions on the open flight (`open_flight=True`).
 
 ## PX4 logs on demand
 
@@ -478,10 +670,14 @@ iii flight-data pull --latest
   downloads them into their flights. It
   ends with a report, one line per part of each flight: the rosbag
   (readable, duration, topics against the profile's topic list, gaps between
-  bags, cut off), the III logs (node logs, journal) and each PX4 log
-  (pulled, still on PX4, missing), each OK or WARN; the closing `Result:` is
-  a warning when anything is missing or cut off. Ctrl-C leaves a running PX4
+  bags, cut off), the III logs (node logs, journal), each PX4 log
+  (pulled, still on PX4, missing) and the record's own parts ("Verification"
+  above), each OK, WARN or FAIL; the closing `Result:` is a warning when
+  anything is missing or cut off, and it names the closed flights left on the
+  host (`pull --all` copies them, flown or not). Ctrl-C leaves a running PX4
   log download to finish on the runtime host.
+- `verify`: each record here part by part ("Verification" above); any FAIL
+  fails it.
 - `clear`: deletes flights on the host after one confirmation that names
   every flight not here yet; never the open flight.
 

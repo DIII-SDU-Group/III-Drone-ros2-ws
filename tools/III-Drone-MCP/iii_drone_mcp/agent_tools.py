@@ -38,7 +38,9 @@ from iii_drone_interfaces.msg import Powerline
 from iii_drone_interfaces.msg import StringStamped
 from iii_drone_interfaces.msg import Target
 from iii_drone_interfaces.srv import (
+    ApplyConfigurationTransaction,
     ClearManeuverQueue,
+    GetConfigurationSession,
     ClearPylonOverview,
     GetCurrentParameterFile,
     GetDeclaredParameters,
@@ -52,7 +54,6 @@ from iii_drone_interfaces.srv import (
     PLMapperCommand,
     SaveParameters,
     SelectMissionCatalogEntry,
-    SetParameterFromGC,
     StorePylonOverview,
     UpdatePowerlineOverview,
 )
@@ -230,9 +231,15 @@ class DroneAgentTools:
             LoadParameters,
             "/configuration/configuration_server/load_parameters",
         )
-        self._set_parameter = self.node.create_client(
-            SetParameterFromGC,
-            "/configuration/configuration_server/set_parameter_from_gc",
+        # Writes go through the batch Apply as "iii-mcp", so every flight
+        # record names the MCP as their source (docs/flight-data.md).
+        self._apply_configuration = self.node.create_client(
+            ApplyConfigurationTransaction,
+            "/configuration/configuration_server/apply_configuration_transaction",
+        )
+        self._get_configuration_session = self.node.create_client(
+            GetConfigurationSession,
+            "/configuration/configuration_server/get_configuration_session",
         )
         self._get_current_parameter_file = self.node.create_client(
             GetCurrentParameterFile,
@@ -2646,12 +2653,56 @@ class DroneAgentTools:
             response = self._call_service(self._load_parameters, request, kwargs.get("timeout_sec", 5.0))
             return ToolResult(bool(response.success), {"message": response.message})
         if command == "set":
-            request = SetParameterFromGC.Request()
-            request.parameter_name = kwargs["parameter_name"]
-            request.parameter_string_value = str(kwargs["value"])
-            response = self._call_service(self._set_parameter, request, kwargs.get("timeout_sec", 5.0))
-            return ToolResult(bool(response.success), {"message": response.message})
+            return self._set_configuration_parameter(
+                kwargs["parameter_name"], kwargs["value"], float(kwargs.get("timeout_sec", 5.0))
+            )
         raise ValueError(f"unknown configuration command: {command}")
+
+    MCP_OPERATOR_ID = "iii-mcp"
+
+    def _set_configuration_parameter(self, name: str, value: Any, timeout_sec: float) -> ToolResult:
+        """One managed parameter through the configuration server's batch Apply.
+
+        The value takes the type of the value in force (a text "2.5" for a
+        float parameter is 2.5); the result says whether it was applied live,
+        saved for its node's start or is boot-only and pending a restart.
+        """
+        current_yaml = self._call_service(self._get_parameter_yaml, GetParameterYaml.Request(), timeout_sec).yaml
+        current = ((yaml.safe_load(current_yaml or "") or {}).get("/**") or {}).get("ros__parameters") or {}
+        if name not in current:
+            return ToolResult(False, {"message": f"not a managed parameter: {name}"})
+        typed = _typed_like(current[name], value)
+        session = json.loads(
+            self._call_service(
+                self._get_configuration_session, GetConfigurationSession.Request(), timeout_sec
+            ).session_json
+            or "{}"
+        )
+        request = ApplyConfigurationTransaction.Request()
+        request.request_json = json.dumps(
+            {
+                "schema": "iii.configuration-transaction-request/v1",
+                "request_id": f"mcp-{uuid.uuid4().hex}",
+                "expected_revision": int(session.get("revision") or 0),
+                "operator_id": self.MCP_OPERATOR_ID,
+                "edits": [{"node_id": "configuration", "name": name, "value": typed}],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        response = self._call_service(self._apply_configuration, request, timeout_sec)
+        result = json.loads(response.result_json) if response.result_json else {}
+        messages = [str(item.get("message") or "") for item in result.get("results") or []]
+        return ToolResult(
+            bool(response.success),
+            {
+                "message": response.message or "; ".join(message for message in messages if message),
+                "status": result.get("status"),
+                "revision": result.get("revision"),
+                "value": typed,
+            },
+        )
 
     def px4(self, command: str, timeout_sec: float = 10.0, **kwargs: Any) -> ToolResult:
         if command in {"disarm", "disarm_direct"}:
@@ -7077,3 +7128,15 @@ def result_to_json(result: ToolResult) -> dict[str, Any]:
 
 def result_to_text(result: ToolResult) -> str:
     return json.dumps(result_to_json(result), indent=2, sort_keys=True)
+
+
+def _typed_like(current: Any, value: Any) -> Any:
+    """``value`` in the type of ``current`` (the MCP passes values as text)."""
+    if not isinstance(value, str) or isinstance(current, str):
+        return value
+    parsed = yaml.safe_load(value)
+    if isinstance(current, bool):
+        return bool(parsed)
+    if isinstance(current, float) and isinstance(parsed, (int, float)) and not isinstance(parsed, bool):
+        return float(parsed)
+    return parsed
