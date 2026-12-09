@@ -319,6 +319,18 @@ PX4's SD card holds every PX4 log until `iii flight-data pull` asks for it.
   complete and checked against PX4's size, named by creation (PX4's listed
   time minus the log's span). `px4_log.request` follows it (state,
   done/total, error); the CLI polls it.
+- **Per flight or per request.** The daemon downloads only into its own
+  profile's flights. A requested flight it cannot serve (a flight of another
+  profile, no such flight, the open flight) is skipped with its reason (the
+  reply's `skipped`: `flight_id`, `reason` `other_profile`, `unknown` or
+  `open`, `detail`) and the rest is downloaded. Only request-level reasons
+  refuse the whole request, each with its own text: the gate (link down,
+  armed or not landed, clock not trusted), another download running, III's
+  arming check not answering or not confirming the lock, and a `--px4-log`
+  name that matches no log. A flight cut without a PX4 log noted yet is asked
+  for (its log is listed first) only while the daemon has not listed PX4's
+  logs since it ended (`px4_log.last_listed_at`); one that ended before that
+  listing has none to wait for.
 - **Arming lock.** MAVSDK cannot stop a log download: closing the stream only
   stops the progress reports, `mavsdk_server` keeps requesting the rest from
   PX4, and an orphaned transfer crosses the next one's retries. So a download
@@ -452,7 +464,14 @@ iii --runtime-target opti_track --host iii.local flight-data pull --latest
   landed: the pull then copies nothing and says why; `--skip-px4-download`
   copies without them), then copies the flights to the same path under
   `flight-data/` here (`--latest`: the newest flown flight; `--since`;
-  `--all`: every closed flight, flown or not, for the end of the day). It
+  `--all`: every closed flight, flown or not, for the end of the day). The
+  selection spans every profile on the host, but the download asks only for
+  the flights of the daemon's profile (its `profile` in the status): the
+  flights of another profile (an OptiTrack lab session on a Pi now
+  provisioned for `real`) are copied all the same, and each of their PX4 logs
+  still on PX4 is a WARN "not downloaded" with the reason; a pull while the
+  host runs that profile (`iii host provision --profile <profile>`)
+  downloads them into their flights. It
   ends with a report, one line per part of each flight: the rosbag
   (readable, duration, topics against the profile's topic list, gaps between
   bags, cut off), the III logs (node logs, journal) and each PX4 log
