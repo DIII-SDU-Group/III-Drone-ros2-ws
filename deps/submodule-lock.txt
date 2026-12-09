@@ -48,7 +48,7 @@ src/III-Drone-Mission 85fdb504bccc66942d8581b8c92c20f735ff6e8a
 src/III-Drone-Runtime bdcc37ce537d288e7e7543450af6708ce40caaa1
 src/III-Drone-Simulation 91d5d5ad09bafb970cf6292e10c7b31ba613c234
 src/III-Drone-Simulation/Gazebo-simulation-assets 3062502dcad059c7cd7e7e8fd8dd62b6c270d5db
-src/III-Drone-Supervision bd417fd8fccd28ada2a6eeed6ab0a686d5504f60
+src/III-Drone-Supervision ff5e0d9e53c9853d4b1564ef27802e488d267e58
 src/Micro-XRCE-DDS-Agent 73622810d984349b80bbac0ef55fc0b694d62222
 src/dynamic_message_introspection 5ad2f03ec713818dafe0926c81225d6351d65268
 src/iwr6843aop-ROS2-pkg a735032b48fc009cb575863156f00283e0c753d3
@@ -56,4 +56,4 @@ src/micro-ROS-Agent 52abdf5a9897637b2539cb1c239e1ec4fa92e01c
 src/micro_ros_msgs e65ab21bd0733ebff2af6317d573cc584efa5893
 src/px4-ros2-interface-lib 809e422bfd088a6f5a30105eb36eb2e4cf52c02a
 src/px4_msgs 5e0e33cc6f192c1ad10548ffb25473fb618b9858
-tools/III-Drone-CLI 13822407fd688842fce5734fd4d9929dd0e4fe56
+tools/III-Drone-CLI 3430b8717a725edd200ec9d11f836e70924a0008
