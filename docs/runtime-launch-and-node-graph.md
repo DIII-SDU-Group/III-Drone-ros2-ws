@@ -16,13 +16,21 @@ Operational sequence:
 2. `iii system boot` ensures the system daemon is running.
 3. The daemon resolves the selected profile from `iii_drone_supervision/system_spec.py`.
 4. The daemon instantiates the canonical `LaunchDescription` through ROS 2 launch.
-5. The daemon prepares daemon-managed services from the same system specification.
+5. The daemon prepares the supervised processes of the same system
+   specification and starts the **boot-level entities** (section 2.3): the
+   DDS agent `micro_ros_agent` and the arming authority `arming_authority`.
+   They run from now until `iii system shutdown`.
 6. The CLI requests the tmux view model from `iii_drone_supervision/tmux_spec.py` and creates the operator session.
-7. `iii system start` starts required services and performs lifecycle-style configure/activate control over managed nodes.
+7. `iii system start` starts the stack services and performs lifecycle-style
+   configure/activate control over managed nodes. It waits for the agent's
+   readiness as before but never starts, stops or restarts a boot-level
+   entity; `iii system stop` leaves them running.
 
 Important distinction:
 - ROS 2 launch is the canonical source of process existence.
-- The system daemon owns non-lifecycle system services such as `micro_ros_agent`.
+- The system daemon owns non-lifecycle supervised processes: boot-level
+  entities (`micro_ros_agent`, `arming_authority`) and stack services
+  (`opti_track_pose_relay`).
 - The system daemon records flight data on every profile: one rosbag per flight,
   plus the flight's III and PX4 logs. There is no recorder node in the graph; see
   [Flight data](flight-data.md).
@@ -58,7 +66,10 @@ The model is organized as:
   Present in the full profiles, for example configuration, payload, perception, control, and mission nodes. The reduced `opti_track` profile keeps only the subset listed in section 2.5.
 
 - `common services`
-  Daemon-owned non-lifecycle processes present in the selected profile, for example `micro_ros_agent`.
+  Daemon-owned non-lifecycle processes present in the selected profile
+  (`SystemServiceSpec`). `scope="boot"` makes one a boot-level entity
+  (`micro_ros_agent`, `arming_authority`); `scope="start"` a stack service
+  (`opti_track_pose_relay`).
 
 - `profile entities`
   Present only in selected profiles, for example simulation sensor launch wrappers or hardware sensor nodes.
@@ -85,9 +96,46 @@ Examples from the specification:
 - managed TF simulation launch wrapper (`tf`)
 - managed simulation asset launch wrapper (`sim_assets`)
 
-### 2.3 Common profile services
+### 2.3 Boot-level entities and stack services
 
-- `micro_ros_agent`
+Boot-level entities run whenever III is booted, on every profile:
+
+- `micro_ros_agent`: the one DDS agent (Micro XRCE-DDS) between PX4 and the
+  stack;
+- `arming_authority` (III-Drone-Mission): III's one PX4 arming check
+  (section 7).
+
+The system manager (the daemon's runtime controller; its supervisor exists
+exactly while III is booted) owns them:
+
+- started at `iii system boot`, stopped at `iii system shutdown` (a cold full
+  `iii system restart` is a shutdown and a boot, so it restarts them too);
+- `iii system start`, `stop` and warm `restart` leave them alone, and so do
+  mission restarts. Named in `--select-nodes` (`iii system stop
+  --select-nodes arming_authority`), or through `iii system service
+  start|stop|restart <id>`, they are acted on;
+- a start waits for the agent's readiness (PX4 on the agent) as before. A
+  boot-level entity stopped by hand is not waited for: the start reports it
+  (`boot entity micro_ros_agent is not running; start it with 'iii system
+  service start micro_ros_agent'`);
+- monitored like every entity: the process (exit) and its heartbeat
+  (`readiness_topics`). An exit restarts it after `restart_delay_sec` (2 s),
+  doubling for each exit within 30 s of its start up to
+  `restart_backoff_max_sec` (30 s); `arming_authority` is also restarted when
+  its status heartbeat stays away for `health_restart_after_sec` (10 s: a
+  hung process). The agent has no heartbeat restart: it is unready whenever
+  PX4 is absent. Each exit and restart is logged in the entity's
+  `output.log` and noted in the open flight's timeline (`node_stopped`,
+  `node_started` with the reason);
+- `iii system status` lists them under "Boot entities" with alive, ready,
+  starts, exits and automatic restarts; they are not part of the flight
+  stack (`iii px4 reboot` does not count them as "III running").
+
+Boot-level entities are supervised processes, not lifecycle nodes; the
+specification has no lifecycle-managed boot-level entity. A boot-level
+entity uses no III managed parameters (section 8).
+
+Stack services (`scope="start"`): `opti_track_pose_relay` (`opti_track`).
 
 In split-host HIL, `micro_ros_agent` owns the workstation PX4 SITL endpoint on
 Pi UDP port 8890 and is the readiness gate for the mission graph. The physical
@@ -282,15 +330,14 @@ lifecycle services and timers, from its wait set
 executor requests the rebuild that restores the group directly after every
 mutually exclusive callback. Use it for new multi-threaded III executables.
 
-`mission_executor` is gated by `micro_ros_agent: ready` and depends only on the
-control entities (section 2.6). The micro-ROS agent service may be alive while PX4 is absent; readiness follows configured FMU topic heartbeats. This supports starting the III system before PX4 SITL or the physical flight controller is available, then bringing PX4 online later and rerunning `iii system start`.
+`mission_executor` is gated by `micro_ros_agent: ready` and depends only on the control entities (section 2.6). The agent runs from boot and may be alive while PX4 is absent; readiness follows configured FMU topic heartbeats. This supports booting III before PX4 SITL or the physical flight controller is available, then bringing PX4 online later and running `iii system start`.
 
 ## 6. Runtime Topology Summary
 
 Typical complete system topology (sim or real profile dependent):
 1. CLI boot ensures the supervision daemon is alive.
 2. Daemon launches the canonical system graph for the selected profile.
-3. Daemon prepares daemon-managed services such as `micro_ros_agent`.
+3. Daemon starts the boot-level entities (`micro_ros_agent`, `arming_authority`); the authority registers its PX4 arming check once PX4 is on the agent.
 4. CLI creates a tmux session whose panes observe logs and status.
 5. `iii system start` starts required services and activates lifecycle nodes whose dependencies are available.
 6. TF and sensor ingress are brought to active state via managed nodes.
@@ -300,3 +347,119 @@ Typical complete system topology (sim or real profile dependent):
 10. GUI v2 observes status and injects operator commands/parameter changes
     through `iii-runtime-api`; the legacy Tk `iii_gc` node remains available as
     reference tooling but is not the primary operator GUI.
+
+## 7. Arming authority
+
+III has one arming authority: the `arming_authority` boot-level entity
+(III-Drone-Mission, `src/arming/`). It registers **one** generic PX4
+external arming check (px4-ros2-interface-lib `HealthAndArmingChecks`,
+registration `iii_arming_authority`, no mode: it gates arming in every mode)
+and has PX4 deny arming, for RC, QGroundControl, the GUI and `iii` alike,
+while any **hold** is active.
+
+- **Holds.** An owner places, refreshes or releases a hold with
+  `/arming_authority/hold` (`iii_drone_interfaces/srv/SetArmingHold`: `op`
+  `OP_HOLD`/`OP_RELEASE`, `owner`, `reason`, `ttl_s`). Holds are keyed by
+  owner. A hold lives for its ttl, cut to at most 30 s; its owner refreshes
+  it by holding again before the ttl ends (the III owners hold for 10 s and
+  refresh every 3 s). A hold not refreshed expires and is logged, so a dead
+  owner never blocks arming for longer than its ttl.
+- **Status.** `/arming_authority/status` (`ArmingAuthorityStatus`, reliable,
+  transient local, about once a second, after every change and after every
+  reply to PX4): `px4_registered`, `px4_detail`, `last_px4_request_age_s`,
+  `px4_requests`, `arming_denied`, `max_ttl_s` and the holds (`owner`,
+  `reason`, `age_s`, `ttl_s`, `expires_in_s`, `reported_to_px4`: PX4 asked
+  after the hold was placed and was told to deny arming). `iii system status`
+  shows it under "Arming authority"; the GUI's Arm button lists the other
+  owners' holds among its disabled reasons.
+- **PX4.** Each reply carries one failure event per hold (at most five; the
+  fifth then says there are more), with the event id of
+  `iii_arming_hold_<owner>` (characters other than `a-z0-9_` as `_`). PX4
+  forwards the event id, not a text: QGroundControl shows "Arming denied:
+  Resolve system health failures first" and an event's text only when the
+  PX4 firmware carries that event in its metadata, which the pinned PX4 does
+  not for III's ids. The reasons are in `iii system status`, the GUI and the
+  authority's log.
+- **PX4 or the agent absent.** The registration runs on its own thread and
+  node: while nothing publishes PX4's arming check requests it waits; once
+  PX4 is there it registers (retrying every 5 s when PX4 refuses). When PX4
+  stops asking for 10 s (a PX4 reboot, a DDS agent restart) it drops the
+  registration and registers again once PX4 is back. Holds are kept
+  meanwhile; `reported_to_px4` starts over with the new registration.
+- **Settings** (environment only, never III managed parameters):
+  `III_ARMING_AUTHORITY_MAX_TTL_S` (default 30, 1 to 300),
+  `III_ARMING_AUTHORITY_PX4_LOST_AFTER_S` (default 10, 4 to 60),
+  `III_ARMING_AUTHORITY_REGISTRATION_NAME` (default `iii_arming_authority`,
+  under 25 characters), `III_ARMING_AUTHORITY_PX4_TOPIC_PREFIX` (default
+  empty: `/fmu/...`). An invalid value is logged and the default used.
+
+The owners and their holds:
+
+| Owner | Reason (example) | While | Kind |
+| --- | --- | --- | --- |
+| `system_daemon/px4_log_download` | PX4 log download running | a PX4 log downloads (`iii flight-data pull`) | confirmed: no download starts before the status shows the hold reported to PX4 while registered; refreshed during the download |
+| `system_daemon/px4_reboot` | flight controller reboot running | `iii px4 reboot` runs | best effort |
+| `system_daemon/lifecycle` | III system start running | a lifecycle command (boot, start, stop, restart, shutdown, service start/stop/restart) runs | best effort |
+| `runtime_api/clock_not_settled` | onboard clock is not settled: ... | chrony has not settled the clock (aircraft profiles) | gate, once a second |
+| `runtime_api/custom_operation_selected` | Custom Operation is still selected from the last flight; select Hold (iii px4 hold) before arming | PX4's mode is Custom Operation and the aircraft is not on a cable | gate, once a second |
+| `runtime_api/px4_parameter_baseline` | PX4 parameter baseline being written | `iii px4 param-baseline` writes | best effort |
+| `runtime_api/configuration_write` | configuration write running | a configuration apply or snapshot load | best effort |
+
+"Best effort" holds never delay their operation and are not waited for (a
+write of a few milliseconds rarely meets one of PX4's requests, every 3 s).
+The Runtime keeps refusing its own (GUI, `iii`) arming for its gates with
+the same text. A PX4 log download is refused while the authority is not
+running or not registered with PX4: it cannot hold.
+
+Safety properties:
+
+- A hold only gates arming: PX4 applies a generic check's failure to its
+  arming bits (`can_arm`), never to a running mode (`can_run`), so a hold
+  appearing in flight changes nothing in flight; it never disarms or changes
+  the mode.
+- Nothing makes arming impossible for good: every hold expires after its ttl
+  (at most 30 s) unless refreshed; when the authority dies, PX4 removes its
+  silent generic check after about 12 s (PX4 drops an unresponsive generic
+  check instead of flagging it), and with no registered external check PX4
+  arms on its own checks alone; at `iii system shutdown` the authority
+  withdraws its registration at once.
+- The mission executor registers only its PX4 modes. Their per-mode arming
+  and run conditions belong to the modes (PX4 requires the mode's own node
+  to answer them) and are not holds.
+
+## 8. Managed parameters
+
+Only managed nodes may use III managed parameters (the node-side
+`Configurator` of III-Drone-Configuration). The system specification lists,
+per managed entity, the nodes it runs that use them (`parameter_nodes`):
+
+| Entity | Parameter node |
+| --- | --- |
+| `charger_gripper` (`real`) | `/payload/charger_gripper/charger_gripper` |
+| `hough_transformer`, `pl_dir_computer`, `pl_mapper` | `/perception/<name>/<name>` |
+| `trajectory_generator`, `maneuver_controller` | `/control/<name>/<name>` |
+| `mission_executor` | `/mission/mission_executor/mission_executor` |
+| `custom_operation` (wrapper) | `/custom_operation` |
+| `tf` (wrapper) | `/drone_frame_broadcaster/drone_frame_broadcaster` |
+
+The daemon passes the profile's list to the configuration server
+(`managed_parameter_nodes` parameter; `III_CONFIGURATION_MANAGED_PARAMETER_NODES`,
+comma separated, also works). The server reconciles and serves III managed
+parameters only to those nodes; any other node that declares them is
+refused, logged once as an error with the reason, published on
+`/configuration/configuration_server/managed_node_refused` (transient local)
+and gets no values. Without a list (tests, a server started by hand) it
+serves every node, as before. Node names are compared normalized
+(`/ns/node`). The configuration server's own client services (manifest,
+apply, snapshots, used by the Runtime API) are not node-identified and stay
+open to clients.
+
+Always-on code never uses the Configurator: the system daemon and supervisor
+(III-Drone-Supervision, `flight_data/` included), the Runtime API (a client
+of the configuration server, which is allowed), the CLI and every boot-level
+entity. Tests in each package's suite enforce it:
+`test_managed_parameters.py` (Supervision: the package itself and every
+boot-level entity found in the spec through its `sources`; a third-party
+entity is `external`), `test_runtime_no_configurator.py` (Runtime),
+`test_cli_no_configurator.py` (CLI) and `test_arming_authority_isolation.py`
+(Mission).

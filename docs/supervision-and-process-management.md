@@ -63,8 +63,15 @@ For each daemon-managed service it defines:
 - stable `service_id`
 - command factory
 - profile membership
-- restart policy
+- `scope`: `boot` (a boot-level entity) or `start` (a stack service)
+- restart policy (`restart_delay_sec`, `restart_backoff_max_sec`,
+  `health_restart_after_sec`)
 - readiness topic checks
+- `sources` or `external`: where its source is, for the managed-parameter
+  test (a boot-level entity must not use the Configurator)
+
+For each entity, `parameter_nodes` lists the nodes it runs that use III
+managed parameters; the configuration server serves only those.
 
 For each managed node, lifecycle metadata includes:
 
@@ -158,7 +165,14 @@ These wrappers are useful where:
 - a nested launch fragment should appear as one managed entity
 - process-level monitoring should stay inside the supervision package
 
-`micro_ros_agent` is a daemon-managed service instead of a lifecycle wrapper. It is started through:
+`micro_ros_agent` and `arming_authority` are boot-level entities: supervised
+processes (not lifecycle wrappers) that run whenever III is booted. `iii
+system boot` starts them, `iii system shutdown` stops them, and `iii system
+start`, `stop` and warm `restart` leave them alone unless named in
+`--select-nodes`. An exit restarts them with a bounded backoff (2 s doubling
+up to 30 s for quick exits); the arming authority is also restarted when its
+status heartbeat stays away for 10 s. Each exit and restart is logged and
+noted in the open flight's timeline. They can still be controlled by hand:
 
 ```bash
 iii system service start micro_ros_agent
@@ -166,7 +180,10 @@ iii system service stop micro_ros_agent
 iii system service restart micro_ros_agent
 ```
 
-It is also started automatically by `iii system start` when the active profile includes it. Readiness is based on FMU topic heartbeats, so the process can be alive while PX4 is unavailable.
+The agent's readiness is based on FMU topic heartbeats, so the process can be
+alive while PX4 is unavailable; `iii system start` waits for it. See
+[Runtime launch and node graph](runtime-launch-and-node-graph.md), sections
+2.3 (boot-level entities), 7 (arming authority) and 8 (managed parameters).
 
 ## 6. System-Level Effect
 
@@ -181,6 +198,7 @@ Workflow:
 1. `iii system boot`
    - starts `iii-system-daemon.service` through systemd if needed
    - boots the canonical launch graph for the selected profile
+   - starts the boot-level entities (`micro_ros_agent`, `arming_authority`)
    - returns a tmux session description to the CLI
 
 Daemon service control is available through:
@@ -198,9 +216,13 @@ iii system daemon logs --follow
    - other panes tail per-entity logs via `iii system logs <entity_id> --follow`
 
 3. `iii system start`
-   - starts required daemon-managed services
+   - starts the stack services (never a boot-level entity)
+   - waits for the services the nodes depend on (the agent's readiness)
    - configures and activates managed nodes in dependency order
    - leaves service-blocked nodes inactive and reports them
+
+`iii system stop` stops the managed nodes and the stack services; the
+boot-level entities keep running until `iii system shutdown`.
 
 This means:
 

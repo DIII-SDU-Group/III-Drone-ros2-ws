@@ -195,9 +195,10 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
 - **PX4 logs** ("PX4 logs on demand" below): listed at each cut, downloaded
   on request.
 - **Refusals.** While a PX4 log downloads (or PX4 still sends a cancelled
-  one), the daemon refuses `boot`, `start`, `restart`, `shutdown` and
-  `kill-session` with the file, progress and time left (they would stop
-  III's PX4 arming check, which keeps the aircraft on the ground meanwhile);
+  one), the daemon refuses `restart`, `shutdown`, `kill-session`, `service
+  stop` and `service restart` with the file, progress and time left (they
+  could stop III's arming authority or the DDS agent, which keep the
+  aircraft on the ground meanwhile; `start` and `stop` touch neither);
   `iii deploy dev`, `iii deploy missions`, `iii host provision`, `iii px4
   param-baseline`, a flight controller reboot and a mission start read the
   same state (`px4_log.blocking`) and refuse too. While the flight controller
@@ -312,8 +313,8 @@ PX4's SD card holds every PX4 log until `iii flight-data pull` asks for it.
   to download the selected flights' `on_px4` logs into their `px4/` folders.
   It is refused unless the PX4 link is up, the aircraft is disarmed and
   landed and the onboard clock is trusted (`PX4_LOG_DOWNLOAD_REFUSED` with
-  the reason), and unless III's PX4 arming check answers PX4 ("III not
-  running" below). The request may also name PX4 logs (`px4_logs`, "PX4 logs
+  the reason), and unless III's arming authority reports and is registered
+  with PX4 ("III not running" below). The request may also name PX4 logs (`px4_logs`, "PX4 logs
   of no flight" below) or only list PX4's logs (`list`). The daemon lists PX4's logs again, engages the arming lock
   (below) and downloads one log at a time to `.part` files renamed when
   complete and checked against PX4's size, named by creation (PX4's listed
@@ -326,7 +327,8 @@ PX4's SD card holds every PX4 log until `iii flight-data pull` asks for it.
   `open`, `detail`) and the rest is downloaded. Only request-level reasons
   refuse the whole request, each with its own text: the gate (link down,
   armed or not landed, clock not trusted), another download running, III's
-  arming check not answering or not confirming the lock, and a `--px4-log`
+  arming authority not running, not registered or not confirming the hold,
+  and a `--px4-log`
   name that matches no log. A flight cut without a PX4 log noted yet is asked
   for (its log is listed first) only while the daemon has not listed PX4's
   logs since it ended (`px4_log.last_listed_at`); one that ended before that
@@ -334,36 +336,38 @@ PX4's SD card holds every PX4 log until `iii flight-data pull` asks for it.
 - **Arming lock.** MAVSDK cannot stop a log download: closing the stream only
   stops the progress reports, `mavsdk_server` keeps requesting the rest from
   PX4, and an orphaned transfer crosses the next one's retries. So a download
-  must never overlap a flight: the mission executor registers a generic PX4
-  arming check (no mode: it blocks arming in every mode) that refuses arming
-  ("PX4 log download in progress") while the daemon holds the lock. The
-  daemon publishes the lock token on
-  `/supervision/flight_data/px4_log_download` (`std_msgs/UInt32`, about every
-  0.5 s; a lock not refreshed for 3 s counts as released, so a dead daemon
-  never keeps the aircraft on the ground); each time PX4 asks for its arming
-  checks (every 3 s) the check publishes the token it refused arming for on
-  `/mission/px4_log_download_arming_check`. A download starts only once that
-  confirmation arrived (within 10 s), and the confirmations must keep coming
-  before each further log. QGC may show only a generic arming-check failure
-  (PX4 has no text for III's event id); the GUI and `iii flight-data status`
-  say "arming refused" while `px4_log.blocking`.
+  must never overlap a flight: the daemon holds arming at III's arming
+  authority (`system_daemon/px4_log_download`, "PX4 log download running";
+  [Runtime launch and node graph](runtime-launch-and-node-graph.md), section
+  7), which has PX4 deny arming in every mode, for RC and QGroundControl too.
+  A download starts only once the authority's status shows the hold
+  reported to PX4 (PX4 asked after the hold was placed) while registered,
+  within 10 s; the daemon refreshes the hold every 3 s (ttl 10 s: a dead
+  daemon's hold expires) and checks before each further log that the
+  authority still confirms it. After the download the daemon releases the
+  hold and waits (at most 5 s) until PX4 has asked the authority again, so
+  arming is not denied for it afterwards. QGroundControl may show only a
+  generic arming-check failure (PX4 has no text for III's event id); the GUI,
+  `iii system status` and `iii flight-data status` say why.
 - **III not running.** The system daemon runs whether III is booted or not
   (its profile comes from `/etc/iii/runtime.env`): it keeps the PX4 link,
   lists PX4's logs at its start and whenever the link connects, and answers
   `iii flight-data px4-logs`. No flight is open, so arming and disarming
-  while III is down neither cut nor list. Without III's mission executor
-  there is no arming check, and no download may run without it (MAVSDK
-  cannot stop one): the arming check answers PX4 every 3 s while it runs, so
-  when it has not answered for 10 s (or ever since the daemon started) the
-  daemon refuses every download at once (`PX4_LOG_ARMING_CHECK_NOT_RUNNING`:
-  "III's PX4 arming check has not answered PX4 ...; boot and start III ('iii
-  system boot', then 'iii system start') and pull again"), and the logs stay
-  on PX4. The lock is never skipped. An arming check that answers but does
-  not confirm the lock within 10 s refuses the same way once the request is
-  accepted (`PX4_LOG_ARMING_CHECK_NOT_CONFIRMED`). `iii flight-data pull`
-  then copies nothing and names `iii system boot` and `iii system start`.
-  If the aircraft
-  arms during a download anyway (the mission executor stopped mid-download),
+  while III is down neither cut nor list. The arming authority is a
+  boot-level entity: without a booted III it does not run, and no download
+  may run without it (MAVSDK cannot stop one). The authority reports about
+  once a second; when it has not reported for 5 s (or ever since the daemon
+  started), or reports that it is not registered with PX4 (PX4 not on the
+  DDS agent), the daemon refuses every download at once
+  (`PX4_LOG_ARMING_CHECK_NOT_RUNNING`: "III's arming authority has not
+  reported ...; boot III ('iii system boot') and pull again", or "... is not
+  registered with PX4 ..."): it cannot hold, so the logs stay on PX4. A
+  started stack is not needed. The hold is never skipped. An authority that
+  runs but does not confirm the hold within 10 s refuses the same way once
+  the request is accepted (`PX4_LOG_ARMING_CHECK_NOT_CONFIRMED`). `iii
+  flight-data pull` then copies nothing and names `iii system boot` and `iii
+  system status`. If the aircraft
+  arms during a download anyway (the authority stopped mid-download),
   the daemon stops following the download, moves its `.part` aside and
   watches it until PX4 has finished sending it (`draining`; lifecycle
   commands stay refused), and the log stays `on_px4` for the next pull. The
@@ -375,7 +379,7 @@ A pilot-only flight (flown while III was not booted) leaves a PX4 log that
 ends outside every flight. `iii flight-data pull --px4-log <which>`
 (repeatable) has the daemon download it by name, in the same download
 request, under the same gate (link up, disarmed and landed, clock trusted)
-and arming lock; with III not booted and started it is refused (above).
+and arming hold; with III not booted it is refused (above).
 
 - **Which.** Each `--px4-log` names one of PX4's closed logs in the
   request's own fresh listing:

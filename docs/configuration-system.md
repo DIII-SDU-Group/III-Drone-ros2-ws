@@ -65,6 +65,17 @@ Configuration server services are used by:
 - mission and control nodes via configurator access
 - supervision/GC tools for live parameter management and profile switching
 
+Only managed nodes may use III managed parameters (the node-side
+Configurator). The server serves and reconciles them only for the nodes the
+system specification lists for the profile (`managed_parameter_nodes`, from
+the managed entities' `parameter_nodes`); any other node that declares them
+is refused with a logged reason and a message on
+`/configuration/configuration_server/managed_node_refused`. Boot-level
+entities (the DDS agent, the arming authority), the system daemon, the
+Runtime API and the CLI never use the Configurator; the Runtime API and the
+CLI are clients of the server's services. See
+[Runtime launch and node graph](runtime-launch-and-node-graph.md), section 8.
+
 High-value services in operations:
 - `load_parameters` (load snapshot)
 - `save_parameters` (persist current)
