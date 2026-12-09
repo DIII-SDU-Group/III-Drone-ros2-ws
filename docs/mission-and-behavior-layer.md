@@ -259,7 +259,13 @@ approach side and approach point are unchanged. The mission log line
 `Under-cable target overview line id` gives `start_yaw`,
 `raw_cable_facing_yaw` and the folded `cable_facing_yaw`.
 `GetGripperAlignmentYaw` then folds the gripper's alignment to the cable axis
-the same way.
+the same way. It takes no live cable axis further than
+`/behavior/gripper_alignment_corridor_tolerance_rad` from the corridor axis
+the provider outputs (`corridor_axis_yaw`: pylon span, else the stored
+overview direction), and none while `pl_dir_computer` reports the camera
+direction unavailable; it holds instead (the tree hovers, re-detects and
+finally fails into Hold), and the mission status carries the reason as a
+degraded reason while it holds.
 
 A start on the far side of the corridor crosses over the top conductor.
 `PowerlineWaypointProvider` flies that crossing `/behavior/top_clearance_m`
