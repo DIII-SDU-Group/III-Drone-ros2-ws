@@ -541,12 +541,14 @@ Parameters set in the 2026-12-04 review that must be tuned on site:
       line, or a neighbour never appears, lower both radii below half and below
       the full phase spacing. 0 disables each one (the behaviour before).
       Changeable at runtime; record the values and the line's phase spacing.
-- [ ] Radar tilt in `/tf/drone_to_mmwave` (the pitch entry, 0.0524 rad = 3°,
-      an estimate of the radar's few-degree roll about the drone's x axis).
-      Measure it (inclinometer on the radar face against the level top plate)
-      or confirm it in P1's live view: a level rod or conductor must appear
-      level and at its true sideways offset. The rest of the transform was
-      measured from the CG on 2026-12-07.
+- [ ] Radar tilt in `/tf/drone_to_mmwave` (the pitch entry; 0.0524 rad = 3°
+      was an estimate of the radar's few-degree roll about the drone's x axis).
+      Set to 0 on 2026-12-09: the digital-twin mount fit of the 2026-12-08
+      flights gives −0.6° ± 2.6° without the F6 flight (older radar
+      configuration), and the mapper's line heights show no dependence on a
+      line's sideways offset ([digital-twin-replay.md](digital-twin-replay.md)).
+      Still measure it (inclinometer on the radar face against the level top
+      plate). The rest of the transform was measured from the CG on 2026-12-07.
 
 ## Record
 

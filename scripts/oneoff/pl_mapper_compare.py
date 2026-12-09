@@ -81,12 +81,22 @@ def min_pair_distance(msg) -> float:
     return best
 
 
+NEAR_DRONE_M = 1.0
+
+
+def nearest_line_to_drone(msg) -> float:
+    """The distance of the nearest visible line from the drone (the lines are in the drone frame); inf without lines."""
+    return min((math.sqrt(x * x + y * y + z * z) for x, y, z in line_positions(msg)), default=math.inf)
+
+
 @dataclass
 class Tally:
     messages: int = 0
     duplicates: int = 0
     lines: int = 0
     two_or_more: int = 0
+    near_drone: int = 0
+    held: int = 0
 
     def add(self, msg, threshold: float) -> bool:
         self.messages += 1
@@ -94,6 +104,10 @@ class Tally:
         self.two_or_more += len(msg.lines) >= 2
         duplicate = min_pair_distance(msg) < threshold
         self.duplicates += duplicate
+        self.near_drone += nearest_line_to_drone(msg) < NEAR_DRONE_M
+        # Powerline.estimate 2-4: lines the mapper holds (0 in recordings
+        # before the field existed).
+        self.held += int(getattr(msg, "estimate", 0)) in (2, 3, 4)
         return duplicate
 
     def as_dict(self) -> dict:
@@ -103,6 +117,10 @@ class Tally:
             "duplicate_share": self.duplicates / n,
             "mean_visible_lines": self.lines / n,
             "two_or_more_share": self.two_or_more / n,
+            # Of the messages with two or more lines (the review's measure).
+            "duplicate_share_of_multi_line": self.duplicates / max(self.two_or_more, 1),
+            "line_near_drone_share": self.near_drone / n,
+            "held_share": self.held / n,
         }
 
 
@@ -146,7 +164,13 @@ def read_messages(bag: str, topic: str) -> Iterable[tuple[float, object]]:
     message_type = get_message(types[topic])
     while reader.has_next():
         _, data, stamp_ns = reader.read_next()
-        yield stamp_ns * 1e-9, deserialize_message(data, message_type)
+        try:
+            msg = deserialize_message(data, message_type)
+        except Exception:
+            # Recorded before Powerline gained trailing fields (estimate,
+            # last_measurement_stamp): read with them zero.
+            msg = deserialize_message(bytes(data) + bytes(16), message_type)
+        yield stamp_ns * 1e-9, msg
 
 
 def analyze(bags: Sequence[str], topic: str, window: Window, origin: float | None,
@@ -182,7 +206,10 @@ def analyze_main(args: argparse.Namespace) -> int:
                   f"{d['mean_visible_lines']:6.2f}")
     d = result.total.as_dict()
     print(f"{args.topic}: {d['messages']} messages, two visible lines closer than {args.threshold:g} m "
-          f"in {100 * d['duplicate_share']:.1f} %, mean visible lines {d['mean_visible_lines']:.2f}")
+          f"in {100 * d['duplicate_share']:.1f} % ({100 * d['duplicate_share_of_multi_line']:.1f} % of those "
+          f"with two or more lines), mean visible lines {d['mean_visible_lines']:.2f}, a line within "
+          f"{NEAR_DRONE_M:g} m of the drone in {100 * d['line_near_drone_share']:.1f} %, "
+          f"held (not measured) {100 * d['held_share']:.1f} %")
     return 0
 
 

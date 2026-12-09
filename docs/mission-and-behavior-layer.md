@@ -246,6 +246,18 @@ approach side and approach point are unchanged. The mission log line
 `GetGripperAlignmentYaw` then folds the gripper's alignment to the cable axis
 the same way.
 
+A start on the far side of the corridor crosses over the top conductor.
+`PowerlineWaypointProvider` flies that crossing `/behavior/top_clearance_m`
+above the top conductor's highest point, not above the stored line: the
+overview stores each conductor as a straight line at the height measured at
+one station, and the conductor sags between the pylons and is higher towards
+them (0.76 m over the 34 m HCA span). The crossing altitude is the stored top
+line plus `/behavior/top_crossing_sag_ratio` × the pylon span from the stored
+pylon overview (0.04: 1.4 m at HCA), or plus
+`/behavior/top_crossing_unknown_span_sag_m` (1.5 m) without one, plus
+`top_clearance_m` (`real` 3.5 m, `sim` 2.0 m). The mission log line
+`Over-the-top crossing altitude` gives the terms.
+
 ### 5.4 Fault-Injection Exercises
 
 The `fault-*` missions (field test P4) exercise the inspection mission's

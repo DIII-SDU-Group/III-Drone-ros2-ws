@@ -82,7 +82,8 @@ Perception stack is staged:
 
 `Powerline::UpdateLines` (`src/perception/powerline.cpp`) runs once per radar
 scan, on the points that passed the field-of-view gate (`min_point_dist`,
-`max_point_dist`, `view_cone_slope`) in the drone frame:
+`max_point_dist`, `view_cone_slope`, in the radar frame) and the body
+exclusion boxes (§6.2, in the drone frame):
 
 1. Each point is projected onto the plane perpendicular to the power-line
    direction (from `pl_dir_computer`), so a cable is one point in that plane.
@@ -162,6 +163,116 @@ line ids in consecutive samples) and `CombinedDroneAwarenessHandler` (the
 target and on-cable line by id) only see fewer duplicate lines. A duplicate
 that already exists gets no more measurements while its cable's group feeds
 the nearer line. It ages out in view.
+
+### 6.2 Radar returns from the aircraft itself
+
+The radar sees parts of the aircraft in every scan at fixed positions: the
+gripper (0.25–0.30 m from the radar) and the two GNSS antennas with their
+masts (0.42–0.47 m). In the 2026-12-08 flights they were 30–65 % of all
+returns. With the tracked `min_point_dist` of 0.25 m the front antenna passed
+the view cone and became a line next to the drone (the "phantom point" of the
+ground check at 13:52). The field's workaround, 0.5 m, removed them, but also
+the cable during the last half metre before the latch.
+
+`/perception/pl_mapper/body_exclusion_boxes` drops them before the mapper
+(`FilterRadarScan`, `src/perception/body_exclusion_filter.cpp`): axis-aligned
+boxes in the drone frame, which the airframe does not move in, 6 values each,
+`[min_x, min_y, min_z, max_x, max_y, max_z]`. The boxes are from the returns of
+the 2026-12-08 flights through the recorded radar mount, with 3–5 cm margins:
+
+| Box | x (m) | y (m) | z (m) |
+| --- | --- | --- | --- |
+| gripper | −0.12 … 0.12 | −0.07 … 0.10 | 0.03 … 0.25 |
+| front GNSS antenna and mast | 0.04 … 0.36 | −0.12 … 0.08 | 0.13 … 0.40 |
+| rear GNSS antenna | −0.38 … −0.16 | −0.07 … 0.12 | 0.03 … 0.40 |
+
+During a cable landing the conductor lies across the drone (along y) above
+the gripper, and its nearest returns are straight above the radar, at
+y ≈ −0.24 m, outside every box. In the P3 landings (15-23-38Z, 15-27-18Z) the
+cable's returns came down to 0.13–0.16 m above the drone's origin, 0.13 m
+from the radar, until the latch. So `min_point_dist` is 0.1 m in `real` and
+the cable stays visible to the gripper. A change of the airframe (antenna,
+gripper or radar position) needs new boxes: record the radar on the ground
+with nothing above it, transform the returns closer than 0.6 m into the drone
+frame and box their cells. A malformed list (not 6 values per box, a minimum
+above its maximum) fails the mapper's configure step; at run time the mapper
+keeps the boxes it has and logs the error. An empty list is no box.
+
+Replay of the 2026-12-08 bags through the current node
+(`scripts/oneoff/pl_mapper_compare.sh --no-rviz --measure`), counting the
+messages while the recorded mapper ran and the aircraft was airborne, against
+the site truth lowered by the twin's 0.45 m conductor-height mismatch
+([digital-twin-replay.md](digital-twin-replay.md)). "Recorded" is the field
+mapper (no grouping, `min_point_dist` 0.5); "no boxes" is the current node at
+the old tracked `min_point_dist` 0.25 without boxes; "current" is the `real`
+set (boxes, 0.1).
+
+| Flight | Two lines on one conductor: recorded / current | Ghost lines (> 0.75 m): recorded / no boxes / current | A line within 1 m of the drone: recorded / no boxes / current | Line error median (m): recorded / current |
+| --- | --- | --- | --- | --- |
+| 14-34-47Z P2 #1 | 34 % / 0 % | 0 % / 25 % / 0 % | 0 % / 98 % / 0 % | 0.15 / 0.14 |
+| 14-36-17Z P2 #2 (from 470 s) | 59 % / 0 % | 18 % / 50 % / 0.1 % | 11 % / 58 % / 0 % | 0.29 / 0.25 |
+| 14-45-57Z P2 #3, #4 | 46 % / 0 % | 9 % / 63 % / 10 % | 0 % / 86 % / 0 % | 0.31 / 0.34 |
+| 15-23-38Z P3 #1 | 15 % / 0 % | 0 % / 20 % / 0 % | 29 % / 73 % / 29 % | 0.41 / 0.39 |
+| 15-27-18Z P3 #2 | 48 % / 0 % | 0 % / 25 % / 0 % | 36 % / 97 % / 33 % | 0.22 / 0.19 |
+| 15-30-16Z P3 #3 | 16 % / 0.7 % | 43 % / 49 % / 42 % | 0 % / 18 % / 0 % | 0.55 / 0.53 |
+
+The current column is the `real` set of 2026-12-09 (14-45-57Z, 15-27-18Z
+and 14-36-17Z replayed with it; the other three with `matching_line_max_dist`
+2.0 instead of 3.0). `strict_min_point_dist` stays 0.5: a line closer than it
+never ages out, and the field's 0.75 kept phantom lines next to the drone
+(14-36-17Z: 26 % ghost lines, a line within 1 m of the drone in 19 % of the
+messages, against 0.1 % and 0 %). In the P3 landings the line within 1 m is
+the cable itself. The ghost lines
+of 15-30-16Z come from the line direction (the Hough output, S2 of the
+flight review), not from the radar returns.
+
+### 6.3 What the published lines are
+
+`Powerline.estimate` says what the PL mapper's lines are, from its state:
+
+| Mapper state | `estimate` | Lines |
+| --- | --- | --- |
+| Running, a scan fused within 1 s | `ESTIMATE_MEASURED` | follow the radar |
+| Running, no scan for over 1 s | `ESTIMATE_PREDICTED` | moved with the odometry only |
+| Paused | `ESTIMATE_PREDICTED` | world-fixed, moved with the odometry |
+| Frozen | `ESTIMATE_FROZEN` | fixed relative to the drone; right only on the cable |
+| Stopped (Idle) | `ESTIMATE_NONE` | none |
+
+`last_measurement_stamp` is the last radar scan fused into the lines. The
+mapper still publishes held lines, because the on-cable manoeuvres need the
+frozen line and the cable take-off needs the paused one. Nothing that detects,
+selects or captures a conductor takes them as current:
+`VerifyPowerlineDetected` and `SelectTargetLine` fail on them, the overview
+capture waits for measured samples, the Runtime reports the live lines as
+`held (frozen)` or `held (predicted)` (and refuses a capture), the map shows
+no live lines, and the MCP perception tools count no detection.
+`CombinedDroneAwarenessHandler` keeps tracking the active target through them
+(that is what holding the lines is for). Publishers that do not set the field,
+and recordings made before it existed, read `ESTIMATE_UNSPECIFIED` and are
+taken as they come.
+
+On 2026-12-08 the Runtime froze the mapper after storing the overview, and the
+four overview lines stayed fixed in front of the aircraft for 23 minutes while
+it flew 30 m. A stored overview now stops the mapper.
+
+### 6.4 When perception runs
+
+The mapper (and with it the Hough transformer and the direction computer)
+runs only while a mission or the operator needs it:
+
+- a mission that declares the `perception` capability starts it itself
+  (`PLMapperCommand start`) and Mission Exit stops it;
+- a mission without it stops a mapper left running when it starts
+  (`MissionStartStopsPlMapper`; F6 `field-maneuvers` on 2026-12-08 flew 4 min
+  with a mapper started from the GUI 9 min earlier, 94 % of its lines
+  phantoms);
+- the overview capture starts it and stops it once the overview is stored;
+- an operator starts and stops it from the GUI, CLI or MCP (refused during a
+  mission).
+
+A mapper command that cannot reach the Hough transformer or the direction
+computer is logged; it used to throw in the service callback and end the
+mapper process.
 
 ## 7. Stored Overviews (Mission Package)
 

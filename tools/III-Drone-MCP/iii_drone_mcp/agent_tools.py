@@ -97,6 +97,19 @@ class ToolResult:
     message: str = ""
 
 
+# Powerline.estimate (iii_drone_interfaces): what the PL mapper's lines are.
+POWERLINE_ESTIMATE_LABELS = {0: "unspecified", 1: "measured", 2: "predicted", 3: "frozen", 4: "none"}
+# Lines the mapper did not measure: no current detection.
+HELD_POWERLINE_ESTIMATES = frozenset({"predicted", "frozen", "none"})
+
+
+def powerline_estimate_label(message: Any) -> str:
+    try:
+        value = int(getattr(message, "estimate", 0))
+    except (TypeError, ValueError):
+        return "unspecified"
+    return POWERLINE_ESTIMATE_LABELS.get(value, f"unknown ({value})")
+
 def _mission_mode_topic_key(mode_key: str) -> str:
     stripped = str(mode_key or "").strip()
     if not stripped:
@@ -2365,26 +2378,30 @@ class DroneAgentTools:
         deadline = time.monotonic() + float(timeout_sec)
         latest: Any = None
         latest_count = 0
+        estimate = "unspecified"
         while time.monotonic() < deadline and rclpy.ok():
             latest = self._take_message(topic, Powerline, min(0.5, max(0.1, deadline - time.monotonic())), required=False)
             if latest is not None:
                 latest_count = len(latest.lines)
-                if latest_count >= int(min_lines):
+                estimate = powerline_estimate_label(latest)
+                # Lines the mapper holds (paused, frozen) are no detection.
+                if latest_count >= int(min_lines) and estimate not in HELD_POWERLINE_ESTIMATES:
                     break
         data: dict[str, Any] = {
             "topic": topic,
             "min_lines": int(min_lines),
             "line_count": latest_count,
+            "estimate": estimate,
             "message": self._message_to_nested_dict(latest),
         }
         if latest is not None:
             artifact = self._write_json_artifact(filename, data)
             data["artifact_path"] = str(artifact)
-        success = latest_count >= int(min_lines)
+        success = latest_count >= int(min_lines) and estimate not in HELD_POWERLINE_ESTIMATES
         return ToolResult(
             success,
             data,
-            f"observed {latest_count} powerline lines"
+            f"observed {latest_count} powerline lines ({estimate})"
             if latest is not None
             else f"no powerline message on {topic}",
         )
@@ -5577,6 +5594,7 @@ class DroneAgentTools:
                     if powerline is None
                     else {
                         "line_count": len(powerline.lines),
+                        "estimate": powerline_estimate_label(powerline),
                         "stamp": self._message_to_nested_dict(powerline.stamp),
                         "metadata": metadata,
                     }
@@ -5618,7 +5636,9 @@ class DroneAgentTools:
             topic_error = str(exc)
         else:
             topic_error = None
-        detected_lines = [] if msg is None else [self._message_to_nested_dict(line) for line in msg.lines]
+        # Lines the mapper holds (paused, frozen) are no detection.
+        held = msg is not None and powerline_estimate_label(msg) in HELD_POWERLINE_ESTIMATES
+        detected_lines = [] if msg is None or held else [self._message_to_nested_dict(line) for line in msg.lines]
         expected_ids = [] if expected is None else list(expected["expected_visible_conductor_ids"])
         detected_count = len(detected_lines)
         success = (not expected_ids) or detected_count > 0
@@ -5626,6 +5646,7 @@ class DroneAgentTools:
             "success": success,
             "expected_visible_conductor_ids": expected_ids,
             "detection_count": detected_count,
+            "estimate": None if msg is None else powerline_estimate_label(msg),
             "detected_lines": detected_lines,
             "topic_error": topic_error,
             "expected_visibility": expected,
