@@ -646,8 +646,8 @@ python3 src/III-Drone-Configuration/test/parameter_freshness_scan.py --inventory
 Limits: the scanner is a heuristic over source text. A read is matched against
 the declarations of all nodes, not of the node that runs it, and a read through
 a `Configuration` view is not checked against that view's entries. A parameter
-that is read and then ignored, or used only on one path (the legacy MPC
-weights per view name), counts as read. The Configurator API carries no
+that is read and then ignored counts as read (the cable-landing safety margins
+in [field readiness](field-readiness-todo.md), "Unused parameters to retire"). The Configurator API carries no
 constness, so (e) covers only what the code expresses.
 
 ### 11.2 Dry Configure
