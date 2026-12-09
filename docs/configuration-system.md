@@ -312,3 +312,161 @@ Implication:
 ## 9. Operational Importance
 
 This subsystem is foundational. Failures here can block bringup of nearly all dependent nodes because configurator lookups and parameter declarations are deep in startup paths.
+
+## 10. Parameter Freshness
+
+### 10.1 The Rule
+
+A parameter the schema (`config/parameters/parameter_manifest.yaml`) does not
+declare `constant: true` is runtime-editable: an operator Apply changes it on
+the running node. A node therefore reads such a parameter through the
+Configurator, or a `Configuration` view of it, each time it uses the value, so
+the change takes effect immediately. Reading it once and keeping the value in
+a member, a `static` or global, a copy captured by a stored lambda, or an
+object built at configure time (a timer period, a filter size, a helper
+object's constructor argument) is forbidden. A `constant: true` parameter is
+boot-only and may be read once and kept.
+
+A value that must be kept anyway (a timer period, a buffer size) is either
+declared `constant: true`, or the object is rebuilt when the parameter changes
+and the store is marked on its line or the line above:
+
+```cpp
+// iii-parameter-cache: /a/b/period_ms rebuilt on change by OnParameterChange
+```
+
+```python
+# iii-parameter-cache: /a/b/period_ms rebuilt on change by on_parameter_change
+```
+
+The named callback must be defined in the same package, name the parameter in
+its body and be registered (referenced somewhere else), for example as the
+Configurator's `after_parameter_change_callback`.
+
+### 10.2 Static Test
+
+`src/III-Drone-Configuration/test/test_parameter_freshness_static.py` runs in
+the Configuration suite (`colcon test --packages-select
+iii_drone_configuration`). It lives beside the schema and scans every
+`src/III-Drone-*` and `tools/III-Drone-*` package of the workspace from one
+place (`test/`, `build/`, `install/` and nested submodules are skipped; outside
+a workspace checkout it is skipped). The scanner,
+`test/parameter_freshness_scan.py`, also prints the full report:
+
+```bash
+python3 src/III-Drone-Configuration/test/parameter_freshness_scan.py          # table
+python3 src/III-Drone-Configuration/test/parameter_freshness_scan.py --json   # all findings
+python3 src/III-Drone-Configuration/test/parameter_freshness_scan.py --keys   # list keys
+```
+
+How it works:
+
+- Reads are `GetParameter`/`get_parameter` calls (Configurator, `Configuration`
+  views, and the node's own `get_parameter` of a schema name), calls of helper
+  wrappers whose parameter becomes the name (`getDouble(configuration, "/x")`),
+  and calls of functions whose return value carries a parameter value
+  (`referenceSafetyConfig()`).
+- Names are resolved from literals, `constexpr`/`const` string constants,
+  concatenations, f-strings and small name-builder functions; an unresolved
+  part becomes a wildcard that is matched against the schema (`/a/*_kp`).
+- The value is followed through locals, struct fields, casts, durations,
+  `min`/`max`, aggregates and constructors of the package's own types. It stops
+  where a computation with runtime state consumes it (`path / velocity`,
+  `state += q`, a comparison, an ordinary function call, a method of an object):
+  the result is a computation, not the parameter.
+- A store is an assignment to a member (`foo_`, `this->foo`, `self.foo`, a
+  field of one), a `static`, a namespace- or module-scope variable, a
+  constructor member-initializer, a storing method on a member (`emplace`,
+  `push_back`, `reset`, `set*`, `register*`, ...), a long-lived object
+  (`create_wall_timer`, `create_timer`, `create_publisher`,
+  `create_subscription`, `make_shared`, `make_unique`, `new`, threads), a lambda
+  capturing the value that is stored or handed to one of them, and an argument
+  of a function of the package that itself stores that argument.
+- A store of a `constant: true` parameter is allowed; a marked store whose
+  callback checks out is allowed; every other store fails unless its key
+  (`path::target::parameter`) is in `KNOWN_VIOLATIONS`. A listed violation that
+  no longer occurs fails too, so the list only shrinks.
+
+Limits: it is a heuristic over source text, not a compiler. Functions are
+matched by name within a package (overloads and virtual overrides are merged);
+a value passed into another package's function, through a reference
+out-parameter, a container element read back later, or a member that the code
+also steps (`++`, `+=`; treated as state, for example a counter seeded from a
+threshold) is not followed; a `static` refreshed elsewhere is still reported;
+`declare_parameter` return values and plain ROS parameters that are not in the
+schema are out of scope. It cannot tell a configure-time copy from a snapshot
+taken at an event (a stop trajectory planned with the limits current when it
+starts); both are reported.
+
+### 10.3 Runtime Read Tracking
+
+Both Configurators (C++ and Python) record, per node and parameter, how often
+and when it was last read (every `GetParameter(s)`/`get_parameter(s)` and every
+`Configuration` view read) and when it last changed (a post-set parameter
+callback). The cost is one hash lookup, a steady-clock read and two relaxed
+atomic updates per read; nothing is published. Each Configurator node serves
+its report on demand on `<node>/parameter_read_report`
+(`std_srvs/srv/Trigger`, JSON in `message`):
+
+- `parameters`: `name`, `constant`, `reads`, `last_read_age_s`, `changes`,
+  `last_change_age_s`, `read_since_change`;
+- `stale_after_change`: runtime-editable parameters changed and not read since;
+- `read_once`: runtime-editable parameters read exactly once since the
+  Configurator was created (configure);
+- `never_read`: declared parameters never read.
+
+Purpose: find runtime-editable parameters a running node does not re-read.
+Read-only; usable in SIM, HIL or on the aircraft. Prerequisite: the system is
+running (`iii system boot`) and the shell is sourced with the workspace
+install (inside the devcontainer, or on the Pi).
+
+```bash
+ros2 run iii_drone_configuration parameter_read_report --read-once
+# Apply a change to a runtime-editable parameter (GUI Configuration page),
+# let the node run through the behavior that uses it, then:
+ros2 run iii_drone_configuration parameter_read_report --stale
+ros2 run iii_drone_configuration parameter_read_report --json   # raw reports
+```
+
+Success evidence: `--stale` prints `Nothing to report.` and exits 0 after the
+change has been used; a parameter listed as `NOT READ SINCE CHANGE` (exit 1)
+is kept somewhere. `--read-once` lists candidates: a runtime-editable
+parameter read once at configure and never again. A node that does not answer
+within `--timeout` (default 2 s) is left out of the reports; rerun with a
+longer timeout. The reports reset when a node is reconfigured.
+
+`src/III-Drone-Configuration/test/test_parameter_read_tracking.py` is the
+integration test with real ROS (coordinated test domain): a probe changes
+`/control/gains/p` through the node's `set_parameters` service on a Python
+Configurator node and on the C++ `configurator_managed_test_node` (plain and
+lifecycle) and requires a re-read within 5 s; a parameter the node read only
+once stays in `stale_after_change` and `read_once`, and the report tool lists
+it.
+
+### 10.4 Known Violations
+
+The static test lists these stored reads of runtime-editable parameters in
+`KNOWN_VIOLATIONS` (December 2026). Fix options: (a) read the value at each
+use (pass the `Configuration` view instead of the value), (b) rebuild the
+object or timer on change and mark the store, (c) declare the parameter
+`constant: true`. The decision is per parameter.
+
+| Package | Store (file:line) | Parameters | How it is stored and used | Suggested fix |
+| --- | --- | --- | --- | --- |
+| Core | `scripts/payload/charger_gripper_node/charger_gripper_node.py:296` | `/payload/charger_gripper/gripper_command_serial_period_ms` | `self.gripper_command_serial_period_ms_` at configure; period of the serial gripper-command timer | (c): a timer period, like `status_timer_period_ms`; nothing needs it changed in flight |
+| Core | `charger_gripper_node.py:317`, `:319` | `battery_voltage_avg_filter_size`, `charging_power_avg_filter_size` | members at configure; moving-average window trimmed on every status frame | (a): read at each frame, the buffer is trimmed to the current size anyway |
+| Core | `control/maneuver/cable_aware_fly_to_position_maneuver_server.cpp:334`, `:338` | `reached_position_euclidean_distance_threshold`, `/control/trajectory_generator/cable_aware_clearance_m` | `TerminalTrackingHold` built at the end of the maneuver with the arrival tolerance and clearance, kept in `terminal_hold_` and adopted by Hover for the rest of the hold | (a): give the hold the `Configuration` view and read both at each evaluation |
+| Core | `cable_takeoff_maneuver_server.cpp:432`, `:436` | `cable_takeoff_reached_pose_norm_threshold` | same terminal hold after cable takeoff | (a), as above |
+| Core | `follow_waypoint_path_maneuver_server.cpp:105`, `:231`, `:331` | `reached_position_euclidean_distance_threshold` | same terminal hold (`createTerminalHold()`) after a waypoint path | (a), as above |
+| Core | `follow_waypoint_path_maneuver_server.cpp:177` | `/control/trajectory_interpolator/interpolation_max_velocity_m_s`, `..._max_acceleration_m_s2`, `..._max_jerk_m_s3` | `active_constraints_` saved at maneuver start and reused when the path is replanned after a stop (`:296`) | (a): resolve the constraints again when replanning |
+| Core | `cable_landing_maneuver_server.cpp:1410`, `:1411` | `hover_on_cable_default_z_velocity`, `hover_on_cable_default_yaw_rate` | passed to `HoverOnCableManeuverServer::Update`, which keeps them as `target_z_velocity_`/`target_yaw_rate_` for the whole hover on cable | (a): hover-on-cable reads its defaults at use when no explicit goal value was given |
+| Core | `fly_to_object_maneuver_server.cpp:212` | the seven `controlled_cancel_*` limits | copied into the `ObjectTrackingSession` (`make_shared`) at maneuver start; used if the session is cancelled | (a): the session reads the limits when it cancels |
+| Core | `fly_to_object_maneuver_server.cpp:739` | `minimum_target_altitude` | passed to `HoverByObjectManeuverServer::UpdateTracked`, kept as `object_minimum_altitude_above_ground_m_` for the hover by object | (a): read at use in hover-by-object |
+| Core | `maneuver_reference_client.cpp:707` | `/mission/reference_loss_timeout_ms`, the six `/mission/reference_continuity_*` tolerances, `controlled_cancel_max_jerk_m_s3`, `controlled_cancel_max_yaw_jerk_rad_s3` | `reference_safety_guard_` rebuilt from `referenceSafetyConfig()` at each `resetReferenceSafety()` (stream start) and used for the whole stream | (a) let the guard take the config at each evaluation, or (b) rebuild it on change |
+| Core | `maneuver_reference_client.cpp:759` | the seven `controlled_cancel_*` limits | `reference_loss_stop_trajectory_` planned when a reference-loss stop starts | (a) already holds: the limits are read when the stop starts and the stored object is that stop's plan; keeping it for one stop is reasonable, so the entry can stay accepted |
+| Core | `control/maneuver_controller_node/maneuver_controller_node.cpp:649` | `hover_by_object_max_euc_dist` | constructor argument of the hover-by-object maneuver server at configure, kept for the node's lifetime | (a): pass the `Configuration` view (it also bounds `reached_position_euclidean_distance_threshold` in the schema) |
+| Core | `control/trajectory_generator.cpp:89` | `/control/trajectory_generator/MPC_use_state_feedback` | function-local `static`, refreshed only when the MPC trajectory is reset (`:253`) | (a): read at each call like the other MPC settings, or (c) if switching state feedback mid-trajectory is unwanted |
+| Mission | `behavior/condition_nodes/battery_recharge_condition_node.cpp:80`-`85` | `/mission/bypass_battery_checks`, `/inspection_demo/battery_voltage_threshold_v`, `..._debounce_s`, `/inspection_demo/battery_topic_timeout_s`, `..._check_retry_count`, `..._check_retry_interval_s` | `configured_` cache refreshed at most once per second (CPU work in Mission commit `353d9e9`); a change applies within 1 s | (a): read at each tick (six reads are cheap), or keep the 1 s bound and mark it |
+
+`/payload/charger_gripper/status_timer_period_ms` was declared
+`constant: true` (December 2026): it sets the status poll timer at configure.
