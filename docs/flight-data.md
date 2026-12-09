@@ -179,8 +179,12 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `custom_operation_started`, `custom_operation_ended` | `operation_id` |
 | `gripper_closed`, `gripper_opened` | |
 | `cut_held` | `reason` (`mission`, `gripper_on_cable`) |
-| `node_started`, `node_stopped` | `node`, (`reason`) |
-| `node_not_active`, `node_active` | `node`, `source` (`event`, `query`), (`state`); a node wanted active and not stopped by supervision that is not ACTIVE (a wrapper whose process died or stopped publishing deactivated itself), and its return |
+| `node_started`, `node_stopped` | `node`, (`reason`; a daemon service's automatic restart also `pid`, `attempt`, `max_attempts`; its exit `restart_in_s`) |
+| `node_not_active`, `node_active` | `node`, `source` (`event`, `query`), (`state`); a node wanted active and not stopped by supervision that is not ACTIVE (a wrapper whose process died or stopped publishing deactivated itself), and its return (an entity in automatic recovery returns with `node_recovered`) |
+| `recovery_scheduled` | `node`, `reason`, `attempt`, `max_attempts`, `delay_s`, (`previous_error`): an entity wanted active went down on its own (its wrapper's reason, its process's exit, or its lifecycle state) and the daemon's next recovery attempt is scheduled ([Supervision](supervision-and-process-management.md) section 10) |
+| `recovery_attempt` | `node`, `reason`, `attempt`, `max_attempts`: an automatic recovery attempt starts (a `recover` lifecycle operation) |
+| `node_recovered` | `node`, `reason`, `attempt`, (`down_s`): it is ACTIVE again (an entity), or ready again after an automatic restart (a daemon service) |
+| `recovery_failed` | `node`, `reason`, `attempts`, `max_attempts`, (`last_result`, `gave_up`, `detail`): its attempts are used up; an entity stays down until the operator restarts it, a stack service until `iii system service start`, a boot-level entity keeps restarting (`gave_up: false`) |
 | `recording_started`, `recording_stopped` | `bag`, (`error`) |
 | `recording_dropped` | `bag`, `reason` |
 | `px4_log_listed`, `px4_log_missing` | `file`, `size`, (`listed`) |

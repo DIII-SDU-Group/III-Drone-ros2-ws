@@ -40,6 +40,9 @@
 7. `service_manager.py`
 - Starts, stops, restarts, logs, and monitors daemon-managed services that are not ROS lifecycle nodes.
 
+8. `recovery.py`
+- Restart policy and recovery tracker: brings back an entity that went down on its own (section 10).
+
 ## 3. Supervision Configuration Model
 
 There are two related configuration layers.
@@ -56,7 +59,7 @@ For each entity it defines:
 - launch factory
 - profile membership
 - optional `ManagedNodeSpec`
-- respawn policy
+- respawn policy and restart policy (automatic recovery, section 10)
 
 For each daemon-managed service it defines:
 
@@ -175,8 +178,12 @@ system boot` starts them, `iii system shutdown` stops them, and `iii system
 start`, `stop` and warm `restart` leave them alone unless named in
 `--select-nodes`. An exit restarts them with a bounded backoff (2 s doubling
 up to 30 s for quick exits); the arming authority is also restarted when its
-status heartbeat stays away for 10 s. Each exit and restart is logged and
-noted in the open flight's timeline. The configuration server is restarted
+status heartbeat stays away for 10 s. Each exit and restart is logged, noted
+in the open flight's timeline and written to the daemon's journal (section
+10). A boot-level entity never gives up restarting, but after 5 automatic
+restarts in a row (no run lasted 60 s) its health is an error; a stack
+service (`opti_track_pose_relay`) gives up after 5 and stays down until
+`iii system service start <service>`. The configuration server is restarted
 when its heartbeat stays away for 15 s, and a stop gives it 20 s to finish a
 write in progress (it exits on SIGTERM once that write ends). They can still be
 controlled by hand:
@@ -307,7 +314,8 @@ daemon too; their own vehicle gate on the laptop follows the same rule
 `--force`) and adds the Ethernet requirement.
 
 Every lifecycle command also holds arming while it runs (an operation hold,
-`system_daemon/lifecycle/<n>`; see
+`system_daemon/lifecycle/<n>`; the daemon's automatic recovery attempts
+excepted, section 10; see
 [runtime-launch-and-node-graph.md](runtime-launch-and-node-graph.md),
 "Arming authority").
 
@@ -539,3 +547,132 @@ version read (`being read` until the first). A daemon service's status carries
 it, `stopped`, `exited`) and `state_detail`; the CLI, the GUI and the MCP show
 it, so a service that is still starting is never shown as `not running` or
 `dead`.
+
+## 10. Automatic recovery
+
+An entity that `iii system start` brought up and that goes down on its own is
+brought back by the system daemon. On 2026-12-08 the cable camera's image
+stream stalled while `usb_cam` stayed alive; its wrapper deactivated itself,
+nothing reactivated it, the system health said ready for 18 minutes and the
+mission selection was refused until the camera was restarted by hand. This
+section is what happens now.
+
+### What counts as down
+
+The system manager (`recovery.py`, `RecoveryTracker`) takes three signals for
+an entity it wants active; the most specific reason wins:
+
+| Signal | Reason, for example |
+| --- | --- |
+| Its wrapper's process health (`/supervision/process_health`, below) | `topic /sensor/cable_camera/image_raw silent 3.4 s (limit 2 s), pid 4711 alive`, `exited with rc 1`, `killed by SIGKILL`, a failing `check_field` |
+| Its process (a node, or a wrapper) exited; launch respawns it | `process killed by SIGKILL`, `process exited with rc 1` |
+| Its node is not ACTIVE outside a lifecycle operation (lifecycle drift, transition events and the 8 s get_state sweep) | `lifecycle state inactive (per event 3 s ago), not active as wanted` |
+
+Nothing counts while the operator stopped the entity, or while a lifecycle
+operation runs.
+
+A managed-node wrapper checks its process every `process_monitor_period_sec`
+(the camera: every second, so a stall is seen within about 3 s).
+`ManagedProcess.health()` gives `(ok, reason)`: an exit (`exited with rc N`,
+`killed by SIGx`), a silent monitor topic with how long and the limit, or a
+`check_field` that fails (a failing field evaluation is warned once per
+process start). Before it deactivates itself the wrapper logs `Process health
+check failed: <reason>` as an ERROR and publishes a
+`diagnostic_msgs/DiagnosticStatus` (`ERROR`, name `/<namespace>/<node>`,
+message the reason, values `wrapper_pid`, `process_pid`, `kind`:
+`exited`, `killed`, `stalled`, `check_failed`) on `/supervision/process_health`
+(reliable, transient local); after a successful activation it publishes `OK`.
+The daemon ignores a sample of an earlier wrapper process.
+
+### Recovery
+
+Each entity has a `RestartPolicy` (`SystemEntitySpec.restart_policy`): the
+first attempt 2 s after the fault, the delay doubling up to 30 s, at most 5
+attempts in a row; a recovery that holds 60 s ends the episode. Launch's
+respawn delay of the entity's process follows the same backoff (a crash loop
+no longer respawns every 2 s forever). When no lifecycle command is queued or
+running, the daemon runs each due attempt as a lifecycle operation of its own:
+command `recover`, title `Automatic recovery (<entity>, attempt n of 5)`,
+source `auto-recovery`. The CLI (`iii system status`, `--follow`), the GUI
+(the operation banner) and the MCP show it like any other operation (section
+9). An attempt waits for the entity's process (respawned by launch) and its
+lifecycle services, reads the node's state again (an ACTIVE node with a live
+process and no failing health report is recovered without a transition: the
+observation that scheduled the attempt may be stale or wrong), brings it up
+with its dependencies without bringing down the nodes that depend on it (they
+kept running), and verifies it is ACTIVE with a live process. A managed-node
+wrapper refuses a transition that is not valid in its current state (a WARN
+and a failed transition) instead of exiting on rclpy's exception. The attempt holds no arming and is never refused in
+flight (it restores what the operator started, like a selected-node start,
+section 7.1; see the table below); a PX4 reboot waits for it like for any
+lifecycle command.
+
+An entity is `pending` (an attempt is scheduled), `recovering` (an attempt
+runs), `failed` (5 attempts did not bring it back) or recovered (`ok`, listed
+until it held 60 s). A failed entity stays down until the operator acts:
+
+```bash
+iii system restart --select-nodes cable_camera
+```
+
+Any operator start, stop, restart or shutdown resets the recovery of the
+entities it acts on.
+
+### What the operator sees
+
+- **Health.** `/supervision/system_health` is republished every second while III is booted (and
+  on every change). While an entity is down the system is never ready: its
+  subsystem is `DEGRADED` with `recovering: <reason>; automatic recovery
+  attempt 2 of 5 in 4 s`, or `ERROR` with `failed: <reason>; automatic recovery
+  gave up after 5 of 5 attempts (...)`, and these reasons come first in
+  `degraded_reasons` (then failing services, degraded entities, lifecycle
+  drift). A failed entity, or a service that gave up or keeps failing, makes
+  the system state `ERROR`. A required entity in recovery makes the system
+  not active; an optional one (a capability) degrades it.
+- **Status.** `recovery` in the daemon's `status` and `runtime_status`
+  (`{entity: {state, reason, detail, attempt, max_attempts, next_attempt,
+  next_attempt_in_s, last_result, ...}}`); `iii system status` prints a
+  **Recovery** section with the reason, the attempt and the last result.
+- **Missions.** A mission refused for a missing capability (selection or
+  start) carries supervision's reason for each entity of that capability that
+  is down, for example `mission inspection-production needs perception, which
+  is not active (...); supervision: cable_camera: recovering: topic
+  /sensor/cable_camera/image_raw silent 3.4 s (limit 2 s), pid 4711 alive;
+  automatic recovery attempt 2 of 5 in 4 s`. Once the entity is ACTIVE the
+  mission executor's capability monitor makes the capability available again
+  by itself.
+- **Timeline.** `recovery_scheduled`, `recovery_attempt`, `node_recovered`,
+  `recovery_failed` in the open flight ([Flight data](flight-data.md)), and
+  the same lines in the entity's log.
+- **Journal.** The daemon writes each as a WARN line (`recovery_failed` as
+  ERROR) with systemd's priority prefix, so `journalctl -u iii-system-daemon
+  -p warning` lists them; daemon services' exits, restarts, recoveries and
+  giving up are mirrored there too.
+
+### Airborne safety
+
+Automatic recovery also runs in flight. Every current entity is safe to
+restart while airborne: restarting restores the node the operator started;
+none commands the aircraft by being activated. What the crash itself did
+(PX4 leaving an external mode whose node died, by its failsafe) is not
+undone or repeated.
+
+| Entity | Profiles | In flight, a restart ... |
+| --- | --- | --- |
+| `cable_camera` (usb_cam wrapper) | real | restarts the image stream; perception missions are refused until it is ACTIVE |
+| `mmwave` | real | reopens the radar's serial ports and restarts its point cloud |
+| `sim_assets` | sim | republishes the simulated cable world |
+| `hough_transformer`, `pl_dir_computer`, `pl_mapper` | sim, real, hil | restart the perception pipeline from its live inputs |
+| `powerline_overview_provider`, `pylon_overview_provider` | sim, real, hil | serve the stored overviews again |
+| `charger_gripper` | sim, real, hil | starts with `COMMAND_UNKNOWN` and writes nothing to the board until the board's first valid status frame sets the commanded state (`GripperCommandState.msg`, `gripper_safety.hpp`): it never opens or closes the gripper by starting |
+| `tf` (wrapper) | all | republishes the aircraft frames from PX4 odometry |
+| `trajectory_generator`, `maneuver_controller` | all | come back idle; they follow a mode only once a mission or the operator engages one |
+| `mission_executor` | all | registers its PX4 modes again and reloads the selected mission; it does not resume or start a mission |
+| `custom_operation` (wrapper) | all | registers its mode again; no operation starts by itself |
+| `configuration_server`, `micro_ros_agent`, `arming_authority` (boot-level) | all | restart as they always did (section 5); they never give up |
+| `opti_track_pose_relay` (stack service) | opti_track | resumes forwarding motion-capture poses to PX4 |
+
+A new entity must be added to this table, with the reason it is safe to
+restart in flight, or given a `RestartPolicy` with `max_attempts=0` (never
+recovered automatically).
+

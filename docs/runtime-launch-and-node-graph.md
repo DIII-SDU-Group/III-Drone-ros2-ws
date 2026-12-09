@@ -263,8 +263,12 @@ depend on it, and still succeeds. The system is then **degraded**:
 
 An entity can also leave ACTIVE **after** a start, on its own: a wrapper whose
 process exits or whose monitor topic goes quiet (the cable camera's
-`image_raw` for 2 s at a 10 s check) deactivates itself and stops the
-process; nothing reactivates it. The daemon sees this: it subscribes to every
+`image_raw` for 2 s, checked every second) deactivates itself, stops the
+process and publishes why on `/supervision/process_health`. The daemon
+recovers it automatically ([Supervision and process
+management](supervision-and-process-management.md) section 10: attempts after
+2, 4, 8, 16 and 30 s, then `failed`). The daemon also sees it without the
+wrapper's report: it subscribes to every
 managed node's `transition_event` (the cached state changes at once) and asks
 every node for its state without blocking every 8 s (transition events are not
 latched; this catches a missed one). Outside a lifecycle operation, an entity
@@ -276,13 +280,16 @@ wanted active whose node is not ACTIVE is then
   active as wanted`;
 - `degraded` (optional) or `inactive` (required, so the system is not
   `active`) in the Runtime's system status and `/supervision/system_health`;
-- recorded in the open flight (`node_not_active`, and `node_active` when it
-  comes back) and in the entity's log.
+- recorded in the open flight (`node_not_active`, then the recovery events)
+  and in the entity's log;
+- recovered automatically; while it is down the system health is never ready
+  and names the reason and the recovery attempt first.
 
-`iii system restart --select-nodes <entity>` brings it back. Before 2026-12-08
-the daemon reported the state its own last transition verified, so a camera
-wrapper that deactivated itself stayed `active` in `iii system status` while
-the executor refused the perception missions.
+If the automatic recovery gives up, `iii system restart --select-nodes
+<entity>` brings it back. Before 2026-12-08 the daemon reported the state its
+own last transition verified, so a camera wrapper that deactivated itself
+stayed `active` in `iii system status` while the executor refused the
+perception missions; until the automatic recovery, nothing brought it back.
 
 A later `iii system start` (for example after plugging the camera in) retries
 the degraded entities and clears them once they come up. This needs the
@@ -363,10 +370,16 @@ At the process level, the canonical path is launch-driven:
 - supervision logic decides which managed nodes may be configured/activated
 
 When a lifecycle node's process dies and launch respawns it while the node is
-meant to be active, the system manager configures and activates the new
-process again. A process start or exit discards the supervisor's cached
-lifecycle state for that node, so recovery always waits for the new process to
-report its own state rather than trusting its predecessor's.
+meant to be active, the system daemon configures and activates the new
+process again, as an automatic recovery attempt (a `recover` lifecycle
+operation; [Supervision and process
+management](supervision-and-process-management.md) section 10). Launch's
+respawn delay follows the recovery backoff (2 s doubling to 30 s), so a
+process that keeps crashing is not respawned every 2 s forever, and after 5
+attempts in a row its recovery is `failed` and the health an error. A process
+start or exit discards the supervisor's cached lifecycle state for that node,
+so recovery always waits for the new process to report its own state rather
+than trusting its predecessor's.
 
 III C++ executables spin their nodes with `iii_drone::utils::MultiThreadedExecutor`
 (`iii_drone_core/utils/multi_threaded_executor.hpp`), not rclcpp's
