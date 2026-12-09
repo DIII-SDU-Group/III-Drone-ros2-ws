@@ -9,7 +9,8 @@ flight, and replay a pulled flight's bags with the same RViz views.
   `iii viz status`. The system daemon forwards only that profile's topics out
   of the stack's ROS domain. It is off by default.
 - **On the laptop:** `iii viz open <profile>` opens RViz, and
-  `iii viz play <flight> --profile <profile>` replays a pulled flight's bags.
+  `iii viz play <flight>` replays a pulled flight under a terminal UI, with
+  the site's true power-line structure.
 
 **Authority boundary.** Forwarding never commands the aircraft, never touches
 PX4, and never changes the stack's nodes or their DDS settings. It is
@@ -37,7 +38,7 @@ every RViz display against the profile (topic and QoS).
 | profile | for | topics |
 | --- | --- | --- |
 | `flight` | where the aircraft is and what it is commanded to do | `/tf`, `/tf_static` (the drone's pose is TF `world -> drone`; the stack publishes no pose or odometry message), trajectory generator `target_pose` and `trajectory_path`, maneuver controller `reference` (5 Hz) and `current_maneuver` (2 Hz), `/mission/status`, `/mission/custom_operation/mode_status` |
-| `perception` | perception tests on the ground | TF, `/sensor/mmwave/points` (10 Hz), `/sensor/cable_camera/image_raw/compressed` (5 Hz), hough `cable_yaw_angle`, `powerline_direction_pose` (10 Hz), pl_mapper `points_est`, `transformed_points`, `projected_points` (10 Hz each) and `powerline` (5 Hz) |
+| `perception` | perception tests on the ground | TF, `/sensor/mmwave/points` (10 Hz), `/sensor/cable_camera/image_raw/compressed` (5 Hz), hough `cable_yaw_angle`, `powerline_direction_pose` (10 Hz), pl_mapper `points_est`, `transformed_points`, `projected_points` (10 Hz each) and `powerline` (5 Hz), PX4 `/fmu/out/vehicle_local_position` (1 Hz, for the EKF origin of the [true structure](#true-power-line-structure)) |
 | `powerline` | approach, landing and charging | TF, pl_mapper `points_est` and `powerline`, stored overview `stored_powerline_points` (1 Hz), `stored_powerline_pose`, `overview_status`, maneuver controller `target` and `target_pose` (the target line, 5 Hz), `/payload/charger_gripper/gripper_status` (5 Hz) |
 
 The topics that RViz cannot draw (status messages, `reference`,
@@ -149,6 +150,14 @@ on the field laptop.
    `ufw_enabled` and `firewall_command`; the ufw rule is also the first
    `next_actions` entry, as an argument list.
 
+   With the `perception` profile, the command also starts the ground layers
+   (`ground_layers_node.py`, detached, log
+   `/tmp/iii-viz/ground-layers-live.log`) in the same domain and with the
+   same peer: the site's [true structure](#true-power-line-structure) and the
+   stored overviews in `flight-data/<target>/overviews/`, placed through the
+   forwarded EKF origin. They run on the laptop, never on the Pi. Running
+   `iii viz open perception` again restarts them.
+
    Success: the TF frames appear and the profile's displays show `OK`. For
    other messages:
    `./iii-dev exec env ROS_DOMAIN_ID=43 ros2 topic echo /mission/status`.
@@ -174,38 +183,125 @@ measured on the Pi yet; measure it before relying on it in the field.
 
 ```bash
 iii flight-data pull --latest              # into flight-data/<profile>/... (docs/flight-data.md)
-iii viz play latest --profile flight
-iii viz play 2026-12-04_10-12-40Z --profile perception --rate 0.5
-iii viz play flight-data/real/2026-12-04/2026-12-04_10-12-40Z/rosbag_2 --profile flight
+iii viz play 2026-12-08_14-36-17Z          # replay view, terminal UI
+iii viz play latest --start 500 --rate 0.5
+iii viz play 2026-12-04_10-12-40Z --profile flight --no-tui
 ```
 
 - `<flight>` is a flight id, `latest` (the newest flown flight here), or a
   flight folder or a single bag folder inside the checkout. The devcontainer
-  sees only the checkout.
-- A flight with several bag folders (`rosbag`, `rosbag_2`, … after a
-  recorder restart) is played folder by folder, in the order `flight.yaml`
-  lists them. A clock step between them never makes the player wait.
-  `--bag rosbag_2` plays one folder. A folder without `metadata.yaml` is
-  skipped and named: `ros2 bag reindex <folder>` repairs it.
-- Only the profile's topics that the bag holds are played. Bags hold no
-  images (the recording lists exclude them), so the perception view replays
+  sees only the checkout; from a git worktree of the workspace the main
+  checkout's container is used.
+- Everything runs in the devcontainer in a laptop-local domain
+  (`III_VIZ_PLAYBACK_DOMAIN_ID`, default 44, localhost discovery only): no
+  network is involved. A **replay session**
+  (`iii_drone_supervision/visualization/replay_session.py`, logs in
+  `/tmp/iii-viz/replay/logs/`) plays the bag folder on its own clock
+  (`--clock`) and starts the bag's recorded static transforms
+  (`bag_static_tf.py`), the [ground layers](#true-power-line-structure) on the
+  bag's PX4 origin, and RViz on the bag's clock (`use_sim_time`).
+  Starting `iii viz play` again stops the previous session first.
+- **View:** without `--profile`, every profile's topics that the bag holds
+  are played with the replay view (`rviz/replay.rviz`, fixed frame `world`,
+  the camera follows the aircraft): radar points, mapper lines, direction,
+  trajectory, the stored overview topic, the true structure (yellow
+  conductors, blue pylons, the ground) and the stored overview files (cyan
+  lines, magenta pylons). `--profile <p>` plays only that profile's topics
+  with its view. Bags hold no images, so the perception view replays
   without the camera.
-- The bags are played into a laptop-local domain (`III_VIZ_PLAYBACK_DOMAIN_ID`,
-  default 44, localhost discovery only): no network is involved. RViz runs on
-  the bag's clock (`--clock`, `use_sim_time`) and stays open when playback
-  ends.
-- `--loop` repeats each folder, `--rate` scales the speed, and `--delay`
-  (default 3 s) waits before each folder so that RViz discovers the player.
-  `--no-rviz` only plays. Ctrl-C stops the player in the container.
+- **Terminal UI** (on a terminal, unless `--no-tui`): one bag folder
+  (the first, or `--bag rosbag_2`); the session uses the player's services
+  (pause, resume, seek, set_rate) and restarts the player only at the end of
+  the bag. RViz stays open until you quit; `q` stops everything.
+
+  | key | action |
+  | --- | --- |
+  | space | play / pause |
+  | `r` | restart from `--start` |
+  | ← → or `h` `l` | seek −10 s / +10 s |
+  | `+` `-` `=` | rate up / down (0.125 to 8) / 1 |
+  | `o` | loop on / off |
+  | `n` `p`, `1`–`9` | next / previous / numbered timeline event |
+  | `q` | quit |
+
+  The status line shows the state, the bag time, the rate, the loop setting
+  and the next event. The events (armed, takeoff, mission start and end,
+  custom operations, gripper, landed, disarmed, errors) come from the
+  flight's `timeline.jsonl` and are listed, numbered, when the replay starts.
+- **Without the UI** (`--no-tui`, or not on a terminal): every bag folder is
+  played once, in the order `flight.yaml` lists them, and RViz is started
+  detached so that it stays open. `--no-rviz` only plays. A folder without
+  `metadata.yaml` is skipped and named: `ros2 bag reindex <folder>` repairs it.
+- `--start`/`--end` select a window (seconds into the bag), `--rate` scales
+  the speed, `--loop` repeats, `--delay` (default 3 s) waits before the first
+  playback so that RViz discovers the player. `--site`, `--no-truth`,
+  `--overviews DIR` and `--datum-offset` control the ground layers.
+
+## True power-line structure
+
+The ground layers (`ground_layers_node.py`) draw the field site's true
+conductors and pylons, and the stored overviews, in the stack's `world` frame:
+
+- **Site file** (shared, versioned):
+  `deployment/sites/hca/powerline_truth.yaml`, the HCA airport site (2
+  pylons, 4 conductors), WGS84 latitude/longitude plus an altitude whose
+  datum the file states (`vertical_datum`).
+- **Shared module:**
+  `src/III-Drone-Supervision/iii_drone_supervision/visualization/site_truth.py`
+  (ROS-free): site and overview files, Gazebo ENU ↔ WGS84 (as gz-math),
+  WGS84 ↔ `world` (as PX4 and the overview provider), the datum estimate and
+  the field alignment. The replay tooling on the workstation ("digital twin",
+  RViz plus Gazebo) reuses this module and this site file.
+- **Regenerate** after the SIM world's conductors, pylons or origin change:
+
+  ```bash
+  python3 scripts/workspace/extract_powerline_truth.py           # rewrite the site file
+  python3 scripts/workspace/extract_powerline_truth.py --check   # exit 1 when out of date
+  ```
+
+  It reads only (never modifies) the SIM assets in
+  `src/III-Drone-Simulation/Gazebo-simulation-assets`: the world's
+  `<spherical_coordinates>` and include pose, `conductors.yaml` (the same
+  conductor samples the SIM radar and gripper use) and the `PylonAligned*`
+  meshes' bounding boxes. From a worktree it uses the main checkout's assets.
+- **Projection:** through PX4's CURRENT EKF origin
+  (`/fmu/out/vehicle_local_position` ref_lat/ref_lon/ref_alt), with PX4's
+  azimuthal equidistant projection (R = 6371000 m), the overview provider's
+  math. The layers are projected again whenever the origin changes, and
+  republished every second (RViz clears markers when a replay jumps back).
+- **Field alignment.** The SIM world's georeference is not the real site's:
+  the two pylons captured with RTK on 2026-12-08 (stored pylon overview) lie
+  9.70 m north and 22.92 m west of the SIM pylons, both within 0.09 m of
+  that shift; the shifted conductors then match the four lines of the stored
+  powerline overview within 0.3–1.0 m. The site file's `field_alignment`
+  holds the shift and applies to `real` flights only (the SIM needs none).
+  `--align-pylon-overview <pylon_overview.yaml>` re-measures it.
+- **Vertical datum.** PX4's altitude is AMSL. The SIM world's 16.0 m
+  elevation is approximately AMSL (not ellipsoidal): on 2026-12-08, PX4 put
+  the aircraft standing on the ground at 16.06 m. `--datum-offset auto` (the
+  default) estimates the offset from the aircraft standing on the ground
+  (landed, from `vehicle_land_detected` or, live, from a still aircraft with
+  the ground under it): PX4 altitude − 0.1 m clearance − the site's ground,
+  the median of up to 60 samples at 2 Hz. It is −0.04 m in the 2026-12-08
+  14:36 bag. Until the aircraft has stood on the ground, the offset is 0 and
+  the caption says "provisional". `--datum-offset <m>` sets it.
+- **Stored overviews** (separate layer): `powerline_overview.yaml` and
+  `pylon_overview.yaml` from `--overviews DIR`, else `<flight>/overviews/`,
+  else `flight-data/<profile>/overviews/`. The bag's own
+  `stored_powerline_points` topic plays as well when it was recorded.
 
 ## Files and tests
 
 - Daemon service: `iii_drone_supervision/visualization/` (`controller.py`,
   `bridge.py`, `profiles.py`) and `system_daemon.py` (`viz_start`,
   `viz_stop`, `viz_status`, `visualization` in `status`).
-- CLI: `tools/III-Drone-CLI/iii/viz.py`. `start`, `stop` and `status` are
-  routed to the runtime host like `iii system`. `open` and `play` run on the
-  ground computer.
+- CLI: `tools/III-Drone-CLI/iii/viz.py` and `viz_replay.py` (the terminal UI
+  and the session command). `start`, `stop` and `status` are routed to the
+  runtime host like `iii system`. `open` and `play` run on the ground computer.
+- Ground side: `iii_drone_supervision/visualization/` `replay_session.py`,
+  `ground_layers_node.py`, `site_truth.py`, `bag_static_tf.py`; the site
+  file `deployment/sites/hca/powerline_truth.yaml` and its extractor
+  `scripts/workspace/extract_powerline_truth.py`.
 - Provisioning: `ros-jazzy-domain-bridge` in `iii_ros_packages` (a binary
   arm64 package, so nothing is built on the Pi), `iii_viz_ros_domain_id`, and
   `III_VIZ_DOMAIN_ID` in `runtime.env`.
@@ -225,3 +321,16 @@ iii viz play flight-data/real/2026-12-04/2026-12-04_10-12-40Z/rosbag_2 --profile
     tools/III-Drone-CLI/test/test_viz.py`): the devcontainer tests use
     `docker exec` and skip inside the container.
   - `deployment/tests/test_developer_host.py`: the provisioning settings.
+  - `test_site_truth.py` (Supervision): the projection against PX4's
+    MapProjection vectors (the overview provider's test vectors, to 0.1 mm),
+    Gazebo ENU ↔ WGS84, the site file against the SIM conductors and pylons,
+    the field alignment, re-projection on an origin change, and the datum
+    estimate on the 2026-12-08 14:36 pre-takeoff segment (skips without the
+    bag).
+  - `scripts/workspace/test_extract_powerline_truth.py`: the site file is up
+    to date, a known conductor sample and pylon round-trip through WGS84.
+  - CLI `test_viz_replay.py`: the terminal UI's keys against a fake player,
+    timeline events, the session command. `test_viz.py`: `viz play` command
+    lines, the live ground layers, and in the devcontainer a generated
+    two-folder flight and a headless run of the pulled 2026-12-08 14:36
+    flight (datum estimated, nothing left running).

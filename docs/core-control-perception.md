@@ -117,6 +117,12 @@ could be picked as a target conductor. The replay of the 2026-12-04 and
 visible lines closer than 1 m existed 50–99 % of the time, with 5.0–5.7
 visible lines on average. With the defaults, it existed 0 % of the time, with
 3.2–4.4 visible lines, as many as the separate objects in each scan.
+In a live replay of the 2026-12-08 14:36 P2 approach flight (470 s to the
+end: on the ground under the conductors, takeoff, approach, landing) through
+the current node, the share was 74.9 % in the recorded output and 0.0 % in
+the new one (4.6 and 4.4 visible lines on average). The one-off script that
+shows both side by side in RViz, `scripts/oneoff/pl_mapper_compare.sh`, is
+kept for reference only and is not maintained.
 
 | Parameter | Default (real, sim) | 0 means |
 | --- | --- | --- |
