@@ -37,6 +37,22 @@ and calibration work. The CLI's PX4 commands inspect the Pi's link to PX4
 (`iii px4 inspect`), apply a profile's parameter baseline
 (`iii px4 param-baseline`); PX4's flight logs arrive with the flight data (`iii flight-data`).
 
+## Lifecycle operations step by step
+
+Boot, start, stop, restart (warm and cold), shutdown, a node's or a service's
+restart and **Apply pending constants** show their progress live, from the
+GUI and from the CLI alike: the Runtime page's **Lifecycle Operation** lists
+every step (shutting entities down, the DDS agent, the configuration server
+and the arming authority starting and becoming ready, each node and its
+lifecycle state, the final check) with its state, what it waits for and its
+elapsed time; every other page shows a banner while one runs. A reload of the
+GUI finds the running operation again. The CLI prints the same steps while a
+lifecycle command runs (also routed to the Pi), and `iii system progress
+--follow` follows one the GUI started. A step still starting is never shown as
+an error; only a failed transition, an exited process or a passed deadline
+is. See [Supervision and process management](supervision-and-process-management.md),
+section 9.
+
 ## Charger gripper (`iii payload gripper`)
 
 The magnetic charger gripper holds a perched aircraft on the power line while

@@ -59,6 +59,7 @@ from iii_drone_interfaces.srv import (
 )
 from iii_drone_mission.operations_client import OperationsClient, OperationResult
 from iii_drone_mcp import flight_layout
+from iii_drone_mcp import lifecycle_operation
 from iii_drone_mcp import vehicle_safety
 from iii_drone_mcp.px4_command_client import Px4CommandClient
 from iii_drone_mcp.simulation_observation import (
@@ -4046,6 +4047,13 @@ class DroneAgentTools:
         return ToolResult(True, {"mode": mode_key}, "mode command published")
 
     def system(self, command: str, **kwargs: Any) -> ToolResult:
+        result = self._system_command(command, **kwargs)
+        if command in lifecycle_operation.LIFECYCLE_COMMANDS and isinstance(result.data, dict):
+            # The daemon's operation, step by step, as data beside the CLI's output.
+            result.data.update(lifecycle_operation.latest())
+        return result
+
+    def _system_command(self, command: str, **kwargs: Any) -> ToolResult:
         if command == "boot":
             timeout_sec = float(kwargs.get("timeout_sec", 120.0))
             result = self._run_tool_command(

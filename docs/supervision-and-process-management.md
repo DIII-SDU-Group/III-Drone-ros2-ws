@@ -358,3 +358,112 @@ booted (next: `iii system start`), held or off (reported, not a failure), or not
 booted (the command fails with the reason; provisioning ends with a warning).
 A provisioning run that defers a Wi-Fi switch does not wait; `iii system
 status` shows the boot after reconnecting.
+
+## 9. Lifecycle progress: every operation step by step
+
+Every lifecycle command is one operation in the system daemon, reported step
+by step from the moment its request arrives until it ends: `iii system boot`,
+`start`, `stop`, `restart` (warm and cold, whole or `--select-nodes`),
+`shutdown`, `iii system service start|stop|restart`, an auto-boot attempt, and
+the GUI's **Apply pending constants** (a cold restart and the confirmation of
+the constants, one operation). The CLI, the GUI and the MCP tools show the
+same operation, from one stream, so they cannot drift.
+
+### What an operation shows
+
+An operation has a title (`Restart (cold)`, `Start (tf, with dependencies)`,
+`Auto-boot (real, attempt 1)`, `Apply pending constants`), who asked (`cli`,
+`gui`, `auto-boot`), its state (`queued` behind another command, `running`,
+`succeeded`, `failed` with the error), its elapsed time, warnings, and its
+steps in phases:
+
+| Phase | Steps |
+| --- | --- |
+| Shut down | every node's lifecycle shutdown (`finalized`), the node processes ending, each boot-level entity stopping, closing the flight record |
+| Boot | opening the flight record, preparing the launch graph and the supervisor, the node processes starting (`12 of 14 started`), each boot-level entity (configuration server, DDS agent, arming authority) starting and becoming ready |
+| Stop | every node deactivating and cleaning up, each stack service stopping |
+| Restart processes | each selected node's process replaced (`process 812 replaced by 1290`; `--cold --select-nodes`) |
+| Start | each stack service starting and becoming ready, the boot-level entities' readiness, the node lifecycle services answering, every node configuring and activating, then **Verify the nodes** |
+| Confirm | the constants read back and in force (Apply pending constants) |
+
+A step is `pending`, `running` (what it does or waits for, and how long of its
+deadline, for example `waiting for topic(s): /fmu/out/vehicle_status (12 s of
+60 s)`), `done`, `skipped`, `waiting` or `failed`, with its own elapsed time.
+Starting is never an error: a boot-level entity not ready when the boot ends is
+`waiting` (the boot warns that `iii system start` waits for it), and a node is
+`failed` only when its transition failed, its process exited, or a deadline
+passed. **Verify the nodes** checks every node a start reported active: one
+whose process exited meanwhile, or that is not ACTIVE (it deactivated itself),
+is `failed`, never active; a degraded optional node is `failed` with its reason
+and the start succeeds with a warning.
+
+A boot waits up to `III_SYSTEM_BOOT_SETTLE_SEC` (20 s) for its node processes
+to start and its boot-level entities to be ready, and reports each; it never
+fails for a late one. A cold full restart whose start attempt finds a service
+or a lifecycle service still coming up tries again until
+`III_SYSTEM_FULL_RESTART_START_TIMEOUT_SEC` (240 s): each attempt is a phase of
+its own (`Start (attempt 2)`) and the operation warns, not fails, on the first.
+
+### Following it
+
+- **CLI.** The lifecycle commands print the steps live on stderr while they
+  run, and the result at the end:
+
+  ```text
+  Restart (cold) (requested from cli):
+    [   0.4 s] Shut down: tf - running: shutting down
+    [   1.1 s] Shut down: tf - done: finalized (0.7 s)
+    ...
+    [  14.2 s] Boot: DDS agent (micro_ros_agent) - running: waiting for topic(s): /fmu/out/vehicle_status (2 s of 60 s)
+    [  15.9 s] Boot: DDS agent (micro_ros_agent) - done: ready (3.6 s)
+    ...
+  Restart (cold) succeeded in 48.2 s.
+  ```
+
+  A ground computer that routes the command to the Pi (`--host`, the stored
+  host) streams these lines as they come. `iii system progress` shows the
+  running (else the latest) operation, also one the GUI started, and
+  `iii system progress --follow` follows it to its end; `iii system status`
+  names it in one line and is answered at once, also while a command runs.
+- **GUI.** The Runtime page shows the operation (`Lifecycle Operation`):
+  every phase with its steps, their states, details and elapsed times, ticking
+  live; every other page shows a banner while one runs, with **Show steps**.
+  A reload finds a running operation again: it is part of the system state the
+  GUI receives first. Lifecycle buttons wait while one runs.
+- **MCP.** The `system` tool's results carry the CLI's step lines (stderr) and
+  the operation as data (`lifecycle_operation`: state, error, warnings, failed
+  steps, steps still coming up).
+
+### The stream
+
+The daemon keeps this daemon start's last 16 operations. `{"command":
+"lifecycle_progress", "operation_id": <id, or omitted for the running or
+latest one>, "since": <seq>, "wait_sec": <s>}` answers at once (a long poll of
+at most 30 s for the next event); a lifecycle request may carry its own
+`operation_id`, `title` and `source`, and its reply carries `operation_id`.
+The Runtime API follows the daemon with that long poll and publishes each
+snapshot in the system domain (`SystemDomainState.lifecycle_operation`) over
+the GUI's WebSocket; `GET /cli/system/lifecycle` passes the long poll through
+for a remote CLI, and a lifecycle command sent through the Runtime API is
+named after its request id. An operation whose daemon stops answering for 5 s
+while it runs is shown as failed (the daemon stopped or restarted during it),
+never left running. The operation format is `iii.lifecycle-operation/v1`
+(`iii_drone_contracts.lifecycle`); the text renderer is
+`iii_drone_contracts.lifecycle_text`.
+
+### Status while a command runs
+
+`runtime_status` and `status` are answered at once, beside a running lifecycle
+command. A boot used to hold the system manager's state lock and the daemon's
+event loop while it opened the flight record and built the launch graph and
+the supervisor, so `runtime_status` timed out after 2 s during every boot
+(`runtime status unavailable: Timed out waiting for system daemon response to
+'runtime_status' after 2.0s`, 2026-12-08); a status reply also read the
+workspace's software version itself after each flight opened (seconds in a git
+workspace). The boot now does that work in a worker thread and takes the lock
+only to swap the new state in, and status replies use the last software
+version read (`being read` until the first). A daemon service's status carries
+`state` (`ready`, `starting` within its readiness deadline, `not_ready` past
+it, `stopped`, `exited`) and `state_detail`; the CLI, the GUI and the MCP show
+it, so a service that is still starting is never shown as `not running` or
+`dead`.

@@ -17,7 +17,7 @@ Use these MCP tools instead of shelling into the container:
 - Simulation lifecycle: `mcp__iii_drone__.simulation`
   - `start`, `restart`, `stop`, `status`
   - use `headless=true` for PX4/Gazebo backend-only runs
-- III system lifecycle: `mcp__iii_drone__.system`
+- III system lifecycle: `mcp__iii_drone__.system` (boot, start, stop, restart, shutdown and service_restart results carry the daemon's operation step by step: the CLI's step lines in `stderr` and `lifecycle_operation` with its state, error, warnings, failed steps and steps still coming up; a step still starting is never a failure; docs/supervision-and-process-management.md section 9)
   - `boot`, `start`, `stop`, `restart`, `shutdown`, `status`
   - pass `entity_id` for selected-node start/stop/restart when needed
   - pass `include_dependencies=true` for selected-node operational restarts unless deliberately isolating a node
