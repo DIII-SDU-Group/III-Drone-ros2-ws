@@ -24,8 +24,12 @@
 - Provides internal prediction loop with configurable period.
 
 4. `trajectory_generator`
-- Computes references/trajectories (MPC integration present through external matlab-generated library path).
-- Supports different trajectory modes for maneuver contexts.
+- Computes reference trajectories by jerk-bounded interpolation
+  (`/control/trajectory_interpolator/*`), with the bounded positional mode for
+  object tracking, a fixed-target quintic for cable takeoff and the A* + LLS
+  planner for cable-aware flights (`/control/trajectory_generator/cable_aware_*`).
+- Supports different trajectory modes for maneuver contexts. The legacy MATLAB
+  MPC and its `MPC_*`/`*_use_mpc` parameters were removed in December 2026.
 
 5. `maneuver_controller`
 - Central maneuver action server host.

@@ -33,7 +33,10 @@ and an optional `max_rate_hz`. The format is described in
 Images are forwarded only as their compressed transport
 (`.../compressed`), and they and point clouds must have a rate limit. The
 package tests check every topic name against the code that publishes it, and
-every RViz display against the profile (topic and QoS).
+every RViz display against the profile (topic and QoS). The views have the
+Displays and Views panels only: RViz docks a Time panel beside them and its
+row of time fields widened the left dock to about 980 px of the 1600 px
+window (Panels → Time adds it back).
 
 | profile | for | topics |
 | --- | --- | --- |
@@ -204,9 +207,9 @@ iii viz play 2026-12-04_10-12-40Z --profile flight --no-tui
 - **View:** without `--profile`, every profile's topics that the bag holds
   are played with the replay view (`rviz/replay.rviz`, fixed frame `world`,
   the camera follows the aircraft): radar points, mapper lines, direction,
-  trajectory, the stored overview topic, the true structure (yellow
-  conductors, blue pylons, the ground) and the stored overview files (cyan
-  lines, magenta pylons). `--profile <p>` plays only that profile's topics
+  trajectory, the stored overview topic, the true structure (the SIM
+  world's pylon meshes, yellow conductors, the satellite ground) and the
+  stored overview files (cyan lines, magenta pylons). `--profile <p>` plays only that profile's topics
   with its view. Bags hold no images, so the perception view replays
   without the camera.
 - **Terminal UI** (on a terminal, unless `--no-tui`): one bag folder
@@ -240,30 +243,68 @@ iii viz play 2026-12-04_10-12-40Z --profile flight --no-tui
 ## True power-line structure
 
 The ground layers (`ground_layers_node.py`) draw the field site's true
-conductors and pylons, and the stored overviews, in the stack's `world` frame:
+conductors and pylons, as the SIM world models them, and the stored
+overviews, in the stack's `world` frame:
 
+- **What is drawn** (`/viz/ground/site_truth`):
+  - the pylons: the world's own pylon mesh (`MESH_RESOURCE` markers), placed,
+    turned and scaled as the world places each `PylonAligned*` node, in the
+    world's pylon colour;
+  - the conductors: the world's conductor geometry, one cylinder per pair of
+    consecutive `conductors.yaml` samples with the true radius (12.5 mm),
+    extended by the radius at both ends, exactly the SIM's conductor collision
+    cylinders. They are yellow (the SIM draws them near black) and thin: at
+    25 mm they flicker at a distance, as a real conductor would;
+  - the ground: the world's ground quad (where the collision mesh puts it, the
+    surface the SIM aircraft stands on) with its satellite image, self-lit;
+  - labels and a caption with the field alignment and the datum offset.
+
+  The photogrammetry terrain of the SIM world (185 000 triangles with a
+  10 000 × 10 000 px texture) is left out.
 - **Site file** (shared, versioned):
   `deployment/sites/hca/powerline_truth.yaml`, the HCA airport site (2
   pylons, 4 conductors), WGS84 latitude/longitude plus an altitude whose
-  datum the file states (`vertical_datum`).
+  datum the file states (`vertical_datum`), and its meshes in
+  `deployment/sites/hca/meshes/`: `pylon.stl`, `ground.dae` and
+  `ground.jpg`. Each pylon's and the ground's `mesh` entry gives the mesh
+  file (relative to the site file), the WGS84 position of the mesh frame's
+  origin, its yaw (counterclockwise from east) and its scale; the layers
+  project them like the conductors, so the field alignment and the datum
+  offset move the meshes as well.
+- **Mesh paths:** the node resolves each mesh file from the site file's
+  location when it starts and publishes `file://` URIs. RViz and the node run
+  in the same devcontainer of the ground computer, for `iii viz open` and
+  `iii viz play` alike, so the URIs resolve there (under `/home/iii/ws`, or a
+  worktree in it); the node logs a warning for a missing mesh file.
 - **Shared module:**
   `src/III-Drone-Supervision/iii_drone_supervision/visualization/site_truth.py`
   (ROS-free): site and overview files, Gazebo ENU ↔ WGS84 (as gz-math),
   WGS84 ↔ `world` (as PX4 and the overview provider), the datum estimate and
   the field alignment. The replay tooling on the workstation ("digital twin",
   RViz plus Gazebo) reuses this module and this site file.
-- **Regenerate** after the SIM world's conductors, pylons or origin change:
+- **Regenerate** after the SIM world's conductors, pylons, ground or origin
+  change:
 
   ```bash
-  python3 scripts/workspace/extract_powerline_truth.py           # rewrite the site file
-  python3 scripts/workspace/extract_powerline_truth.py --check   # exit 1 when out of date
+  python3 scripts/workspace/extract_powerline_truth.py           # rewrite the site file and its meshes
+  python3 scripts/workspace/extract_powerline_truth.py --check   # exit 1 when one is out of date
   ```
 
   It reads only (never modifies) the SIM assets in
   `src/III-Drone-Simulation/Gazebo-simulation-assets`: the world's
   `<spherical_coordinates>` and include pose, `conductors.yaml` (the same
-  conductor samples the SIM radar and gripper use) and the `PylonAligned*`
-  meshes' bounding boxes. From a worktree it uses the main checkout's assets.
+  conductor samples the SIM radar and gripper use), the visual mesh
+  `V1_world_slimmer.dae` (the `PylonAligned*` nodes' placement, geometry,
+  colour and bounding boxes; the satellite image) and the collision mesh
+  `V1_world_collisions_no_conductors.dae` (the ground quad's placement).
+  From a worktree it uses the main checkout's assets.
+- **Decimated pylon mesh.** Both pylons instance one geometry of 147 752
+  triangles, half of whose edges are under 6 mm (bolts, fillets). The
+  extractor writes a decimated copy, `pylon.stl` (vertex clustering on a
+  1 cm grid, about 44 000 triangles, 2.2 MB); its bounding box matches the
+  source to within a cell. Never edit the meshes by hand: rerun the
+  extractor. `--check` compares the STL and the DAE byte for byte and the JPEG
+  by its pixels (JPEG encoders differ in their bytes).
 - **Projection:** through PX4's CURRENT EKF origin
   (`/fmu/out/vehicle_local_position` ref_lat/ref_lon/ref_alt), with PX4's
   azimuthal equidistant projection (R = 6371000 m), the overview provider's
@@ -281,9 +322,9 @@ conductors and pylons, and the stored overviews, in the stack's `world` frame:
   the aircraft standing on the ground at 16.06 m. `--datum-offset auto` (the
   default) estimates the offset from the aircraft standing on the ground
   (landed, from `vehicle_land_detected` or, live, from a still aircraft with
-  the ground under it): PX4 altitude − 0.1 m clearance − the site's ground,
-  the median of up to 60 samples at 2 Hz. It is −0.04 m in the 2026-12-08
-  14:36 bag. Until the aircraft has stood on the ground, the offset is 0 and
+  the ground under it): PX4 altitude − 0.1 m clearance − the site's ground
+  (15.97 m: the SIM world's ground quad at Gazebo z −0.03 m), the median of up
+  to 60 samples at 2 Hz. It is −0.01 m in the 2026-12-08 14:36 bag. Until the aircraft has stood on the ground, the offset is 0 and
   the caption says "provisional". `--datum-offset <m>` sets it.
 - **Calibration.** `deployment/sites/hca/calibration.yaml` (written by
   `tools/digital_twin/twin calibrate`, see
@@ -329,11 +370,18 @@ conductors and pylons, and the stored overviews, in the stack's `world` frame:
   - `test_site_truth.py` (Supervision): the projection against PX4's
     MapProjection vectors (the overview provider's test vectors, to 0.1 mm),
     Gazebo ENU ↔ WGS84, the site file against the SIM conductors and pylons,
+    the conductor cylinders against the world's collision cylinders
+    (`model.sdf`), the mesh poses through the projection (yaw, field
+    alignment, datum) and the pylon STL placed on its bounding box,
     the field alignment, re-projection on an origin change, and the datum
     estimate on the 2026-12-08 14:36 pre-takeoff segment (skips without the
     bag).
-  - `scripts/workspace/test_extract_powerline_truth.py`: the site file is up
-    to date, a known conductor sample and pylon round-trip through WGS84.
+  - `scripts/workspace/test_extract_powerline_truth.py`: the site file and
+    its meshes are up to date, a known conductor sample and pylon
+    round-trip through WGS84, every pylon of the world is in the site file
+    once with the world's position, yaw and scale, the pylon mesh is the
+    world's geometry decimated, the ground is the collision quad with the
+    satellite texture.
   - CLI `test_viz_replay.py`: the terminal UI's keys against a fake player,
     timeline events, the session command. `test_viz.py`: `viz play` command
     lines, the live ground layers, and in the devcontainer a generated

@@ -2,7 +2,7 @@
 # Regenerate: python3 scripts/workspace/extract_powerline_truth.py (docs/live-visualization.md).
 # Points are [latitude_deg, longitude_deg, altitude_m]; see vertical_datum for the altitude.
 format: iii_powerline_truth
-format_version: 1
+format_version: 2
 site: hca
 description: HCA airport power-line test site (2 pylons, 4 conductors), from the SIM world's photogrammetry
 source:
@@ -10,7 +10,10 @@ source:
   assets_commit: 3062502dcad059c7cd7e7e8fd8dd62b6c270d5db
   world: worlds/hca_full_pylon_setup.sdf
   conductors: world_models/hcaa_pylon_setup/conductors.yaml
-  pylons: world_models/hcaa_pylon_setup/meshes/V1_world_slimmer.dae (PylonAligned* bounding boxes)
+  pylons: 'world_models/hcaa_pylon_setup/meshes/V1_world_slimmer.dae (PylonAligned* nodes: placement, geometry, colour, bounding
+    boxes)'
+  ground: 'world_models/hcaa_pylon_setup/meshes/V1_world_collisions_no_conductors.dae (EXPORT_GOOGLE_SAT_WM: placement) and
+    world_models/hcaa_pylon_setup/meshes/V1_world_slimmer.dae (EXPORT_GOOGLE_SAT_WM: texture)'
   extracted_by: scripts/workspace/extract_powerline_truth.py
   gazebo_origin:
     latitude_deg: 55.47009678
@@ -25,7 +28,27 @@ vertical_datum: {name: sim_world_elevation_approx_amsl, note: 'altitude_m = the 
     more). In the 2026-12-08 field flights PX4 (AMSL, RTK) put the aircraft standing on the ground at 16.06 m. Treat it as
     approximately AMSL and correct the rest with the datum offset (ground_layers_node: datum_offset_m, or datum_offset_m:
     auto before takeoff).'}
-ground: {altitude_m: 16.0, note: 'the SIM world''s flat ground plane, Gazebo z = 0 (pylon bases at -0.04 and -0.18 m)'}
+meshes:
+  placement: 'mesh.position is the WGS84 position of the mesh frame''s origin, mesh.yaw_deg its turn about up counterclockwise
+    from east, mesh.scale its uniform scale: the world''s include pose and mesh node matrix. mesh.file is relative to this
+    file.'
+  meshes/pylon.stl: {source: world_models/hcaa_pylon_setup/meshes/V1_world_slimmer.dae geometry of node PylonAligned (every
+      pylon instances it), source_triangles: 147752, triangles: 44102, decimation: vertex clustering on a 0.01 m grid (RViz
+      load; the source draws bolts and fillets in millimetre triangles)}
+  meshes/ground.dae: {source: 'EXPORT_GOOGLE_SAT_WM quad, placed as in V1_world_collisions_no_conductors.dae (the surface
+      the SIM aircraft stands on; the visual''s copy lies under the photogrammetry terrain)'}
+  meshes/ground.jpg: {source: 'world_models/hcaa_pylon_setup/meshes/EXPORT_GOOGLE_SAT_WM.tif as JPEG, quality 90'}
+ground:
+  altitude_m: 15.97
+  note: the SIM world's ground (Gazebo z = -0.03 m, the collision mesh's ground quad; pylon bases at -0.04 and -0.18 m)
+  mesh:
+    file: meshes/ground.dae
+    position: [55.4704062006, 10.3290917502, 15.9701]
+    yaw_deg: 0.0
+    scale: 0.5622476
+conductor_geometry: 'as the SIM world''s conductor collisions (Gazebo-simulation-assets scripts/generate_conductor_collisions.py):
+  one cylinder of radius radius_m per pair of consecutive points, extended by radius_m at both ends so that the joints leave
+  no gap'
 conductors:
 - id: conductor_1
   radius_m: 0.0125
@@ -149,6 +172,12 @@ pylons:
   - [55.4700565293, 10.3296129352, 15.9605]
   - [55.4700888474, 10.3296129354, 15.9605]
   - [55.4700888474, 10.3295647146, 15.9605]
+  mesh:
+    file: meshes/pylon.stl
+    position: [55.4700720144, 10.3295883765, 15.9585]
+    yaw_deg: 75.392715
+    scale: 1.0
+    rgba: [0.45, 0.48, 0.5, 1.0]
 - id: pylon_2
   mesh_node: PylonAligned.001
   base_altitude_m: 15.8185
@@ -158,6 +187,12 @@ pylons:
   - [55.4701326237, 10.329079778, 15.8186]
   - [55.4701649417, 10.3290797777, 15.8186]
   - [55.4701649416, 10.3290315568, 15.8186]
+  mesh:
+    file: meshes/pylon.stl
+    position: [55.4701481087, 10.329055219, 15.8166]
+    yaw_deg: 75.392715
+    scale: 1.0
+    rgba: [0.45, 0.48, 0.5, 1.0]
 field_alignment:
   north_m: 9.701
   east_m: -22.918

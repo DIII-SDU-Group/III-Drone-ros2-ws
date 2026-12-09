@@ -93,7 +93,7 @@ deadline. No transfer succeeds until the acknowledgement arrives. This does
 not extend deadlines or admit stale acknowledgements, invalid generations or
 degraded holds. Finite handoff seed commands use the producer's ROS clock.
 
-Non-MPC `FlyToObject` must satisfy its original arrival predicate and establish
+`FlyToObject` must satisfy its original arrival predicate and establish
 that the consumer has applied its own current command generation before the
 action succeeds. A current-generation initialization command establishes that
 ownership; it is not proof that a final target command was delivered. Published
@@ -183,12 +183,12 @@ restarts the measured one-second rest proof; it never certifies physical rest.
 
 ## Object Approach Tracking
 
-Non-MPC `FlyToObject` and its following `HoverByObject` share an
+`FlyToObject` and its following `HoverByObject` share an
 `ObjectTrackingSession` when the configured cable-landing controller supports
 its command-seed transition (currently `line_pid`). Selection depends on the
-controller capability, not on a SIM/HIL profile name. Other landing controller
-branches retain their existing approach behavior: the MPC API does not yet
-consume a separate outgoing command anchor alongside measured-state feedback.
+controller capability, not on a SIM/HIL profile name. With the other landing
+controller (`trajectory_generator`), the approach interpolates to the live
+target without the tracking session.
 The original live object target, filtered nominal
 target, tracking correction and commanded target remain distinct. Arrival,
 feedback and successful results refer to the original nominal target; the
@@ -199,8 +199,8 @@ unique odometry and its own current command. It applies a slow bounded offset
 upstream of `bounded_positional` interpolation (trajectory mode 4). The bounded
 interpolator preserves outgoing position, velocity and acceleration on retarget
 and certifies its polynomial against the configured translational and yaw
-derivative limits. Ordinary interpolation, MPC and cable-takeoff selection keep
-their existing behavior. Mode 4 rejects an MPC request.
+derivative limits. Ordinary interpolation and cable-takeoff selection keep
+their existing behavior.
 
 Successful compensation can leave a nonzero difference between commanded and
 measured position: that difference is the offset needed to make measured
@@ -253,7 +253,8 @@ Before the subsequent CableLanding handover, the session finishes an owned
 bounded stop and requires an applied rest command. Line PID receives the stopped
 pose anchor before taking ownership through its existing mixed position/velocity
 channels. The first landing command remains subject to the ordinary reference
-guard. This does not establish corrected-session continuity through MPC Landing.
+guard. This does not establish corrected-session continuity through a
+`trajectory_generator` landing.
 
 `minimum_target_altitude` remains a target constraint, including the current
 ground-altitude estimate. A session starting below that target level may still

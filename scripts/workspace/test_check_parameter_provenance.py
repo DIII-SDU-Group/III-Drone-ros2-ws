@@ -26,7 +26,7 @@ def roots(tmp_path: Path, *, scope: str, selected: str, living: dict, tracked: d
     return living_root, contract_root
 
 
-DEFAULTS = {"/control/maneuver_controller/cable_takeoff_use_mpc": False, "/mission/timeout_ms": 500}
+DEFAULTS = {"/control/maneuver_controller/use_gripper_status_condition": False, "/mission/timeout_ms": 500}
 
 
 def test_tracked_selection_matching_the_installed_default_is_accepted(tmp_path: Path) -> None:
@@ -46,12 +46,12 @@ def test_selected_snapshot_is_rejected(tmp_path: Path) -> None:
 
 
 def test_preserved_local_values_in_tracked_default_are_rejected(tmp_path: Path) -> None:
-    drifted = {**DEFAULTS, "/control/maneuver_controller/cable_takeoff_use_mpc": True, "/extra": 1}
+    drifted = {**DEFAULTS, "/control/maneuver_controller/use_gripper_status_condition": True, "/extra": 1}
     living, contract = roots(tmp_path, scope="sim", selected="tracked/default.yaml",
                              living=drifted, tracked=dict(DEFAULTS))
     report = provenance.judge(living, contract, "sim")
     assert not report["accepted"]
-    assert report["drifted_parameters"]["/control/maneuver_controller/cable_takeoff_use_mpc"] == {
+    assert report["drifted_parameters"]["/control/maneuver_controller/use_gripper_status_condition"] == {
         "living": True, "tracked": False}
     assert report["drifted_parameters"]["/extra"] == {"living": 1, "tracked": None}
 
