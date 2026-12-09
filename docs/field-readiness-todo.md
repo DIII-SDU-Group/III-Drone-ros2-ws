@@ -459,6 +459,13 @@ on a cable, charging.
     `VerifyGripperClosed` as a landing. The stack is correct only if the board
     reports CLOSED for a latched conductor, not for jaws closed on air (the SIM
     model reports CLOSED only on a confirmed latch).
+  - Since the 2026-12-08 false cable landings (flight review S1) the stack no
+    longer trusts one CLOSED frame: a latch is a confirmed run of CLOSED
+    frames with the charger's power on a plateau, a cable landing ends with a
+    staged thrust reduction the conductor must carry, an aborted landing is
+    never taken as a landing, and a latch loss during PX4 Land switches to
+    Hold. Before any P3: reduce the conductor current and run the bench test
+    in [Charger/Gripper Safety](charger-gripper-safety.md), section 5.1.
 
 ### C7. Manual outdoor shake-down flight
 
