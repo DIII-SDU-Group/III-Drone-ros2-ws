@@ -594,3 +594,79 @@ object or timer on change and mark the store, (c) declare the parameter
 
 `/payload/charger_gripper/status_timer_period_ms` was declared
 `constant: true` (December 2026): it sets the status poll timer at configure.
+
+## 11. Schema Consistency
+
+Every managed parameter a node uses must match the schema
+(`config/parameters/parameter_manifest.yaml`), the tracked default its profile
+maps to (`config/configuration_contract/profiles.json`) and the managed nodes
+the system specification serves (`parameter_nodes` in Supervision
+`system_spec.py`). Two tests in the normal suites check this before anything
+boots. Neither needs hardware, PX4 or a running system.
+
+### 11.1 Static Test
+
+`src/III-Drone-Configuration/test/test_parameter_schema_consistency.py` runs in
+the Configuration suite (`colcon test --packages-select
+iii_drone_configuration`, about 10 s). It uses the freshness scanner's
+inventory (`parameter_freshness_scan.inventory_workspace`): every declaration
+(`DeclareParameter`/`declare_parameter`, `DeclareParameters`, the
+`ConfigurationEntry`/`configuration_entry_t` view entries, entries added to an
+entry vector, brace pairs in a `CreateConfiguration` list, declaring helper
+wrappers) with its name and declared type, and every read (`GetParameter(s)`,
+a managed `get_parameter`, read wrappers), with names resolved as in section
+10.2 and range-for/`for` loops over literal lists expanded. The test's
+`NODE_SOURCES` says which code declares each node's parameters. For every
+profile it checks:
+
+- (a) a declared parameter is in the schema with the same type, and the code
+  runs in a node the specification serves for that profile;
+- (b) a read parameter is in the schema, and some node declares it;
+- (c) every schema parameter is declared by some node, unless `SCHEMA_ONLY`
+  lists it with the profiles that read it otherwise (launch files, the pose
+  relay);
+- (d) the tracked default holds every parameter the profile's nodes declare,
+  nothing that the nodes of the profiles sharing it do not declare, and each
+  value with the schema type (an integer for a float parameter is refused at
+  declaration);
+- (e) a `SCHEMA_ONLY` parameter is `constant: true`, and a parameter marked
+  `iii-parameter-cache:` is not;
+- (f) a declared parameter is read somewhere;
+- a view entry is declared by the same node, and a name the scanner cannot
+  resolve is reported as unresolved unless `DYNAMIC_NAMES` lists it.
+
+Current findings are in `KNOWN_FINDINGS`, each with a TODO; a new finding
+fails, and a listed one that no longer occurs fails too. Print the full report:
+
+```bash
+python3 src/III-Drone-Configuration/test/test_parameter_schema_consistency.py   # all findings
+python3 src/III-Drone-Configuration/test/parameter_freshness_scan.py --inventory # every declaration and read
+```
+
+Limits: the scanner is a heuristic over source text. A read is matched against
+the declarations of all nodes, not of the node that runs it, and a read through
+a `Configuration` view is not checked against that view's entries. A parameter
+that is read and then ignored, or used only on one path (the legacy MPC
+weights per view name), counts as read. The Configurator API carries no
+constness, so (e) covers only what the code expresses.
+
+### 11.2 Dry Configure
+
+`src/III-Drone-Supervision/test/test_dry_configure.py` runs in the Supervision
+suite (`colcon test --packages-select iii_drone_supervision`) with real ROS in a
+domain of its own (`domain_coordinator`, discovery on localhost). It needs the
+workspace built (Configuration, Core, Mission, Simulation and Supervision from
+the same sources); it skips when a package is not installed, and
+`III_SKIP_DRY_CONFIGURE=1` skips it locally. For each profile it seeds a
+private configuration root from the installed contract, starts the
+configuration server as the specification launches it (with its
+`managed_parameter_nodes` allowlist), and launches the profile's
+managed-parameter entities one at a time, as the system daemon does. A
+lifecycle node is configured and must succeed; every node of the process that
+declares managed parameters must be served by the server, and each declared
+parameter must be in the tracked default with the tracked value and type. Its
+own `KNOWN_FAILURES` list works like `KNOWN_FINDINGS`.
+
+Success evidence: both tests pass, and the dry-configure output lists every
+managed parameter node of every profile under "Dry-configure coverage" with
+the number of parameters checked.
