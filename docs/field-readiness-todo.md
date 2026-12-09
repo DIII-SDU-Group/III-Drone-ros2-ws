@@ -142,8 +142,8 @@ mounts, gripper geometry, RC and battery values).
       `config/parameters_icra.yaml`, for the removed
       `ContinuousMissionOrchestrator` node. Neither file is loaded, the
       parameter is not in `config/parameters/parameters.yaml` nor in the `real`
-      or `sim` set, and no code reads it (only stale Doxygen HTML under
-      `III-Drone-Core/docs/html` names it). The real limit of three landing
+      or `sim` set, and no code reads it (only the stale Doxygen HTML under
+      `III-Drone-Core/docs/html`, removed 2026-12-09, named it). The real limit of three landing
       attempts is `num_attempts="3"` on `RetryUntilSuccessfulOnAborted`
       (`landing_maneuver_retry_until_successful_on_aborted`) in
       `III-Drone-Mission/behavior_trees/reach_cable_tree.xml`; it counts only
