@@ -53,8 +53,6 @@ export III_SYSTEM_PROFILE="hil"
 export III_ENVIRONMENT_PROFILE="hil"
 export III_RUNTIME_HOST_PROFILE="hil"
 export SIMULATION="true"
-export III_DEFAULT_TARGET="hil"
-export III_RUNTIME_TARGET="hil"
 if [[ -r "${III_HIL_ONBOARD_RUNTIME_ENV:-/etc/iii/runtime.env}" ]] &&
    grep -qx 'III_SYSTEM_PROFILE=hil' "${III_HIL_ONBOARD_RUNTIME_ENV:-/etc/iii/runtime.env}"; then
     # Onboard CLI commands use the local daemon. Workstation commands retain

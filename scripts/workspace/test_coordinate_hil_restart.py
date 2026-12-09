@@ -692,7 +692,7 @@ def test_status_json_suppresses_opt_in_progress_markers(monkeypatch, capsys):
     assert json.loads(output)["state"] == "ready"
 
 
-def test_host_argument_overrides_inherited_runtime_targets(monkeypatch, capsys):
+def test_host_argument_overrides_inherited_runtime_hosts(monkeypatch, capsys):
     for key, value in {
         "III_HIL_PI_ADDRESS": "10.42.0.15",
         "III_HIL_PI_ENDPOINT": "old.local",

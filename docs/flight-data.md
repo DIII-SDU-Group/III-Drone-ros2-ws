@@ -430,9 +430,9 @@ the gate (link up, disarmed, clock trusted) but not III, and does not block
 lifecycle commands.
 
 ```bash
-iii --runtime-target real --host iii.local flight-data px4-logs
-iii --runtime-target real --host iii.local flight-data pull --px4-log latest-flown
-iii --runtime-target real --host iii.local flight-data pull --px4-log 12 --px4-log 2026-12-04T14:06:04Z
+iii flight-data px4-logs
+iii flight-data pull --px4-log latest-flown
+iii flight-data pull --px4-log 12 --px4-log 2026-12-04T14:06:04Z
 ```
 
 ## The PX4 link
@@ -446,8 +446,8 @@ parameters) are both clients of it.
 ## Getting the data
 
 ```bash
-iii --runtime-target opti_track --host iii.local flight-data list
-iii --runtime-target opti_track --host iii.local flight-data pull --latest
+iii flight-data list
+iii flight-data pull --latest
 ```
 
 `iii flight-data`:
@@ -489,7 +489,8 @@ In SIM the devcontainer's `/home/iii/ws` is the checkout, so SIM flights land
 directly in `flight-data/sim/`; `pull` there downloads the PX4 logs and
 reports without copying.
 
-The runtime host is reached by its name (`--host`, default `iii.local`). When
+The runtime host is `--host`, else the host stored with `iii host set`; with
+neither, the SIM devcontainer's flights are already in this checkout. When
 a `.local` name does not resolve, `iii flight-data` uses its last known
 address like every other host command (`iii.host_resolution`: one note line,
 SSH host-key checking kept strict through `HostKeyAlias`).

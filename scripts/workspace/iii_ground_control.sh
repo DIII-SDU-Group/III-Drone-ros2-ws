@@ -43,9 +43,11 @@ checkout_root() {
   fi
 }
 
-# The runtime target this ground control serves; 'sim' on a dev workstation.
+# The runtime profile this ground control serves: its aircraft pin (which
+# iii host provision moves to the provisioned profile), else a sourced shell
+# profile's; 'sim' on a dev workstation.
 ground_profile() {
-  local profile="${III_RUNTIME_TARGET:-${III_GC_EXPECTED_PROFILE:-}}"
+  local profile="${III_GC_EXPECTED_PROFILE:-${III_SYSTEM_PROFILE:-}}"
   if [[ -z "$profile" && "${III_GC_INSTALL_PROFILE:-unknown}" != "unknown" ]]; then
     profile="$III_GC_INSTALL_PROFILE"
   fi

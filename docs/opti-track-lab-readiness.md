@@ -276,7 +276,7 @@ hil`: the HIL physical-PX4 disarm monitor listens on 14542.
 ### 4. Inspect the link
 
 ```bash
-iii px4 inspect --host 10.42.0.15 --profile opti_track
+iii px4 inspect --host 10.42.0.15
 ```
 
 Success requires the Pi address `10.41.10.1/24`, the PX4 peer, listeners on

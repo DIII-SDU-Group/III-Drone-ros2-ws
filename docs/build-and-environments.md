@@ -22,13 +22,22 @@ Install the native ground-computer components from this checkout with
 `python3 scripts/install_gc.py --profile dev` on the workstation or
 `--profile deploy` on a Linux x86_64 field computer. See the
 [ground-computer guide](ground-computer-installation.md) for prerequisites,
-pin, paths, and runtime-target selection. The `dev`/`deploy` setting selects
-computer capabilities; it does not change the onboard runtime profile.
+pin and paths. The `dev`/`deploy` setting selects computer capabilities; it
+does not change the onboard runtime profile.
+
+Every command that acts on a Pi uses `--host`, else the host stored on this
+computer with `iii host set <host>` (`iii host provision` stores the host it
+provisions); with neither, runtime commands act on this checkout's SIM
+devcontainer and Pi-only commands refuse. The runtime profile is chosen only
+by `iii host provision --profile <profile>` and read from the Pi wherever a
+command needs it; no command selects it
+([the runtime host and its profile](ground-computer-installation.md#the-runtime-host-and-its-profile)).
 
 For a Pi change, use:
 
 ```bash
-iii deploy dev --host <pi-host-or-ip> --build --restart
+iii host set <pi-host-or-ip>    # once per ground computer
+iii deploy dev --build --restart
 ```
 
 On `real` and `opti_track` every deployment (also a `--path`-only sync) is

@@ -57,10 +57,10 @@ Host workspace commands:
   stack attach [system|sim] Attach to an operator tmux view
   stack stop                Stop GUI, III runtime, and simulation
 
-Native command migration:
-  iii --runtime-target sim system <arguments>
-  iii --runtime-target sim api <action>
-  iii --runtime-target sim rosbag <action> [options]
+Native command migration (with no stored host, iii acts on the SIM devcontainer):
+  iii system <arguments>
+  iii api <action>
+  iii rosbag <action> [options]
   <III_GC_INSTALL_ROOT>/workspace/scripts/workspace/iii_ground_control.sh <action> [options]
 
 Stack start options:
@@ -183,13 +183,13 @@ removed_command_guidance() {
     shift
     case "${command}" in
         system)
-            iii_dev_error "iii-dev system was removed. Use: iii --runtime-target sim system $*"
+            iii_dev_error "iii-dev system was removed. Use: iii system $*"
             ;;
         api)
-            iii_dev_error "iii-dev api was removed. Use: iii --runtime-target sim api $*"
+            iii_dev_error "iii-dev api was removed. Use: iii api $*"
             ;;
         rosbag)
-            iii_dev_error "iii-dev rosbag was removed. Use: iii --runtime-target sim rosbag $*"
+            iii_dev_error "iii-dev rosbag was removed. Use: iii rosbag $*"
             ;;
         gui)
             iii_dev_error "iii-dev gui was removed. Use the installed GC launcher at ${GC_SCRIPT} $*"
@@ -198,13 +198,28 @@ removed_command_guidance() {
     return 2
 }
 
+# The host this computer stores for every iii command (iii host set); with
+# none, iii acts on the local runtime, this checkout's SIM devcontainer.
+stored_host_file() {
+    printf '%s\n' "${III_STORED_HOST_FILE:-${XDG_CONFIG_HOME:-${HOME}/.config}/iii/host.json}"
+}
+
 run_native_cli() {
     [[ -x "${HOST_III_CLI}" ]] || {
         iii_dev_die "Installed native III CLI is missing or not executable: ${HOST_III_CLI}"
         return 1
     }
+    # The SIM stack's runtime is this checkout's devcontainer, which iii
+    # selects only when no host is stored; a stored host (a HIL or field Pi)
+    # would send these commands there.
+    local host_file
+    host_file="$(stored_host_file)"
+    if [[ -e "${host_file}" ]]; then
+        iii_dev_die "This computer stores a runtime host (${host_file}; 'iii host show'), so iii would act on it instead of the SIM devcontainer. Run 'iii host clear' for SIM work, and 'iii host set <host>' to return to the Pi."
+        return 1
+    fi
     env -u PYTHONPATH III_GC_INSTALL_ROOT="${III_GC_INSTALL_ROOT}" \
-        "${HOST_III_CLI}" --runtime-target sim "$@"
+        "${HOST_III_CLI}" "$@"
 }
 
 run_system() {
@@ -1357,7 +1372,7 @@ run_runtime_api() {
             elif (($# == 1)) && [[ "$1" == "--follow" ]]; then
                 run_native_cli api logs --follow
             else
-                iii_dev_die "Usage: iii --runtime-target sim api logs [--follow]"
+                iii_dev_die "Usage: iii api logs [--follow]"
             fi
             ;;
         *)
@@ -1477,7 +1492,7 @@ stack_start() {
 
     section "Ready"
     printf 'Simulation tmux: ./iii-dev sim attach\n'
-    printf 'III tmux:        iii --runtime-target sim system attach\n'
+    printf 'III tmux:        iii system attach\n'
     if ((start_gui)); then
         printf 'Operator GUI:    http://127.0.0.1:%s\n' "${III_GC_FRONTEND_PORT:-5173}"
     fi

@@ -33,8 +33,6 @@ export CLI_CONFIGURATION="dev"
 export SIMULATION="false"
 export III_SYSTEM_PROFILE="real"
 export III_ENVIRONMENT_PROFILE="real"
-export III_DEFAULT_TARGET="real"
-export III_RUNTIME_TARGET="real"
 source "${_iii_setup_dir}/node_log_levels.bash"
 source "${_iii_setup_dir}/ros_setup.bash"
 

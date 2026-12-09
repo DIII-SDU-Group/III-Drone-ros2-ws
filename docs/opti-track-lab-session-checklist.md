@@ -80,9 +80,10 @@ stack domain (42); prefix lab-topic commands with `ROS_DOMAIN_ID=0`.
       from the ground computer:
 
       ```bash
-      III_SSH_HOST=<pi> iii --runtime-target opti_track system boot
-      III_SSH_HOST=<pi> iii --runtime-target opti_track system start
-      III_SSH_HOST=<pi> iii --runtime-target opti_track system status
+      iii host set <pi>    # once; iii host provision stores it too
+      iii system boot
+      iii system start
+      iii system status
       ```
 
       Every managed node is active, `micro_ros_agent` is ready, and the pose
@@ -95,14 +96,14 @@ stack domain (42); prefix lab-topic commands with `ROS_DOMAIN_ID=0`.
       stays unsettled, the GUI runs `iii host clock sync`; by hand:
 
       ```bash
-      iii host clock sync --profile opti_track --host <pi> --confirm
+      iii host clock sync --host <pi> --confirm
       ```
 
       It refuses unless the aircraft is disarmed and landed. Without internet
       it uses the ground computer as the time source, which needs chrony with
       `allow 192.168.10.0/24` there (see
       [aircraft clock synchronization](ground-computer-installation.md#aircraft-clock-synchronization)).
-- [ ] `iii px4 inspect --host <pi> --profile opti_track` succeeds, including a
+- [ ] `iii px4 inspect --host <pi>` succeeds, including a
       `/fmu/out/vehicle_status_v1` sample in the stack domain.
 - [ ] On the Pi, `ros2 topic hz /fmu/in/vehicle_visual_odometry --window 50`
       reads about 50 Hz (the relay output rate).
@@ -230,12 +231,12 @@ volume) has the same symptoms and the same response.
 
 - [ ] Land, disarm, and disconnect the propulsion battery.
 - [ ] Copy the session's flights to the ground computer:
-      `iii --runtime-target opti_track --host <pi> flight-data pull --since <today>`
+      `iii --host <pi> flight-data pull --since <today>`
       (each flight's rosbag, III logs and PX4 log, into
       `flight-data/opti_track/`). Check `flight-data status` first: a PX4 log
       still downloading is pulled later. The Pi keeps 40 GB of flights.
 - [ ] Stop the runtime from the GUI or with
-      `III_SSH_HOST=<pi> iii --runtime-target opti_track system stop`, after
+      `iii system stop`, after
       exporting the logs and rosbags you need.
 - [ ] Export your rigid body if it changed, and leave Motive on its default
       configuration for the next user.

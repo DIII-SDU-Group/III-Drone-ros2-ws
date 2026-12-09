@@ -134,6 +134,8 @@ class IiiDevTests(unittest.TestCase):
             "III_DEV_QGC_CLI": str(self.qgc),
             "III_DEV_NATIVE_CLI": str(self.native_cli),
             "III_GC_INSTALL_ROOT": str(self.root / "installed-gc"),
+            # This computer stores no runtime host (iii host set): iii acts on SIM.
+            "III_STORED_HOST_FILE": str(self.root / "config/iii/host.json"),
         }
 
     def tearDown(self) -> None:
@@ -179,9 +181,9 @@ class IiiDevTests(unittest.TestCase):
         self.assertNotIn("api start|stop", result.stdout)
         self.assertNotIn("gui start|stop", result.stdout)
         self.assertNotIn("rosbag status|list", result.stdout)
-        self.assertIn("iii --runtime-target sim system", result.stdout)
-        self.assertIn("iii --runtime-target sim api", result.stdout)
-        self.assertIn("iii --runtime-target sim rosbag", result.stdout)
+        self.assertIn("iii system", result.stdout)
+        self.assertIn("iii api", result.stdout)
+        self.assertIn("iii rosbag", result.stdout)
         self.assertIn("iii_ground_control.sh", result.stdout)
         self.assertEqual(self.commands(), [])
 
@@ -228,9 +230,9 @@ class IiiDevTests(unittest.TestCase):
 
     def test_removed_top_level_commands_show_native_migration_guidance(self) -> None:
         cases = (
-            (("system", "status"), "iii --runtime-target sim system status"),
-            (("api", "status"), "iii --runtime-target sim api status"),
-            (("rosbag", "status"), "iii --runtime-target sim rosbag status"),
+            (("system", "status"), "iii system status"),
+            (("api", "status"), "iii api status"),
+            (("rosbag", "status"), "iii rosbag status"),
             (("gui", "status"), "installed GC launcher"),
         )
         for arguments, guidance in cases:
@@ -1611,32 +1613,32 @@ class IiiDevTests(unittest.TestCase):
         boot_plan_index = next(
             index
             for index, command in enumerate(joined)
-            if "--runtime-target sim system boot --dry-run --operation-id iii-dev-boot-" in command
+            if "system boot --dry-run --operation-id iii-dev-boot-" in command
         )
         boot_apply_index = next(
             index
             for index, command in enumerate(joined)
-            if "--runtime-target sim system boot --operation-id iii-dev-boot-" in command
+            if "system boot --operation-id iii-dev-boot-" in command
         )
         api_start_index = next(
             index
             for index, command in enumerate(joined)
-            if "--runtime-target sim api start --dry-run --operation-id iii-dev-api-start-" in command
+            if "api start --dry-run --operation-id iii-dev-api-start-" in command
         )
         system_start_plan_index = next(
             index
             for index, command in enumerate(joined)
-            if "--runtime-target sim system start --dry-run --operation-id iii-dev-start-" in command
+            if "system start --dry-run --operation-id iii-dev-start-" in command
         )
         system_start_apply_index = next(
             index
             for index, command in enumerate(joined)
-            if "--runtime-target sim system start --operation-id iii-dev-start-" in command
+            if "system start --operation-id iii-dev-start-" in command
         )
         api_start_apply_index = next(
             index
             for index, command in enumerate(joined)
-            if "--runtime-target sim api start --operation-id iii-dev-api-start-" in command
+            if "api start --operation-id iii-dev-api-start-" in command
         )
         api_health_index = next(index for index, command in enumerate(self.commands()) if command[0] == "exec" and "curl --fail --silent" in " ".join(command))
         api_apply_command = self.native_commands()[api_start_apply_index]
@@ -1687,8 +1689,8 @@ class IiiDevTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(["gc", "start"], self.commands())
         self.assertIn(
-            ["--runtime-target", "sim", "api", "start", "--dry-run"],
-            [command[1:6] for command in self.native_commands()],
+            ["api", "start", "--dry-run"],
+            [command[1:4] for command in self.native_commands()],
         )
 
     def test_stack_stop_retains_and_applies_shutdown_operation(self) -> None:
@@ -1696,12 +1698,12 @@ class IiiDevTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         native = [command[1:-1] for command in self.native_commands()]
         joined = [" ".join(command) for command in native]
-        shutdown = [command for command in joined if "--runtime-target sim system shutdown" in command]
+        shutdown = [command for command in joined if "system shutdown" in command]
         self.assertEqual(len(shutdown), 2)
         self.assertIn("--dry-run --operation-id iii-dev-shutdown-", shutdown[0])
         self.assertIn("--operation-id iii-dev-shutdown-", shutdown[1])
         self.assertIn("--confirm --non-interactive --output=json", shutdown[1])
-        api_stop = [command for command in joined if "--runtime-target sim api stop" in command]
+        api_stop = [command for command in joined if "api stop" in command]
         self.assertEqual(len(api_stop), 2)
         self.assertIn("--dry-run --operation-id iii-dev-api-stop-", api_stop[0])
         self.assertIn("--confirm --non-interactive --output=json", api_stop[1])
@@ -1709,12 +1711,21 @@ class IiiDevTests(unittest.TestCase):
         ordered = self.commands()
         self.assertLess(ordered.index(["gc", "stop"]), ordered.index(self.native_commands()[0]))
 
-    def test_stack_status_and_attach_use_explicit_sim_target(self) -> None:
+    def test_native_commands_refuse_while_a_runtime_host_is_stored(self) -> None:
+        host_file = Path(self.env["III_STORED_HOST_FILE"])
+        host_file.parent.mkdir(parents=True)
+        host_file.write_text('{"schema": "iii.stored-host/v1", "host": "iii.local"}\n', encoding="utf-8")
+        result = self.run_cli("stack", "status")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("iii host clear", result.stderr)
+        self.assertEqual(self.native_commands(), [])
+
+    def test_stack_status_and_attach_act_on_the_local_sim_runtime(self) -> None:
         status = self.run_cli("stack", "status")
         self.assertEqual(status.returncode, 0, status.stderr)
         routed = [command[1:-1] for command in self.native_commands()]
-        self.assertIn(["--runtime-target", "sim", "system", "status"], routed)
-        self.assertIn(["--runtime-target", "sim", "api", "status"], routed)
+        self.assertIn(["system", "status"], routed)
+        self.assertIn(["api", "status"], routed)
         self.assertIn(["gc", "status"], self.commands())
 
         self.log.unlink(missing_ok=True)
@@ -1722,7 +1733,7 @@ class IiiDevTests(unittest.TestCase):
         self.assertEqual(attached.returncode, 0, attached.stderr)
         self.assertEqual(
             [command[1:-1] for command in self.native_commands()],
-            [["--runtime-target", "sim", "system", "attach"]],
+            [["system", "attach"]],
         )
 
     def test_simulation_attach_is_attach_only(self) -> None:

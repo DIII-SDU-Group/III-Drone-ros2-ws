@@ -13,6 +13,16 @@ The server exposes operations for:
 - ROS topic listing, endpoint inspection, and timed/message-count capture artifacts.
 - Gazebo inspection helpers, GUI camera pose control, and PNG image snapshots.
 
+## Runtime and profile
+
+The server runs in the devcontainer and acts on that runtime: the CLI children
+it starts are the workspace CLI there (no native install, so no SSH route),
+and the Runtime API is `III_RUNTIME_API_URL`, else `127.0.0.1:8765`. No tool
+takes a runtime target or profile; the profile is the one the runtime reports
+on `/identity` (on a Pi, the one `iii host provision --profile` provisioned).
+The ground computer's stored host (`iii host set`) belongs to the native `iii`
+on the host and does not apply here.
+
 ## Gripper and disarm safety
 
 A perched aircraft hangs disarmed under a power line held only by the

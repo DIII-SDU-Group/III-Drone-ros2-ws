@@ -39,8 +39,8 @@ The magnetic charger gripper holds a perched aircraft on the power line while
 it hangs disarmed. The rules, where each is enforced and the aircraft's bench
 test are in [Charger/Gripper Safety](charger-gripper-safety.md). The CLI
 commands run on the runtime host beside the charger/gripper node; from this
-computer they are routed there like `iii system` (`--runtime-target`,
-`--host`).
+computer they are routed there like `iii system`: to `--host`, else the stored
+host (`iii host set`), with the profile provisioned on it.
 
 - Purpose: send the gripper CLOSE (arm), an OPEN through the node's in-flight
   gate, or, on the bench only, one OPEN past that gate.
@@ -52,20 +52,21 @@ computer they are routed there like `iii system` (`--runtime-target`,
   bench test conductor's decision alone; agents, the GUI, the MCP and the
   Runtime API cannot send it.
 
-Read-only preflight (the Payload page shows the same state):
+Read-only preflight (the Payload page shows the same state), on the Pi stored
+as this computer's host (`iii host set <pi>`; `--host <pi>` for one command):
 
 ```bash
-iii --runtime-target real --host iii.local system status
+iii system status
 ```
 
 ```bash
-iii --runtime-target real --host iii.local flight-data status
+iii flight-data status
 ```
 
 Commands:
 
 ```bash
-iii --runtime-target real --host iii.local payload gripper close
+iii payload gripper close
 ```
 
 Sends CLOSE, which the node always accepts: the magnetic gripper is armed and
@@ -73,7 +74,7 @@ latches when a conducting cable enters; the board keeps reporting OPEN until
 then (GUI: Armed (waiting for cable), then Closed (latched)).
 
 ```bash
-iii --runtime-target real --host iii.local payload gripper open
+iii payload gripper open
 ```
 
 Sends OPEN through the node's gate. The node refuses it (exit 20, `REFUSED`
@@ -82,7 +83,7 @@ aircraft armed and airborne with upward thrust. A board link that is down
 answers `ERROR` (exit 30). Nothing else is tried after a refusal.
 
 ```bash
-iii --runtime-target real --host iii.local payload gripper open --bench
+iii payload gripper open --bench
 ```
 
 The bench override sends exactly one OPEN to a gripper whose aircraft is
@@ -129,13 +130,13 @@ mission running (and not perched on a cable); flights without a takeoff are
 kept but marked "not flown".
 
 ```bash
-iii --runtime-target opti_track --host iii.local flight-data status
+iii flight-data status
 ```
 ```bash
-iii --runtime-target opti_track --host iii.local flight-data list
+iii flight-data list
 ```
 ```bash
-iii --runtime-target opti_track --host iii.local flight-data pull --latest
+iii flight-data pull --latest
 ```
 
 - `status`: the open flight, recording, PX4 link, PX4 logs (still on PX4,

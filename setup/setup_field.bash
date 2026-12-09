@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Operator-computer field profile. This sets convenient defaults only; every
-# deployment/runtime command may still select its target/profile explicitly.
+# Operator-computer field profile for the editable workspace CLI. The
+# installed iii does not need it: it acts on this computer's stored host
+# (iii host set) or --host, with the profile provisioned on that host.
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 WORKSPACE_DIR="$(dirname "$SCRIPT_DIR")"
@@ -17,8 +18,6 @@ export SIMULATION="false"
 export III_SYSTEM_PROFILE="real"
 export III_ENVIRONMENT_PROFILE="field"
 export III_RUNTIME_HOST_PROFILE="field"
-export III_DEFAULT_TARGET="real"
-export III_RUNTIME_TARGET="real"
 export III_SSH_HOST="${III_HIL_PI_ENDPOINT:-${III_HIL_PI_ADDRESS:-${III_SSH_HOST:-${III_RUNTIME_HOST:-${III_RUNTIME_API_HOST:-}}}}}"
 export III_SSH_USER="${III_SSH_USER:-iii}"
 

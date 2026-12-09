@@ -8,6 +8,8 @@ If the III-Drone MCP tools are not visible in Codex, search for them first with 
 
 For Claude Code, the project `.mcp.json` registers the same server as `iii_drone` through `scripts/workspace/iii_drone_mcp_bridge.sh`. The bridge discovers the devcontainer by its `devcontainer.local_folder` label; from a git worktree without its own devcontainer it falls back to the main checkout's devcontainer. Claude Code exposes the tools as `mcp__iii_drone__<tool>` (for example `mcp__iii_drone__simulation`); the map below uses the Codex-style names.
 
+The MCP tools act on the runtime of the devcontainer they run in (the CLI they call is the workspace CLI there, `III_RUNTIME_API_URL` else `127.0.0.1:8765` for the Runtime API) and take no target or profile argument: the profile is the one the runtime reports on `/identity`. The ground computer's stored host (`iii host set`, see [the runtime host and its profile](docs/ground-computer-installation.md#the-runtime-host-and-its-profile)) applies to the installed native `iii` on the host, never to the MCP; there is no `--runtime-target` anywhere.
+
 ## Preferred MCP Map
 
 Use these MCP tools instead of shelling into the container:

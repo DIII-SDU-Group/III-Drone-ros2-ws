@@ -43,7 +43,7 @@ The Raspberry Pi is provisioned as a normal editable development host.
    test:
 
    ```bash
-   iii px4 inspect --host <pi-host-or-ip> --profile hil
+   iii px4 inspect --host <pi-host-or-ip>
    ```
 
    A ready HIL host reports the Pi address `10.41.10.1/24`, a route to the PX4
@@ -92,7 +92,11 @@ ANSIBLE_CONFIG=deployment/ansible/ansible.cfg ansible-playbook -i <pi-host-or-ip
 ## Switching profiles
 
 `iii host provision --host <pi> --profile hil|opti_track|real` is how the Pi
-changes profile. It ends by restarting the system daemon and the Runtime API,
+changes profile, and the only place a profile is chosen: every other command
+reads the profile provisioned on the Pi. A successful run also stores `<pi>`
+as this computer's host (`iii host show`), so later commands need no `--host`
+([the runtime host and its profile](ground-computer-installation.md#the-runtime-host-and-its-profile)).
+It ends by restarting the system daemon and the Runtime API,
 so the new profile is live when it returns; no deployment is needed unless the
 code changed. The restarted daemon boots III in the new profile by itself
 (never the stack; [auto-boot](supervision-and-process-management.md#8-auto-boot))

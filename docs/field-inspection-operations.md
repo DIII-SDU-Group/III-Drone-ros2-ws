@@ -47,8 +47,8 @@ request as its internal Mission mode and never puts the executor in charge
 ([PX4#25707](https://github.com/PX4/PX4-Autopilot/issues/25707)).
 
 - **Select first.** The switch starts whatever mission is selected (GUI
-  Mission page, or `iii --runtime-target <profile> --host <pi> mission select
-  <catalog_id>`; the profile default otherwise).
+  Mission page, or `iii mission select <catalog_id>` on the stored host,
+  `iii host set`, or with `--host <pi>`; the profile default otherwise).
 - **Only while armed.** III Mission does not act while disarmed (PX4 shows
   the mode Mission, nothing happens), so the switch cannot start a mission
   that arms and takes off from the ground

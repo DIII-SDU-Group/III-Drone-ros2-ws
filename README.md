@@ -78,7 +78,7 @@ managed without entering the devcontainer terminal:
 python3 scripts/install_gc.py --profile dev
 ./iii-dev stack start
 ./iii-dev stack status
-iii --runtime-target sim system attach
+iii system attach
 ./iii-dev stack stop
 ```
 

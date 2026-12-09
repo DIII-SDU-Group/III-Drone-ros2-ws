@@ -310,8 +310,9 @@ section 5.1); only with III shut down are the files written directly.
 direction, and everything that only looks, has its own commands. They run on
 the ground computer (or on the runtime host itself) and read the runtime host
 through its Runtime API, routed like `iii flight-data`: `--host <pi>`, else the
-selected `--runtime-target`, else the local Runtime API. `--profile` defaults
-to the runtime target, else the profile the runtime host runs. Every command
+host stored with `iii host set`, else the local Runtime API. `--profile` (which
+of the host's living sets) defaults to the profile the runtime host runs, as
+provisioned on it. Every command
 takes `--json` and returns the usual result envelope.
 
 | Command | What it shows or does | Writes |

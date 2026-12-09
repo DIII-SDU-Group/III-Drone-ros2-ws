@@ -168,7 +168,7 @@ def _dry_run_logs(tmp_path, script_path=SCRIPT, **variables):
         "III_GC_LOG_RUN_DIR",
         "III_GC_ENV_FILE",
         "III_GC_WORKSPACE_ROOT",
-        "III_RUNTIME_TARGET",
+        "III_SYSTEM_PROFILE",
         "III_GC_EXPECTED_PROFILE",
         "III_GC_INSTALL_PROFILE",
     ):
@@ -186,10 +186,10 @@ def _dry_run_logs(tmp_path, script_path=SCRIPT, **variables):
     return next(line for line in result.stdout.splitlines() if line.startswith("Logs: "))
 
 
-def test_ground_logs_go_to_the_checkouts_flight_data_by_runtime_target(tmp_path):
+def test_ground_logs_go_to_the_checkouts_flight_data_by_runtime_profile(tmp_path):
     # From the source checkout, a dev workstation serving SIM.
     assert _dry_run_logs(tmp_path) == f"Logs: {ROOT}/flight-data/sim/logs/ground"
-    assert _dry_run_logs(tmp_path, III_RUNTIME_TARGET="hil") == f"Logs: {ROOT}/flight-data/hil/logs/ground"
+    assert _dry_run_logs(tmp_path, III_SYSTEM_PROFILE="hil") == f"Logs: {ROOT}/flight-data/hil/logs/ground"
     assert (
         _dry_run_logs(tmp_path, III_GC_INSTALL_PROFILE="opti_track")
         == f"Logs: {ROOT}/flight-data/opti_track/logs/ground"
@@ -213,7 +213,7 @@ def test_an_installed_launcher_logs_into_its_source_checkout_not_the_install_sna
         json.dumps({"checkout": {"checkout": str(checkout)}}), encoding="utf-8"
     )
     assert (
-        _dry_run_logs(tmp_path, script_path, III_RUNTIME_TARGET="real")
+        _dry_run_logs(tmp_path, script_path, III_SYSTEM_PROFILE="real")
         == f"Logs: {checkout}/flight-data/real/logs/ground"
     )
 

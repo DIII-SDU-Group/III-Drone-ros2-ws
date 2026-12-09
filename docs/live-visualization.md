@@ -77,7 +77,7 @@ Pi: stack domain (ROS_DOMAIN_ID, 42)     viz domain (III_VIZ_DOMAIN_ID, 43)     
   unchanged, and the laptop joins only the visualization domain. DDS sends
   data only to matched readers, so only the forwarded topics cross the Wi-Fi
   link to the laptop.
-- In SIM, `iii --runtime-target sim viz start <profile>` runs the same bridge
+- In SIM, `iii viz start <profile>` runs the same bridge
   in the devcontainer, from the SIM domain into 43.
 
 ## Live view before a flight
@@ -95,12 +95,14 @@ Prerequisites: the laptop is on the Pi's Wi-Fi, the system is booted on the
 Pi (`iii system boot`), the devcontainer runs on the laptop
 (`./iii-dev container up`), and you are logged in to the laptop's desktop
 session. RViz runs in the devcontainer. It is not a simulation and is allowed
-on the field laptop.
+on the field laptop. The commands act on the Pi stored as this computer's host
+(`iii host set <pi>`, or `--host <pi>` per command); `viz open` reads the
+profile provisioned on it for the ground layers.
 
 1. Preflight (read-only):
 
    ```bash
-   iii --runtime-target real --host iii.local viz status
+   iii viz status
    ```
 
    This prints `Visualization forwarding: off (domain 42 -> 43; profiles: flight, perception, powerline)`.
@@ -109,7 +111,7 @@ on the field laptop.
 2. Start forwarding on the Pi:
 
    ```bash
-   iii --runtime-target real --host iii.local viz start perception
+   iii viz start perception
    ```
 
    The command prints `Visualization forwarding: ON, profile perception
@@ -122,7 +124,7 @@ on the field laptop.
 3. Open RViz on the laptop:
 
    ```bash
-   iii --runtime-target real --host iii.local viz open perception
+   iii viz open perception
    ```
 
    This starts RViz detached in the devcontainer: visualization domain 43,
@@ -168,7 +170,7 @@ on the field laptop.
 4. **Before flight:** close RViz and stop forwarding.
 
    ```bash
-   iii --runtime-target real --host iii.local viz stop
+   iii viz stop
    ```
 
    `iii system status` on the Pi then prints `Visualization forwarding: off`.

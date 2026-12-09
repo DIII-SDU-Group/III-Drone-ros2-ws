@@ -7,7 +7,7 @@ or arming state.
 
 Use it only for HIL with the vehicle disarmed and no propulsion battery
 connected. The Pi must already be provisioned with its PX4 Ethernet interface
-at `10.41.10.1/24`, and `iii px4 inspect --host <pi> --profile hil` must show
+at `10.41.10.1/24`, and `iii px4 inspect --host <pi>` must show
 the PX4 peer at `10.41.10.2`.
 
 ## Preflight
@@ -15,7 +15,7 @@ the PX4 peer at `10.41.10.2`.
 From the Pi, inspect the link and its listeners without changing PX4:
 
 ```bash
-iii px4 inspect --host <pi> --profile hil
+iii px4 inspect --host <pi>
 ```
 
 The expected result includes the Pi address `10.41.10.1/24`, peer

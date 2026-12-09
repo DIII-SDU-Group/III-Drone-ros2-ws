@@ -22,7 +22,7 @@ test "$CLI_CONFIGURATION" = remote
 test "$SIMULATION" = false
 test "$III_SYSTEM_PROFILE" = real
 test "$III_ENVIRONMENT_PROFILE" = field
-test "$III_DEFAULT_TARGET" = real
+test -z "${III_DEFAULT_TARGET:-}${III_RUNTIME_TARGET:-}"
 test "$III_RUNTIME_API_URL" = http://iii.local:8765
 test -z "${GZ_IP:-}"
 test "$(command -v iii)" = "$PWD/tools/III-Drone-CLI/bin/iii"
@@ -97,7 +97,7 @@ set -eu
 source setup/setup_hil.bash
 test "$CLI_CONFIGURATION" = remote
 test "$III_SYSTEM_PROFILE" = hil
-test "$III_DEFAULT_TARGET" = hil
+test -z "${III_DEFAULT_TARGET:-}${III_RUNTIME_TARGET:-}"
 test "$III_HIL_PI_ENDPOINT" = iii.local
 test -z "$III_HIL_PI_ADDRESS"
 test "$III_RUNTIME_API_HOST" = iii.local

@@ -49,7 +49,7 @@ Useful views:
 ```bash
 ./iii-dev stack status
 ./iii-dev sim attach
-iii --runtime-target sim system attach
+iii system attach
 ~/.local/share/iii/gc/workspace/scripts/workspace/iii_ground_control.sh logs
 ```
 
@@ -95,35 +95,38 @@ launcher's PX4 parameter-reset policy. `sim start` is idempotent and does not
 attach to tmux. `sim attach` never creates a missing session.
 
 The native installed CLI checks this checkout's devcontainer identity and
-routes runtime commands into it. Select SIM explicitly from a native shell:
+routes runtime commands into it whenever no host is set: no `--host` and no
+stored host (`iii host show`; `iii host clear` removes one). See
+[the runtime host and its profile](ground-computer-installation.md#the-runtime-host-and-its-profile).
+From a native shell:
 
 ```bash
-iii --runtime-target sim system boot
-iii --runtime-target sim system start
-iii --runtime-target sim system status
-iii --runtime-target sim system logs mission_executor --follow
-iii --runtime-target sim system service restart micro_ros_agent
-iii --runtime-target sim system shutdown
+iii system boot
+iii system start
+iii system status
+iii system logs mission_executor --follow
+iii system service restart micro_ros_agent
+iii system shutdown
 ```
 
-Inside the devcontainer, source `setup/setup_dev.bash` and omit
-`--runtime-target`; `iii` then operates on the local SIM runtime. The
+Inside the devcontainer, source `setup/setup_dev.bash`; `iii` then operates
+on the local SIM runtime directly. The
 separately systemd-owned Runtime API has explicit native controls:
 
 ```bash
-iii --runtime-target sim api start
-iii --runtime-target sim api status
-iii --runtime-target sim api logs --follow
-iii --runtime-target sim api restart
-iii --runtime-target sim api stop
+iii api start
+iii api status
+iii api logs --follow
+iii api restart
+iii api stop
 ```
 
 Every flight is recorded by itself (see [Flight data](flight-data.md)); in
 SIM the flights land in the checkout's `flight-data/sim/`:
 
 ```bash
-iii --runtime-target sim flight-data status
-iii --runtime-target sim flight-data list
+iii flight-data status
+iii flight-data list
 ```
 
 The installed web UI remains host-side:

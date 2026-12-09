@@ -154,7 +154,8 @@ Notes:
 `--dry-run` names the change without writing it. `iii gc start`, `iii gc
 restart` and `iii gc status` compare the pins with the aircraft's live
 `/identity`, read once with a 2 s timeout from the Runtime API at
-`III_SSH_HOST` (default `iii.local`) and `III_RUNTIME_API_PORT` (default 8765).
+this computer's stored host (`iii host set`, default `iii.local`) and
+`III_RUNTIME_API_PORT` (default 8765).
 A mismatch ends the command with `OK WITH WARNINGS` and the exact fix, instead
 of failing only later in the browser:
 
@@ -173,31 +174,70 @@ On a `dev` workstation, `./iii-dev sim start` launches the devcontainer SIM
 and rendered workstation applications; `./iii-dev hil start` coordinates the
 Pi HIL runtime and workstation SITL. Add `--headless` to either command to
 skip desktop windows. The runtime itself stays in the devcontainer for SIM
-and on the Pi for HIL. For a native runtime command, select the target:
+and on the Pi for HIL.
+
+### The runtime host and its profile
+
+Every `iii` command that acts on a runtime host takes that host from, in order:
+
+1. `--host <host>` on the command line, for that one command;
+2. the host this computer stores, set with `iii host set <host>`;
+3. nothing: runtime commands (`system`, `mission`, `config`, `flight-data`,
+   `viz`, `payload`, `overview`, `api`) then act on the local runtime, the
+   SIM devcontainer labeled for this checkout, and commands that need a Pi
+   (`deploy`, `px4`, `opti-track`, `host inspect|provision|clock sync`)
+   refuse and say that no host is set.
 
 ```bash
-iii --runtime-target sim system status
-iii --runtime-target hil system status
-iii --runtime-target hil --host alternate.local system status
+iii host set 10.42.0.15     # store the aircraft's host
+iii host show               # the stored host, who set it and when
+iii system status           # acts on 10.42.0.15
+iii --host iii-wired.local system status   # another host, for this command only
+iii host clear              # back to the local SIM devcontainer
 ```
 
-The native `iii` selects only the devcontainer labeled for this checkout or
-the explicitly configured SSH host. It checks that runtime host's CLI source
-identity against the installed checkout before execution; a missing or
-mismatched target is rejected. A `deploy` install permits `real` and
-`opti_track` targets, for example:
+The host is stored in `$XDG_CONFIG_HOME/iii/host.json` (by default
+`~/.config/iii/host.json`). It changes only through `iii host set`,
+`iii host clear` and a successful `iii host provision`, which stores the host
+it provisioned. Shell variables such as `III_SSH_HOST` or a sourced
+`setup/setup_field.bash` or `setup/setup_hil.bash` no longer select it.
 
-```bash
-III_SSH_HOST=iii.local iii --runtime-target real system status
-III_SSH_HOST=iii.local iii --runtime-target opti_track system status
-```
+The profile (`sim`, `hil`, `real`, `opti_track`) is never chosen per command:
+it is chosen once, with `iii host provision --profile <profile>`, and every
+other command reads the profile provisioned on the host as the truth. A routed
+command reads `III_SYSTEM_PROFILE` from the Pi's `/etc/iii/runtime.env` in the
+same SSH call that checks the Pi's CLI checkout, and sources that profile's
+setup there (`setup_hil.bash`, `setup_real.bash` or `setup_opti_track.bash`);
+the devcontainer is always `sim`. `iii host clock sync` and `iii flight-data`
+read it from the Pi's Runtime API, `iii px4 inspect` from `runtime.env`,
+`iii config` from the host's configuration server, else its Runtime API, and
+`iii viz open` over SSH for the ground layers. A Pi with no provisioned profile
+is refused with the provisioning command to run. The `--profile` options that
+remain select data, not the runtime: which living parameter set `iii config`
+reads or writes, and which PX4 baseline file `iii px4 param-baseline` applies
+(it is checked against the provisioned profile when it goes through the Pi).
 
-If you source `setup/setup_field.bash`, its `real` target is a shell default;
-an explicit `--runtime-target opti_track` selects OptiTrack for that command.
+HIL keeps its split: the Pi provisioned as `hil` is the runtime host (store it
+with `iii host set` or let `iii host provision --profile hil` store it), and
+`./iii-dev hil start` runs PX4 SITL and Gazebo on the workstation. On a
+workstation that stores a host, `./iii-dev stack|sim` commands that call the
+native CLI refuse until `iii host clear`, so that SIM work never reaches the Pi.
+
+The native `iii` checks the runtime host's CLI source identity against the
+installed checkout before execution; a mismatch is refused (deploy the checkout
+to the Pi with `iii deploy dev`). A `dev` install controls `sim` and `hil`
+runtimes, a `deploy` install `real` and `opti_track` ones; a host provisioned
+with another profile is refused, and a `deploy` install with no host set
+refuses runtime commands, because it has no SIM devcontainer to act on.
+
+Every refusal or failure of a command that used a host says which host it was
+and where it came from (`--host` or the stored host, with its file), or that no
+host is set; a routed command's summary names the profile as provisioned on the
+host, for example `iii@10.42.0.15 (real as provisioned there; stored host)`.
 
 In the OptiTrack lab the ground computer joins the lab Wi-Fi `OptiTrack_5G`,
 where the provisioned Pi is also a Wi-Fi client; select the Pi as `iii.local`
-or by its `192.168.10.x` address with `III_SSH_HOST` or `--host`. For the GUI,
+or by its `192.168.10.x` address with `iii host set` or `--host`. For the GUI,
 set `III_GC_EXPECTED_PROFILE=opti_track` with the aircraft's runtime and system
 identity in `~/.config/iii-ground-control.env`. QGroundControl reaches the
 flight controller over the telemetry radio connected to the ground computer,
@@ -211,7 +251,7 @@ point was seen dropping multicast toward the ground computer while the Pi was
 reachable. Every command that reaches the Pi by a `.local` name over SSH,
 rsync, Ansible or its Runtime API (`iii deploy dev|status|missions`,
 `iii host inspect|provision|clock sync`, `iii px4 inspect|param-baseline`,
-`iii opti-track calibrate` and routed `--runtime-target` commands) therefore
+`iii opti-track calibrate` and the routed runtime commands) therefore
 remembers the IPv4 address the name resolves to. When the name does not
 resolve, the command retries once after a short pause and then uses the
 remembered address, printing one line:
@@ -252,7 +292,7 @@ gateway provides NAT). When an aircraft appears with an unsettled clock, the
 installed GUI runs, once per appearance:
 
 ```bash
-iii host clock sync --profile <real|opti_track> --host iii.local \
+iii host clock sync --host iii.local \
   --confirm --non-interactive --json
 ```
 

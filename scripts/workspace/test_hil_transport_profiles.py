@@ -165,7 +165,8 @@ class HilTransportProfilesTests(unittest.TestCase):
                 self.assertEqual(values["ROS_DOMAIN_ID"], "57")
                 self.assertEqual(values["CLI_CONFIGURATION"], "dev")
                 self.assertEqual(values["III_SYSTEM_PROFILE"], profile)
-                self.assertEqual(values["III_RUNTIME_TARGET"], profile)
+                # The profile is never a shell-selected runtime target.
+                self.assertNotIn("III_RUNTIME_TARGET", values)
                 self.assertEqual(values["SIMULATION"], "false")
                 # Listener settings are not client endpoints, and the runtime
                 # never uses Cyclone DDS.
