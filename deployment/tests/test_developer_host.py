@@ -81,16 +81,22 @@ def test_package_and_time_setup_use_ordinary_host_defaults() -> None:
     assert "makestep" not in time
 
 
-def test_usb_ethernet_is_owned_once_by_first_boot_networking() -> None:
+def test_usb_ethernet_is_owned_once_by_the_workstation_link() -> None:
     first_boot = _read("tools/III-Drone-CLI/iii/host.py")
+    workstation = _read(
+        "deployment/ansible/roles/network_baseline/templates/70-iii-workstation.yaml.j2"
+    )
     px4_network = _read(
         "deployment/ansible/roles/network_baseline/templates/80-iii-px4.yaml.j2"
     )
 
+    # The first boot and provisioning use one netplan ID, so provisioning's
+    # file replaces cloud-init's; neither leases a second address by DHCP.
     assert "workstation-usb-ethernet" in first_boot
-    assert "driver: ax88179_178a" in first_boot
-    assert "addresses: [10.42.0.15/24]" in first_boot
-    assert "dhcp4: true" in first_boot
+    assert "workstation-usb-ethernet" in workstation
+    assert "dhcp4: false" in first_boot
+    assert "dhcp4: true" not in first_boot
+    assert "dhcp4: false" in workstation
     assert "workstation-ethernet" not in px4_network
 
 

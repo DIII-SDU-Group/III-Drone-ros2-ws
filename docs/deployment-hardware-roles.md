@@ -10,10 +10,13 @@ confirms the Pi-side address and route plus the DDS and MAVLink listeners of
 the profile provisioned on the Pi: UDP `8889`/`14542` for HIL and
 `8888`/`14540` for real and OptiTrack. This inspection is read-only.
 
-The Pi USB Ethernet adapter is dual-mode: it retains `10.42.0.15/24` for a
-direct workstation link and is a DHCP client when attached to a router or a
-computer providing DHCP. A workstation configured only as a DHCP client does
-not provide an address; use `10.42.0.1/24` locally in that direct-link case.
+The Pi's USB Ethernet adapter has exactly one address, static
+`10.42.0.15/24`, for the direct workstation link, and no DHCP client. The
+workstation's end is `10.42.0.1/24` (NetworkManager "Shared to other
+computers", or set by hand), which is also the Pi's default route behind
+Wi-Fi and its DNS server. On that cable the Pi publishes the mDNS name
+`iii-wired.local`; `iii.local` answers on every interface. See
+[Workstation link and `iii-wired.local`](host-provisioning.md#workstation-link-and-iii-wiredlocal).
 
 The PX4's Ethernet transport belongs to the profile's PX4 parameter baseline;
 apply it with `iii px4 param-baseline --profile <profile>`
@@ -49,11 +52,12 @@ optional (`--wifi-ssid` sets it, `--remove-wifi` removes it). Add
 A changed Wi-Fi client normally takes effect during provisioning (`netplan
 apply`). When the provisioning SSH session arrived on `wlan0`, or its interface
 cannot be determined, the switch is deferred instead: the play finishes, then a
-transient systemd timer (`iii-wifi-switch-<epoch>`) runs `netplan apply` about
+transient systemd timer (`iii-network-switch-<epoch>`) runs `netplan apply` about
 15 s later, so the switch outlives the session. `netplan apply` applies every
 file at once, so a PX4 Ethernet change in the same run waits with it. A marker
-(`/run/iii-netplan-pending`) makes the next run apply a switch that a failed run
-deferred but never scheduled.
+(`/run/iii-netplan-pending`) makes the next run defer again a switch that a
+failed run deferred but never scheduled. A change to the workstation USB
+Ethernet link is always deferred the same way.
 
 ## OptiTrack lab data flow
 

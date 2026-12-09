@@ -230,6 +230,11 @@ then checks the key recorded for that address). `iii flight-data` uses the
 same fallback for its SSH, rsync and Runtime API calls. The record is
 described in [Local Operation Records](local-record-registry.md).
 
+On the workstation USB Ethernet cable the Pi also publishes `iii-wired.local`
+(that link only, its one address `10.42.0.15`); `--host iii-wired.local` makes
+a command take the cable. See
+[Workstation link and `iii-wired.local`](host-provisioning.md#workstation-link-and-iii-wiredlocal).
+
 When logged into the devcontainer or Pi, source its local `setup/` runtime
 profile and run `iii` directly; there is no SSH hop from the runtime host to
 itself. `iii-dev` remains the workstation helper for SIM/HIL orchestration,

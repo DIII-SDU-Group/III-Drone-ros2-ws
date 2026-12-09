@@ -1,7 +1,14 @@
 ---
-# Present while a Wi-Fi switch is deferred until after the provisioning session
+# Present while a network switch is deferred until after the provisioning session
 # (tasks/main.yml); the scheduled `netplan apply` removes it. In /run, so a
 # reboot clears it.
 iii_netplan_pending_marker: /run/iii-netplan-pending
 # Seconds after the end of the play at which the deferred switch runs.
 iii_netplan_deferred_delay_seconds: 15
+# The iii-wired.local publisher (files/iii-wired-mdns.py) and its unit.
+iii_wired_mdns_program: /usr/local/libexec/iii/iii-wired-mdns
+iii_wired_mdns_unit: iii-wired-mdns.service
+# First-boot netplan file written by cloud-init; provisioning replaces it with
+# 70-iii-workstation.yaml and keeps the old file here (root-only).
+iii_cloud_init_netplan: /etc/netplan/50-cloud-init.yaml
+iii_retired_netplan_directory: /etc/iii/netplan-retired

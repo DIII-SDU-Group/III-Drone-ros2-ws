@@ -4,7 +4,7 @@
   become: true
   gather_facts: true
   # Only the facts the roles read: the distribution release (apt source), the
-  # date (deferred Wi-Fi switch unit name) and the virtualization type.
+  # date (deferred network switch unit name) and the virtualization type.
   gather_subset: ['!all', 'min', 'virtual']
   vars_files:
     - ../vars/raspberry-pi-5-noble-arm64.yml
@@ -32,9 +32,10 @@
     - role: host_health
       tags: [health]
   post_tasks:
-    # A Wi-Fi switch deferred by network_baseline (provisioning arrived over the
-    # Wi-Fi it changes) runs last, after the restarts and host health, from a
-    # transient systemd timer that outlives this SSH session.
+    # A network switch deferred by network_baseline (a Wi-Fi change while
+    # provisioning arrived over that Wi-Fi, or a workstation USB Ethernet link
+    # change) runs last, after the restarts and host health, from a transient
+    # systemd timer that outlives this SSH session.
     - name: Switch the network after this provisioning session
       tags: [always]
       when:
@@ -45,8 +46,8 @@
           ansible.builtin.command:
             argv:
               - /usr/bin/systemd-run
-              - "--unit=iii-wifi-switch-{{ ansible_facts['date_time']['epoch'] }}"
-              - --description=III deferred Wi-Fi switch after provisioning
+              - "--unit=iii-network-switch-{{ ansible_facts['date_time']['epoch'] }}"
+              - --description=III deferred network switch after provisioning
               - --collect
               - "--on-active={{ iii_netplan_deferred_delay_seconds }}s"
               - --timer-property=AccuracySec=1s
@@ -56,6 +57,10 @@
           changed_when: true
 
         # `iii host provision` reads this marker line.
-        - name: Report the deferred Wi-Fi switch
+        - name: Report the deferred network switch
           ansible.builtin.debug:
-            msg: "III_WIFI_SWITCH_DEFERRED delay_seconds={{ iii_netplan_deferred_delay_seconds }}"
+            msg: >-
+              III_NETWORK_SWITCH_DEFERRED
+              delay_seconds={{ iii_netplan_deferred_delay_seconds }}
+              wifi={{ iii_netplan_deferred_wifi | default(false) | bool | lower }}
+              workstation={{ iii_netplan_deferred_workstation | default(false) | bool | lower }}

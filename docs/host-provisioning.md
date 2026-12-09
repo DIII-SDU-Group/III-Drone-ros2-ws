@@ -5,16 +5,17 @@ The Raspberry Pi is provisioned as a normal editable development host.
 1. Flash the prepared Ubuntu Raspberry Pi image once with
    `iii host image write --image <ubuntu-raspi-image> --device <sd-card>`.
    Its default first-boot seed creates the normal `iii` account, installs this
-   computer's SSH key, grants passwordless sudo, and assigns `10.42.0.15` as a
-   workstation-link fallback. The USB Ethernet adapter also accepts DHCP, so a
-   router or DHCP-serving workstation can assign its normal LAN address.
+   computer's SSH key, grants passwordless sudo, and gives the Pi's USB
+   Ethernet adapter its one address, `10.42.0.15/24`, for the direct
+   workstation link (see [Workstation link and `iii-wired.local`](#workstation-link-and-iii-wiredlocal)).
 2. Connect with `iii@iii.local` when name resolution is available. The `iii`
    commands remember the address `iii.local` last resolved to and use it, with
    a note, when mDNS does not answer (see
    [When `iii.local` does not resolve](ground-computer-installation.md#when-iiilocal-does-not-resolve)).
-   The static `iii@10.42.0.15` link remains a recovery option; a DHCP lease
-   also works on a routed LAN. A directly connected workstation must either
-   provide DHCP or assign itself `10.42.0.1/24`.
+   On the workstation cable the Pi is also `iii-wired.local`, and
+   `iii@10.42.0.15` always works there. The ground computer's end of the cable
+   is `10.42.0.1/24`: NetworkManager's "Shared to other computers", or that
+   address set by hand.
 3. From this workspace, run:
 
    ```bash
@@ -133,6 +134,92 @@ when `apt` on the Pi reports a stale or broken source; a first provision of a
 freshly flashed Pi does all of this without the option. The run summary names
 the slowest tasks.
 
+## Workstation link and `iii-wired.local`
+
+The ground computer reaches the Pi by Ethernet through a USB Ethernet adapter
+on the Pi (an ASIX AX88179, `enx806d97376322`). The ground computer shares its
+connection on that cable (NetworkManager "Shared to other computers",
+`10.42.0.1/24`).
+
+**One address.** Provisioning gives the adapter exactly one IPv4 address,
+static `10.42.0.15/24`, and no DHCP client, in its own root-only netplan file
+`/etc/netplan/70-iii-workstation.yaml` (variables `iii_workstation_*` in
+`deployment/ansible/vars/raspberry-pi-5-noble-arm64.yml`):
+
+- It matches any USB Ethernet adapter by name (`enx*`: Ubuntu names every USB
+  Ethernet adapter `enx<MAC>`), not one MAC address or driver, so a
+  replacement adapter works unchanged. Do not plug in two at once.
+- The ground computer's shared connection stays the Pi's default route
+  (metric 100, behind Wi-Fi's 50) and DNS server, so the Pi keeps reaching the
+  internet through the ground computer without a DHCP lease.
+- The address is static because the documentation, recovery commands and HIL
+  configuration use `10.42.0.15`. It also works when the ground computer sets
+  `10.42.0.1/24` by hand and serves no DHCP, and switching to it keeps the
+  address a session to `10.42.0.15` already uses. The Pi no longer takes a DHCP
+  address on that adapter, so on a router's LAN use Wi-Fi.
+
+Images seeded before 2026-12-09 configured this link in cloud-init's
+`/etc/netplan/50-cloud-init.yaml` as static `10.42.0.15` **and** DHCP. The
+shared connection then leased the Pi a second address (`10.42.0.51`), and
+`iii.local` could resolve to either one. Provisioning takes the link over from
+cloud-init: it installs `70-iii-workstation.yaml` under the same netplan ID
+(`workstation-usb-ethernet`), turns cloud-init's network configuration off
+(`/etc/cloud/cloud.cfg.d/99-iii-disable-network-config.cfg`), and moves
+`50-cloud-init.yaml` to `/etc/iii/netplan-retired/` (root-only). Newly written
+images (`iii host image write`) seed the same single address.
+
+**Applied after the session.** Provisioning runs over Ethernet (see the
+[vehicle gate](#vehicle-gate)), which is this link, and the session may use
+the DHCP address the change removes. A change to this link is therefore always
+deferred, like a Wi-Fi switch over Wi-Fi: every task runs first (the PX4
+link, the daemon and Runtime API restarts, host health), then a transient
+systemd timer (`iii-network-switch-<epoch>`) runs `netplan apply` about 15 s
+after the run. The summary says so (`III_DEVELOPER_HOST_NETWORK_SWITCH_DEFERRED`).
+`10.42.0.15` stays on the adapter throughout. The DHCP address and its route
+are dropped. A run that leaves nothing to change applies nothing.
+
+**`iii-wired.local`.** On that cable the Pi also answers to `iii-wired.local`
+with the link's address. `iii.local` stays Avahi's host name on every
+interface (Ethernet and Wi-Fi). `iii-wired-mdns.service` publishes the name
+through Avahi's D-Bus API (`/usr/local/libexec/iii/iii-wired-mdns`):
+
+- one A record, scoped to the adapter's interface, so a computer on Wi-Fi
+  never resolves it to an address it cannot reach. There is no reverse record,
+  since `10.42.0.15` maps back to `iii.local`. `avahi-publish -a` cannot scope
+  a record to an interface, so it is not used.
+- It follows the link through netlink events: the record is published while
+  the adapter is up with carrier and has an address, updated when the address
+  changes, and withdrawn (an mDNS goodbye) when the cable is pulled or the
+  adapter is removed.
+- It runs after `avahi-daemon.service` and is stopped and restarted with it.
+  It restarts on failure (`Restart=always`), runs as a dynamic unprivileged
+  user, and is enabled at boot.
+
+Use it to make a command take the cable while the Pi is also on Wi-Fi, for
+example `iii host inspect --host iii-wired.local`. The `iii` commands resolve
+and remember it like `iii.local`. SSH keeps host keys per name, so the first
+SSH to `iii-wired.local` asks to confirm the Pi's key (the same key as
+`iii.local`).
+
+**Ground computer.** Resolving `.local` names needs Avahi and nss-mdns
+(`avahi-daemon` and `libnss-mdns`, Ubuntu's default). `/etc/nsswitch.conf`
+must list `mdns4_minimal [NOTFOUND=return]` before `dns` on its `hosts:` line.
+mDNS (UDP 5353) must be allowed on the shared interface. Avahi queries every
+interface, including the shared cable, so nothing is configured per interface.
+Check from the ground computer:
+
+```bash
+getent ahostsv4 iii-wired.local    # 10.42.0.15
+ping -c 3 iii-wired.local
+```
+
+**Check after provisioning.** About 15 s after the run:
+
+```bash
+iii host inspect --host iii-wired.local   # the enx* line lists only 10.42.0.15/24
+ssh iii@10.42.0.15 'ip -4 addr show; systemctl is-active iii-wired-mdns.service'
+```
+
 ## Wi-Fi client per profile
 
 `real` and `opti_track` require a Wi-Fi client, and each keeps its own on the
@@ -166,9 +253,11 @@ in its summary and a note: connect this computer to the new network and find the
 Pi at `iii.local` or in that network's client list; the remembered fallback
 address belongs to the old network. On a Pi already on `real` or
 `opti_track` such a run over Wi-Fi needs `--force` (see the
-[vehicle gate](#vehicle-gate)). Over the workstation USB-Ethernet link the
-switch happens during the run, as before. If a run fails after it deferred a
-switch, the next run applies it (or defers it again). Each run uses its own SSH
+[vehicle gate](#vehicle-gate)). Over the workstation USB Ethernet link a
+Wi-Fi switch happens during the run, as before. A change to the workstation
+link itself is always deferred (see
+[Workstation link and `iii-wired.local`](#workstation-link-and-iii-wiredlocal)).
+If a run fails after it deferred a switch, the next run defers it again. Each run uses its own SSH
 connection sockets, so a connection left from an earlier or interrupted run to
 the old network is never reused.
 
