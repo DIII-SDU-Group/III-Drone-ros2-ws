@@ -132,19 +132,40 @@ left while no node runs is reconciled from the persisted values (nothing live
 is left to set back).
 
 Pending boot-only values survive the stack's stop and the server's restart
-(the journal holds them). The server confirms them from a fresh readback of
-the whole graph with the **parameter cold restart**
-(`runtime.parameter_cold_restart`, "Apply pending constants" on the GUI's
-Runtime page): a cold full restart of III (the daemon's `restart --cold`
-without `--select-nodes`: shutdown and boot, the open flight continues, then
-a whole start), so every process reads the active set, followed by the
-confirmation. The configuration server restarts with that boot like every
-boot-level entity; its journal session and revision continue. The stack runs
-afterwards, also when it was stopped. It is gated like every constant write:
-the aircraft disarmed and landed, no mission or custom operation. A stack
-start (`iii system start`, the GUI's Start, `runtime.start` and
-`runtime.system_start` alike) never confirms pending values: the nodes keep
-their processes, so the values stay pending until the cold restart of III.
+within a boot (the journal holds them); a stack start (`iii system start`, the
+GUI's Start, `runtime.start` and `runtime.system_start` alike) never confirms
+them, since the nodes keep their processes.
+
+**Every boot puts them in force.** The system daemon gives each III boot an
+identity (`III_SYSTEM_BOOT_ID`, set on every service it starts at that boot;
+an automatic restart of a service within the boot keeps it), and the server's
+tuning store remembers the last boot it started in (`boots/<target>--<profile>.json`
+under the tuning root). At the server's first start in a new boot, before it
+publishes anything, every pending value is recorded as in force (a
+`boot-confirmed` journal record, request `system-boot`) with the value the
+active set holds: every node process of that boot is launched from that set.
+So after `iii system shutdown` and `boot`, an auto-boot, a cold full restart
+or the parameter cold restart, nothing is pending, and the flight record's
+`parameters_pending_at_boot` does not fire. Nodes start after the server (at
+the stack's start): as each appears, reconciliation compares what it holds,
+and a boot-only value a running node really holds otherwise than the server's
+(a process that did not restart, or a respawned process that reads its boot's
+earlier file) is reported as pending (`get_pending_boot_parameters`, the
+session status and the flight-record feed), with an error in the server's log,
+until that node holds the active value. A server started by hand (no boot
+identity) confirms nothing at its start.
+
+The **parameter cold restart** (`runtime.parameter_cold_restart`, "Apply
+pending constants" on the GUI's Runtime page) is a cold full restart of III
+(the daemon's `restart --cold` without `--select-nodes`: shutdown and boot, the
+open flight continues, then a whole start): every process reads the active
+set, the restarted server records the values as in force at its start, and
+the Runtime API then asks it to confirm from a fresh readback of the whole
+graph that no running node holds another value. The configuration server
+restarts with that boot like every boot-level entity; its journal session and
+revision continue. The stack runs afterwards, also when it was stopped. It is
+gated like every constant write: the aircraft disarmed and landed, no mission
+or custom operation.
 
 ### 5.2 Clients and the managed-node allowlist
 

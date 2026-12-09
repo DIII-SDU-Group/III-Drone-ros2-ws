@@ -168,7 +168,7 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `processes_running` | `reason`, `processes` (`name`, `pid`): every process III runs as the flight opens |
 | `process_started` | `node`, `pid`: an entity's process started (its first start; a respawn is `node_started`) |
 | `parameters_recorded` | `parameter_set`, `revision`, `values`, `pending_boot` |
-| `parameters_pending_at_boot` | `names`, `detail`: III booted with boot-only values pending a restart |
+| `parameters_pending_at_boot` | `names`, `detail`: the server started in this flight with boot-only values pending a restart (a restart of the server within a boot, or a running node that holds another value; a new boot puts the pending values in force, [Configuration system](configuration-system.md) section 5.1) |
 | `parameter_updated` | `source` (`gui`, `cli`, `mcp`, `sync`, `calibration`, `snapshot_load`, `ros_service`, `system`), `kind`, `revision`, `wal_sequence`, `changes` (`name`, `old`, `new`, `result`), (`more_changes`, `reason`) |
 | `parameter_set_changed` | `parameter_set`, `previous`, `revision` |
 | `operator_command`, `operator_command_result` | `command`, `request_id`, `source`, `client`, `accepted`, (`reason`); `status`, (`message`) |
