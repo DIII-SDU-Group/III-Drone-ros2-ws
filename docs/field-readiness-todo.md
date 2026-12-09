@@ -536,14 +536,11 @@ template. Sign the stages in order and do not skip one:
   by design. The OptiTrack network is shared with other groups.
 - **Sim radar.** It does not model line-of-sight occlusion (`mmwave-conductor-sensor-plan.md`).
 - **GitHub issues:**
-  - `DIII-SDU-Group/III-Drone-ros2-ws#45`: the launch smoke test expects
-    3 static TFs, but there are now 4–5. A red test.
+  - `DIII-SDU-Group/III-Drone-ros2-ws#45`: the launch smoke test
+    (`tests/integration/test_launch_stack_smoke.py`) passes again (three
+    named-argument static TFs; 2026-12-09); close the issue.
   - `#15`–`#27` (`needs-triage`, May 2026): mostly delivered by later work.
     Triage and close them.
-- **Legacy launch file.** `src/III-Drone-Core/launch/iii_drone.launch.py`
-  includes a missing `sensors.launch.py` and comments out `control`.
-  Supervision does not use it (`findings-risks-and-clarifications.md`). Remove
-  it, or mark it legacy.
 - **MCP tooling:**
   - no generic `service.call` tool;
   - the `logs`/`inspect` pane-capture naming;

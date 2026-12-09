@@ -141,9 +141,10 @@ a whole start), so every process reads the active set, followed by the
 confirmation. The configuration server restarts with that boot like every
 boot-level entity; its journal session and revision continue. The stack runs
 afterwards, also when it was stopped. It is gated like every constant write:
-the aircraft disarmed and landed, no mission or custom operation. A whole
-start through the Runtime API (`runtime.start`) also tries to confirm pending
-values; it succeeds only when III has booted since they were written.
+the aircraft disarmed and landed, no mission or custom operation. A stack
+start (`iii system start`, the GUI's Start, `runtime.start` and
+`runtime.system_start` alike) never confirms pending values: the nodes keep
+their processes, so the values stay pending until the cold restart of III.
 
 ### 5.2 Clients and the managed-node allowlist
 

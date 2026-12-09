@@ -6,27 +6,21 @@ from conftest import WORKSPACE_ROOT
 from helpers import load_module_from_path
 
 
-def test_core_and_simulation_launch_descriptions_share_same_config_tree(
+def test_system_and_simulation_launch_descriptions_share_same_config_tree(
     tmp_path, monkeypatch
 ):
     monkeypatch.setenv("CONFIG_BASE_DIR", str(tmp_path))
     monkeypatch.setenv("III_OPERATIONS_ROOT", str(tmp_path / "operations"))
     monkeypatch.setenv("SIMULATION", "true")
 
-    core_module = load_module_from_path(
-        WORKSPACE_ROOT / "src/III-Drone-Core/launch/iii_drone.launch.py"
-    )
+    # The supervised system graph is the one launch path of the stack.
+    from iii_drone_supervision.system_spec import build_system_launch_description
+
     simulation_module = load_module_from_path(
         WORKSPACE_ROOT / "src/III-Drone-Simulation/launch/tf_sim.launch.py"
     )
 
-    monkeypatch.setattr(
-        core_module.os,
-        "popen",
-        lambda _cmd: type("Reader", (), {"read": staticmethod(lambda: "")})(),
-    )
-
-    core_description = core_module.generate_launch_description()
+    core_description = build_system_launch_description("sim")
     simulation_description = simulation_module.generate_launch_description()
 
     assert isinstance(core_description, LaunchDescription)

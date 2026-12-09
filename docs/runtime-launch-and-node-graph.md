@@ -52,7 +52,15 @@ Direct launch without the daemon remains available:
 ros2 launch iii_drone_supervision system.launch.py profile:=sim
 ```
 
-That path launches the same canonical launch graph but does not provide daemon-managed services, service readiness gates, socket control, or tmux automation.
+That path launches the same canonical launch graph (the entities only) but,
+by design, none of the daemon-managed processes: no boot-level entity (the
+configuration server, the DDS agent, the arming authority), no stack service,
+no service readiness gates, socket control, lifecycle orchestration or tmux
+automation. Without the configuration server the nodes keep the values of their
+parameter file and nothing can be applied; without the arming authority PX4 arms
+on its own checks. It is a development aid, not a way to run III: `iii system
+boot` is. The system specification is the only launch description of the
+stack; the former `iii_drone_core` `iii_drone.launch.py` is removed.
 
 For real inspection operation, use the staged startup, manual overview capture,
 mission, takeover, and shutdown sequence in the authoritative
