@@ -30,7 +30,7 @@ At runtime the plugin should:
 
 ## Why This Replaces The Current Sim Path
 
-The current simulated mmwave path in `src/III-Drone-Simulation/src/depth_cam_to_mmwave.cpp` is a depth-camera proxy:
+The former simulated mmwave path, `depth_cam_to_mmwave` (removed 2026-12-09 after the plugin replaced it), was a depth-camera proxy:
 - it clusters a dense depth point cloud
 - collapses each cluster to a centroid
 - adds ad hoc XYZ noise
