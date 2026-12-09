@@ -97,7 +97,7 @@ startup needed a review (2026-12-09: 63 retired parameters, failing
 
 - **Tests** never use the live roots. The test conftest of every III package
   that can reach the configuration (Configuration, Supervision, Runtime, GC,
-  Core, CLI, `scripts/workspace`) gives each test empty roots of its own
+  Core, Simulation, CLI, `scripts/workspace`) gives each test empty roots of its own
   (`CONFIG_BASE_DIR`, `III_OPERATIONS_ROOT`, `III_TUNING_STATE_ROOT`) and
   fails a test that still writes into the main workspace's `.config` or
   `.iii`, `~/.config/iii_drone` or `~/.local/state/iii` (a Python audit hook
@@ -111,6 +111,28 @@ startup needed a review (2026-12-09: 63 retired parameters, failing
   that worktree (`refuse_main_workspace_roots_from_worktree`).
 - Do not resolve a review in the main workspace's `.iii` by hand; rebuilding
   the main `install/` from the current sources clears it.
+
+### ROS domains and test registration
+
+The devcontainer shell exports `ROS_DOMAIN_ID=0`, the domain of a developer
+SIM. A test that joins it disturbs the SIM (2026-12-09: Supervision's flight
+record integration test published a fake mission into the running SIM's
+flight record), and two worktrees' test runs on one fixed domain answer each
+other. Therefore:
+
+- Every test that creates ROS nodes or starts ROS processes runs in a
+  coordinated domain on this host: the C++ and CMake-registered tests through
+  `test/ros_domain_isolated_runner.py` (Configuration, Core, Mission), the
+  pytest sessions of Configuration, Supervision, Runtime and Simulation
+  through the identical conftest block "A ROS domain of the session's own".
+  Never a fixed domain number.
+- Run suites with `export ROS_DOMAIN_ID=$((100 + RANDOM % 100))
+  ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` as a second guard.
+- A CMake package runs only the pytest files it registers with
+  `ament_add_pytest_test`: register every new `test/test_*.py`. The
+  `ament_python` packages (Contracts, GC, Runtime, Supervision) collect every
+  `test_*.py` under the package by themselves; the CLI is not a colcon
+  package, and its suite runs with pytest as described above.
 
 ## Mutation Boundary
 
