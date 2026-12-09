@@ -53,13 +53,13 @@ from iii_drone_interfaces.srv import (
     LoadParameters,
     PLMapperCommand,
     SaveParameters,
-    SelectMissionCatalogEntry,
     StorePylonOverview,
     UpdatePowerlineOverview,
 )
 from iii_drone_mission.operations_client import OperationsClient, OperationResult
 from iii_drone_mcp import flight_layout
 from iii_drone_mcp import lifecycle_operation
+from iii_drone_mcp import runtime_api
 from iii_drone_mcp import vehicle_safety
 from iii_drone_mcp.px4_command_client import Px4CommandClient
 from iii_drone_mcp.simulation_observation import (
@@ -262,10 +262,6 @@ class DroneAgentTools:
         self._get_mission_catalog = self.node.create_client(
             GetMissionCatalog,
             "/mission/mission_executor/get_mission_catalog",
-        )
-        self._select_mission_catalog_entry = self.node.create_client(
-            SelectMissionCatalogEntry,
-            "/mission/mission_executor/select_mission_catalog_entry",
         )
 
     def close(self) -> None:
@@ -2320,23 +2316,44 @@ class DroneAgentTools:
         *,
         catalog_id: str = "",
         use_default: bool = False,
-        timeout_sec: float = 10.0,
+        timeout_sec: float = 30.0,
+        runtime_api_url: str | None = None,
     ) -> ToolResult:
-        request = SelectMissionCatalogEntry.Request()
-        request.catalog_id = str(catalog_id or "")
-        request.use_default = bool(use_default)
-        response = self._call_service(self._select_mission_catalog_entry, request, timeout_sec)
+        """Select a mission through the Runtime API (``mission.catalog.select``).
+
+        Never the executor's raw ROS service: the Runtime API's maintenance
+        gate decides, and the executor below it holds arming while the
+        selection is applied and refuses an armed or flying aircraft. The
+        selection is drone state, stored on the vehicle; ``use_default``
+        resets it to the profile default.
+        """
+
+        parameters: dict[str, Any] = {"default": True} if use_default else {"catalog_id": str(catalog_id or "")}
+        base = {"catalog_id": str(catalog_id or ""), "use_default": bool(use_default), "via": "runtime_api"}
+        try:
+            answer = runtime_api.command(
+                "mission.catalog.select",
+                parameters,
+                url=runtime_api_url,
+                timeout_sec=float(timeout_sec),
+            )
+        except RuntimeError as exc:
+            return ToolResult(False, {**base, "success": False, "message": str(exc)}, str(exc))
+        accepted = bool(answer.get("accepted"))
+        result = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        message = runtime_api.response_message(
+            answer, "mission catalog selection completed" if accepted else "mission catalog selection was refused"
+        )
         data = {
-            "success": bool(response.success),
-            "message": str(response.message),
-            "catalog_id": request.catalog_id,
-            "use_default": bool(request.use_default),
-            "active_catalog_id": str(response.active_catalog_id),
-            "active_entry_hash": str(response.active_entry_hash),
-            "temporary_override": bool(response.temporary_override),
-            "warning": str(response.warning),
+            **base,
+            "success": accepted,
+            "message": message,
+            "active_catalog_id": str(result.get("active_catalog_id") or ""),
+            "active_entry_hash": str(result.get("active_entry_hash") or ""),
+            "temporary_override": bool(result.get("temporary_override", False)),
+            "warning": str(result.get("warning") or ""),
         }
-        return ToolResult(bool(response.success), data, str(response.message))
+        return ToolResult(accepted, data, message)
 
     def mission_status(self, timeout_sec: float = 2.0) -> ToolResult:
         status = self._take_message("/mission/status", MissionModeStatus, timeout_sec, required=True)

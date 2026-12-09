@@ -430,6 +430,7 @@ The owners and their holds:
 | `system_daemon/px4_log_download` | PX4 log download running | a PX4 log downloads (`iii flight-data pull`) | confirmed: no download starts before the status shows the hold reported to PX4 while registered; refreshed during the download |
 | `system_daemon/px4_reboot` | flight controller reboot running | `iii px4 reboot` runs | best effort |
 | `system_daemon/lifecycle` | III system start running | a lifecycle command (boot, start, stop, restart, shutdown, service start/stop/restart) runs | best effort |
+| `mission_executor/mission_selection` | mission selection being applied: field-hover | the mission executor applies and stores a mission selection (every entry point: CLI, GUI, Runtime API, MCP); refused when PX4 reports the vehicle armed or in the air ([mission selection](mission-and-behavior-layer.md#mission-selection)) | best effort: waited for at most 1.5 s, then the selection proceeds and says so; C++ client `ArmingHoldClient`, ttl 10 s, refreshed every 3 s |
 | `runtime_api/clock_not_settled` | onboard clock is not settled: ... | chrony has not settled the clock (aircraft profiles) | gate, once a second |
 | `runtime_api/custom_operation_selected` | Custom Operation is still selected from the last flight; select Hold (iii px4 hold) before arming | PX4's mode is Custom Operation and the aircraft is not on a cable | gate, once a second |
 | `runtime_api/px4_parameter_baseline` | PX4 parameter baseline being written | `iii px4 param-baseline` writes | best effort |

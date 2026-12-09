@@ -799,7 +799,7 @@ class MissionDeployWorkflow:
             lambda: tools.select_mission_catalog_entry(
                 catalog_id=requested_id,
                 use_default=use_default,
-                timeout_sec=10.0,
+                timeout_sec=30.0,
             ),
         )
         self._mission_catalog_selected = True
@@ -943,8 +943,10 @@ class MissionDeployWorkflow:
 
         result = self._step("ensure_mission_mode_settable", check_and_recover)
         if bool(result.data.get("registration_refresh_attempted")):
-            # A mission-executor restart reloads its catalog state. Reassert the
-            # explicitly requested catalog before handing it vehicle control.
+            # A mission-executor restart restores the selection stored on the
+            # vehicle; reassert the requested catalog only when it did not
+            # (a fallback). The executor refuses a selection while PX4 reports
+            # the vehicle armed or in the air.
             self._select_mission_catalog_if_requested(tools)
 
     def _requires_pylon_overview(self) -> bool:

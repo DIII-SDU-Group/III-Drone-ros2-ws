@@ -44,6 +44,11 @@ On `real` and `opti_track` every deployment (also a `--path`-only sync) is
 refused unless the aircraft is disarmed and landed and the SSH session to the
 Pi runs over Ethernet; see the [vehicle gate](host-provisioning.md#vehicle-gate).
 
+Every deployment resets the mission selection stored on the Pi to the profile
+default (stage `mission selection reset`, before the restart; [mission
+selection](mission-and-behavior-layer.md#mission-selection)); a failed reset
+fails the deployment, which still restarts.
+
 Every deployment ends with the restart of the system daemon and the Runtime
 API, after which the daemon boots III by itself on a provisioned Pi but never
 starts the stack ([auto-boot](supervision-and-process-management.md#8-auto-boot)).

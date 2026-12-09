@@ -145,7 +145,7 @@ binary does not have, and asks for `iii deploy dev --build`. A Pi whose Mission
 package predates the installed node contract needs one `iii deploy dev --build`
 first.
 - Experimental entries require explicit field-artifact inclusion and emit a prominent runtime warning. They never enter qualified catalogs.
-- Runtime selection is a session-scoped transactional override; `--default` restores the profile default and a cold restart restores it automatically.
+- Runtime selection is drone state, stored on the vehicle; see [Mission selection](#mission-selection) in section 8.
 
 ### 5.2 Mission Capabilities
 
@@ -189,9 +189,9 @@ example `mission inspection-production needs perception, which is not active
 status`:
 
 - **selection**: `iii mission select` / Runtime `mission.catalog.select`
-  (the executor's `select_mission_catalog_entry` service). The profile default
-  stays selected at boot even when its capabilities are down; it is refused
-  when started;
+  (the executor's `select_mission_catalog_entry` service). The stored
+  selection (or the profile default) is restored at start even when its
+  capabilities are down; it is refused when started;
 - **start from the GUI**: Runtime `mission.activate` lists the reason in
   `activation_rejections` (from `MissionModeStatus.capability_reason`, which also
   carries `required_capabilities` and `missing_capabilities`);
@@ -458,6 +458,55 @@ filesystem paths. Selection is a retained runtime mutation and is accepted only
 when mission/custom-operation state is fresh and idle; real and opti-track
 profiles additionally require fresh PX4 state, a disarmed landed vehicle, and a
 maintenance-safe navigation mode.
+
+### Mission selection
+
+The selected mission is **drone state, persisted on the vehicle**. The GUI, the
+CLI and MCP only read it from the drone and ask the drone to change it.
+
+- **Where.** The mission executor stores the selection (catalog ID and entry
+  hash, the profile, the time) in `<state dir>/selection.json`: the
+  `III_MISSION_STATE_DIR` directory, else `~/.local/state/iii/mission` of the
+  user the runtime runs as (`iii` on the Pi). It lives outside the deployed
+  workspace, is written atomically (temporary file, fsync, rename, fsync of the
+  directory) and so survives GUI reloads, Runtime API and daemon restarts, III
+  shutdown and boot, reboots and power cycles. No file means the profile
+  default.
+- **Restore.** Every executor start (`iii system start`, a restart of the
+  executor) restores the stored entry when it is still installed with the same
+  entry hash and available in the running profile. Otherwise the profile
+  default runs: the executor logs a WARN with the reason (no longer installed,
+  changed since it was selected, another profile, not available in this
+  profile, unreadable file, does not configure), removes the stale record and
+  reports the reason in the mission status (`selection_source` `fallback`,
+  `selection_note`). The entry hash covers the catalog's whole source state,
+  so a rebuilt or redeployed catalog (`iii deploy missions` included) counts as
+  a change.
+- **Reset to the profile default** happens only through:
+  - `iii mission select --default`, the GUI's **Reset to default**, Runtime
+    `mission.catalog.select` with `default: true` and MCP
+    `mission.select_catalog_entry` with `use_default`. These remove the stored
+    selection;
+  - `iii deploy dev` and `iii host provision`, which remove it on the Pi before
+    they restart the daemon (deploy: stage `mission selection reset`).
+- **Status.** `MissionModeStatus` (and the Runtime mission domain's
+  `specification`) report `selection_source` (`default`, `selected`,
+  `restored`, `fallback`), `selection_note`, `selection_persisted` (false when
+  a selection was applied but could not be stored: it is lost at the next
+  restart) and the last refused selection with its time
+  (`last_selection_refusal`). `iii mission status` prints them; the GUI shows
+  the selected mission and the mission status in a header on every page.
+- **Arming and refusals** (arming-hold audit D3). While a selection is applied
+  the executor holds arming at III's arming authority (owner
+  `mission_executor/mission_selection`, ttl 10 s, refreshed every 3 s,
+  released when the selection is applied and stored). After placing the hold
+  it refuses the selection when PX4 reports the vehicle armed or in the air, on
+  every profile; on `real` and `opti_track` it also refuses when vehicle status
+  or the land detector is missing or older than 2.5 s. The executor is the
+  lowest layer every entry point passes through; the Runtime API keeps its
+  fuller gate above it (nav state, mission or custom operation running), and
+  MCP selects through the Runtime API. The hold is best effort: without an
+  answer from the authority the selection proceeds and its response says so.
 
 `iii system boot` performs a simulation-only source/install preflight. It verifies
 the installed local catalog and its source-state attestation, runs an incremental

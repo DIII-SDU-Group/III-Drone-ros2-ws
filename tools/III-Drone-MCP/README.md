@@ -55,6 +55,11 @@ disarm.
 - Outside `sim`/`hil`, `px4` `disarm` and `disarm_direct` are refused while
   Core's combined drone awareness reports the aircraft on the cable without a
   latched gripper, reports its location unknown, or is not received.
+- `mission.select_catalog_entry` selects through the Runtime API
+  (`POST /cli/commands`, `mission.catalog.select`): the Runtime API's
+  maintenance gate decides, and the mission executor below it holds arming
+  while it applies the selection and refuses an armed or flying aircraft. It
+  never calls the executor's raw `select_mission_catalog_entry` service.
 - `mission.set_bool_service` refuses every service of the charger/gripper
   node (`/payload/charger_gripper/...`).
 

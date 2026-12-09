@@ -137,8 +137,11 @@ checks require the Pi HIL profile. The ordinary simulation/field GC and
 `iii-dev stack` retain their existing settings. Override the HIL GC settings
 with `III_HIL_GC_ENV_FILE`; the default is `setup/ground-control.hil.env`.
 On the Mission page, refresh installed missions, select a compatible catalog
-ID, and apply it with no active mission or custom operation. Virtual HIL
-catalog selection does not depend on armed/airborne telemetry.
+ID, and apply it with no active mission or custom operation, on the ground:
+the Runtime API's HIL gate does not need fresh vehicle telemetry, but the
+mission executor refuses a selection while PX4 reports the vehicle armed or in
+the air on every profile. The selection is stored on the Pi and kept across
+restarts ([mission selection](mission-and-behavior-layer.md#mission-selection)).
 `inspection-production` is the canonical HIL default.
 
 Arm, take off, and activate the selected mission through the Runtime API

@@ -96,6 +96,9 @@ changes profile, and the only place a profile is chosen: every other command
 reads the profile provisioned on the Pi. A successful run also stores `<pi>`
 as this computer's host (`iii host show`), so later commands need no `--host`
 ([the runtime host and its profile](ground-computer-installation.md#the-runtime-host-and-its-profile)).
+Before Ansible runs it resets the mission selection stored on the Pi to the
+profile default ([mission selection](mission-and-behavior-layer.md#mission-selection));
+when the reset fails, provisioning stops before it changes anything else.
 It ends by restarting the system daemon and the Runtime API,
 so the new profile is live when it returns; no deployment is needed unless the
 code changed. The restarted daemon boots III in the new profile by itself

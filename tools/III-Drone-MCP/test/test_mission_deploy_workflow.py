@@ -104,7 +104,7 @@ def test_deploy_workflow_selects_catalog_ids_and_rejects_legacy_path_option(tmp_
         {
             "catalog_id": "reach-charge-leave-experimental",
             "use_default": False,
-            "timeout_sec": 10.0,
+            "timeout_sec": 30.0,
         }
     ]
 
@@ -128,7 +128,7 @@ def test_deploy_workflow_default_selection_is_explicit_and_active_id_is_noop(tmp
     )
     workflow._step = lambda _name, callback, required=True: callback()
     workflow._select_mission_catalog_if_requested(tools)
-    assert calls == [{"catalog_id": "", "use_default": True, "timeout_sec": 10.0}]
+    assert calls == [{"catalog_id": "", "use_default": True, "timeout_sec": 30.0}]
 
     workflow = _workflow(tmp_path / "active")
     workflow.args.mission_catalog_id = "inspection-production"

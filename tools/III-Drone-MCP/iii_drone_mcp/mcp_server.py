@@ -888,7 +888,7 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "mission.select_catalog_entry",
-                "Select an installed mission catalog entry while the lifecycle node is active and no mission is running. Selection is transactional and uses catalog IDs only.",
+                "Select an installed mission catalog entry through the Runtime API (mission.catalog.select): refused unless the aircraft is disarmed and landed in a maintenance-safe mode with no mission or custom operation running; the mission executor holds arming while it applies the selection. The selection is stored on the vehicle and survives restarts; use_default resets it to the profile default. Catalog IDs only.",
                 _object_schema(
                     {
                         "catalog_id": {
@@ -897,9 +897,13 @@ class DroneMcpServer:
                         },
                         "use_default": {
                             "type": "boolean",
-                            "description": "Restore the installed catalog default for the active profile.",
+                            "description": "Reset the selection stored on the vehicle to the profile default.",
                         },
                         "timeout_sec": {"type": "number"},
+                        "runtime_api_url": {
+                            "type": "string",
+                            "description": "Runtime API base URL (default III_RUNTIME_API_URL, else http://127.0.0.1:8765).",
+                        },
                     },
                 ),
                 lambda args: self.tools.select_mission_catalog_entry(**args),
