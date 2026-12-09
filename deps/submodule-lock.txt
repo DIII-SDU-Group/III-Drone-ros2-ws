@@ -40,9 +40,9 @@ PX4-Autopilot/src/modules/zenoh/zenoh-pico f093aa7955bb24dfa3e626de084583711e3ba
 src/BehaviorTree.CPP 3ff6a32ba0497a08519c77a1436e3b81eff1bcd6
 src/BehaviorTree.ROS2 c72596242684ed6f03796665908d337269afb4b3
 src/III-Drone-Configuration 08c7ed53d260b53d1a65977c1e6dccf0ff2b33f1
-src/III-Drone-Contracts c8a8aac353a5379e9e2706b3181d41c347096903
+src/III-Drone-Contracts 49350c41e129d11aa979ac7fe1730db27c4c2fac
 src/III-Drone-Core af97fc60309a35b42485ed3fb098f60c6a3f26c0
-src/III-Drone-GC d28abf8ef27ae8a9f9baecca55fd57279b6a135c
+src/III-Drone-GC 58cec699d876bdb857ff1efd637f18eb646f98b0
 src/III-Drone-Interfaces 285b600d70d9567bbf3c4f80e6588c693782a98e
 src/III-Drone-Mission 85fdb504bccc66942d8581b8c92c20f735ff6e8a
 src/III-Drone-Runtime 81e86b4e3c056a594dafca7c6738af39ad8d18b0
@@ -56,4 +56,4 @@ src/micro-ROS-Agent 52abdf5a9897637b2539cb1c239e1ec4fa92e01c
 src/micro_ros_msgs e65ab21bd0733ebff2af6317d573cc584efa5893
 src/px4-ros2-interface-lib 809e422bfd088a6f5a30105eb36eb2e4cf52c02a
 src/px4_msgs 5e0e33cc6f192c1ad10548ffb25473fb618b9858
-tools/III-Drone-CLI 27853fd680e7bf0a8fae9afd7840c791d3e0dff5
+tools/III-Drone-CLI 88d180cc25b7574479ebfc325ad89a306efb4e9d
