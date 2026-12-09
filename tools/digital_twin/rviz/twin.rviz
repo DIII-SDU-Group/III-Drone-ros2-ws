@@ -1,0 +1,122 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: false
+      Reference Frame: <Fixed Frame>
+    - Class: rviz_default_plugins/Marker
+      Name: SIM world mesh
+      Enabled: true
+      Topic:
+        Value: /twin/world
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: True conductors and pylons
+      Enabled: true
+      Topic:
+        Value: /twin/truth
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Stored RTK overview
+      Enabled: true
+      Topic:
+        Value: /twin/overview
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        Depth: 1
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Show Names: false
+      Marker Scale: 0.6
+    - Class: rviz_default_plugins/Marker
+      Name: Aircraft
+      Enabled: true
+      Topic:
+        Value: /twin/aircraft
+        Depth: 5
+    - Class: rviz_default_plugins/Path
+      Name: Trail
+      Enabled: true
+      Color: 60; 120; 255
+      Line Style: Lines
+      Topic:
+        Value: /twin/trail
+        Depth: 5
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Radar returns (colour = distance to the true conductor)
+      Enabled: true
+      Topic:
+        Value: /twin/radar
+        Depth: 5
+      Style: Spheres
+      Size (m): 0.07
+      Color Transformer: Intensity
+      Channel Name: distance
+      Use rainbow: true
+      Invert Rainbow: true
+      Autocompute Intensity Bounds: false
+      Min Intensity: 0
+      Max Intensity: 1
+      Decay Time: 0
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Mapper points
+      Enabled: true
+      Topic:
+        Value: /twin/mapper_points
+        Depth: 5
+      Style: Spheres
+      Size (m): 0.1
+      Color Transformer: FlatColor
+      Color: 255; 255; 255
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Mapper lines (green < 0.25 m, yellow < 0.6 m, red)
+      Enabled: true
+      Topic:
+        Value: /twin/mapper_lines
+        Depth: 5
+    - Class: rviz_default_plugins/Marker
+      Name: Line direction
+      Enabled: true
+      Topic:
+        Value: /twin/pl_dir
+        Depth: 5
+    - Class: rviz_default_plugins/Marker
+      Name: Caption
+      Enabled: true
+      Topic:
+        Value: /twin/caption
+        Depth: 5
+  Global Options:
+    Background Color: 150; 180; 210
+    Fixed Frame: gz_world
+    Frame Rate: 25
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Name: Follow the aircraft
+      Target Frame: twin_drone
+      Distance: 14
+      Pitch: 0.35
+      Yaw: 2.4
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0
+Window Geometry:
+  Width: 1600
+  Height: 1000
