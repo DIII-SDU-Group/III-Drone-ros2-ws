@@ -38,6 +38,51 @@ phase boundary. Only III package tests are in scope; do not run third-party test
 suites. Use the active devcontainer with ROS Jazzy and `--base-paths src` for ROS
 packages.
 
+### The CLI suite in a git worktree
+
+A worktree of the workspace (for example `.worktrees/<branch>`) has no
+submodules checked out, but the CLI tests read sibling sources through the
+workspace root and import sibling packages. Run the full suite there as
+follows, or about 20 tests fail on missing files and modules (`test_config_*`,
+`test_viz`, `test_deploy_missions`) although nothing is broken:
+
+1. Check out the siblings read-only as detached worktrees at the gitlinks of
+   the worktree's `HEAD`, from the main tree's submodule repositories:
+
+   ```bash
+   W=.worktrees/<branch>
+   for sm in src/III-Drone-Configuration src/III-Drone-Contracts \
+             src/III-Drone-Supervision src/III-Drone-Mission src/III-Drone-Runtime; do
+     rmdir "$W/$sm" 2>/dev/null
+     git -C "$sm" worktree add --detach "$PWD/$W/$sm" \
+       "$(git -C "$W" ls-tree HEAD "$sm" | awk '{print $3}')"
+   done
+   ```
+
+2. Run pytest in the devcontainer, where the worktree is
+   `/home/iii/ws/.worktrees/<branch>`, with ROS and the workspace install
+   sourced (the configuration tests resolve `iii_drone_configuration` through
+   the ament index) and the sibling packages on `PYTHONPATH`:
+
+   ```bash
+   docker exec --user iii "$CONTAINER_ID" bash -lc '
+     source /opt/ros/jazzy/setup.bash; source /home/iii/ws/install/setup.bash
+     W=/home/iii/ws/.worktrees/<branch>; cd "$W/tools/III-Drone-CLI"
+     PYTHONPATH=$PWD:$W/src/III-Drone-Contracts:$W/src/III-Drone-Runtime:$W/src/III-Drone-Configuration:$W/src/III-Drone-Supervision:$PYTHONPATH \
+       nice -n 15 python3 -m pytest -q -p no:cacheprovider -rs test/'
+   ```
+
+`test_deploy_missions` skips, with the reason, unless the installed
+`iii_drone_mission` was built from exactly the checked-out Mission sources. To
+run it, build Mission natively in the devcontainer into a private base inside
+the worktree (`colcon build --base-paths src/III-Drone-Mission --packages-select
+iii_drone_mission --build-base $W/.mission-build --install-base
+$W/.mission-install`) and source `$W/.mission-install/setup.bash` before
+pytest; never into the main tree's `install/`. The `test_viz` devcontainer
+tests run only from the main checkout (they find the container by its
+`devcontainer.local_folder` label) and skip elsewhere. Remove the sibling
+worktrees with `git -C <submodule> worktree remove` when done.
+
 ## Mutation Boundary
 
 Before push, PR create/edit/close, merge, tag, publication, deployment, receiver
