@@ -215,12 +215,17 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   operation status (`CustomOperationModeStatus`) and the gripper status
   (`/payload/charger_gripper/gripper_status`).
 - **Cuts.** It decides cuts (above), closes the flight and opens the next.
-- **Recording.** One `ros2 bag record` per flight with the profile's topic
+- **Recording.** One recording per flight with the profile's topic
   list (`config/recording/<profile>.yaml` in Supervision; one list per
   profile, no mission overlays; `required_topics` for the recording health).
+  The recorder is iii_drone_core's `flight_recorder`: rosbag2's own recorder
+  on rclcpp's events executor ("Recorder cost" below), configured by
+  `logs/ros2_bag/recorder_parameters.yaml`; where it is not installed, or
+  with `III_FLIGHT_RECORDER=ros2`, `ros2 bag record` records with the same
+  settings. The daemon's status names the one running (`recording.recorder`).
   At a cut the new bag starts first and the old one records 5 s longer: a new
-  `ros2 bag record` needs 1.6-2.6 s to subscribe, which left the seconds after
-  every disarm unrecorded (the 12-08 review, R-8); the bags now overlap. `ros2 bag record` keeps discovering topics, so publishers that
+  recorder needs 1.6-2.6 s to subscribe, which left the seconds after
+  every disarm unrecorded (the 12-08 review, R-8); the bags now overlap. The recorder keeps discovering topics (every 100 ms), so publishers that
   appear later (PX4 topics once the agent connects, nodes started later) are
   recorded. Its own output goes to `logs/ros2_bag/output.log`.
 - **III logs.** Every process III runs (each managed entity, each boot-level
@@ -415,6 +420,41 @@ rebuilt every 10 s. Each sample carries its own cost (`monitor_ms`). On the
 Pi 5 under the 12-09 load (46 % CPU, 28 III processes) the monitor took
 0.63 % of one core: 6.3 ms per sample on average, 32 ms for a sample with a
 vcgencmd call.
+
+### Recorder cost
+
+Recording every topic is about 1,300-1,450 messages/s in flight (12-08:
+about 135 topics, 70 % of the messages PX4's ten 100 Hz `/fmu/out` topics)
+but only 100-170 KiB/s. The recorder's CPU therefore goes with the messages,
+not the bytes. Replaying the 12-08 flight 14-36-17Z into each recorder setting
+(devcontainer, x86; [the measurements](pi-cpu-load-2026-12-09.md)):
+
+| Setting | Recorder CPU (% of one core) | Messages recorded |
+|---|---|---|
+| `ros2 bag record`, `zstd_fast`, discovery every 100 ms (12-08) | 29.5-33.8 | 134,000-134,300 |
+| the same, discovery every 0.5-1 s | 25.4-30.5 | 134,000-134,300 |
+| `fastwrite` (no chunks, no compression) | 32.4 | 134,250 |
+| `none` (chunks with CRCs, no compression) | 38.8 | 134,000 |
+| `flight_recorder` (events executor), `zstd_fast`, 100 ms | 7.9-10.5 | 134,580-134,800 |
+
+- **Compression costs next to nothing** at this rate (zstd's fastest level
+  on about 220 KiB/s) and halves the bag, so the `zstd_fast` preset stays.
+- **Discovery stays at 100 ms** (`ros2 bag record`'s default; given to
+  `flight_recorder` explicitly, whose node parameter defaults to 1 ms). A
+  slower look saved about 4 % of a core on `ros2 bag record` but nothing
+  measurable on the events executor, and a topic that appears later must be
+  subscribed before it publishes: `/mission/behavior_tree/powerline_waypoints`
+  sends one volatile message per mission, 2.3-3.2 s after it appears (12-08).
+- **The executor is most of the cost.** `ros2 bag record` runs the recorder
+  on a single-threaded executor, which waits over all ~135 subscriptions for
+  every message. `flight_recorder` runs the same `rosbag2_transport::Recorder`
+  (same options, same bag, same log lines) on the events executor, which
+  takes each message as its own event. SIGINT or SIGTERM stops it as `ros2
+  bag record` stops: the recorder writes its cache and `metadata.yaml`
+  before ROS shuts down.
+- `/sensor/mmwave/points` is exactly the x, y, z of `/sensor/mmwave/points_full`
+  (same stamp and frame; all 17,243 pairs of 14-36-17Z), but it is 2 % of the
+  messages and the topic `pl_mapper` and `iii viz play` consume: both stay.
 
 ### Operator commands
 
