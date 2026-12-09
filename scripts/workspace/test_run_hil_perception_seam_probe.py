@@ -119,7 +119,9 @@ class RetainedOperationPreflightContractTests(unittest.TestCase):
         self.assertIn('--phase="${phase}"', function)
 
     def test_selected_host_defaults_to_hostname_and_accepts_override(self):
-        self.assertIn('PI_HOST="${III_HIL_PI_ENDPOINT:-${III_HIL_PI_ADDRESS:-iii.local}}"', self.source)
+        # An explicit selection, else the stored host (iii host set); no built-in name.
+        self.assertIn('PI_HOST="${III_HIL_PI_ENDPOINT:-${III_HIL_PI_ADDRESS:-$(iii_stored_host || true)}}"', self.source)
+        self.assertNotIn("iii.local}", self.source)
         self.assertIn("--host|--pi-host)", self.source)
         self.assertNotIn('PI_ADDRESS="${III_HIL_PI_ADDRESS:-10.42.0.15}"', self.source)
 

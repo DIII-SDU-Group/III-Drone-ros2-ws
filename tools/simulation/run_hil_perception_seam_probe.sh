@@ -9,7 +9,9 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-PI_HOST="${III_HIL_PI_ENDPOINT:-${III_HIL_PI_ADDRESS:-iii.local}}"
+source "${WORKSPACE_ROOT}/setup/stored_host.bash"
+# The Pi: an explicit selection, else this computer's stored host (iii host set).
+PI_HOST="${III_HIL_PI_ENDPOINT:-${III_HIL_PI_ADDRESS:-$(iii_stored_host || true)}}"
 PI_USER="${III_HIL_PI_USER:-iii}"
 ROS_DOMAIN_ID="${III_HIL_ROS_DOMAIN_ID:-42}"
 GZ_PARTITION="${III_HIL_GZ_PARTITION:-$(python3 "${WORKSPACE_ROOT}/scripts/workspace/hil_gazebo_owner.py" partition --workspace "${WORKSPACE_ROOT}" --instance "${III_HIL_PX4_INSTANCE:-0}")}"
@@ -48,6 +50,7 @@ while (($#)); do
             ;;
     esac
 done
+[[ -n "${PI_HOST}" ]] || { echo "No HIL Pi host is set: store it with 'iii host set <pi>' or pass --host <pi>." >&2; exit 2; }
 
 HIL_ROUTE="$(python3 - "${PI_HOST}" "${WORKSTATION_ADDRESS}" <<'PY'
 import re

@@ -27,6 +27,9 @@ from typing import Any, Callable
 from uuid import uuid4
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stored_host_reader import NO_HOST, stored_host  # noqa: E402
 from urllib.parse import urlsplit, urlunsplit
 
 
@@ -206,8 +209,10 @@ class SmokeRunner:
                 getattr(args, "pi_host", None)
                 or os.environ.get("III_HIL_PI_ENDPOINT")
                 or os.environ.get("III_HIL_PI_ADDRESS")
-                or "iii.local"
+                or stored_host()
             )
+            if not self.pi_host:
+                raise SystemExit(f"gui_v2_sim_e2e_smoke: {NO_HOST}")
             self.pi_address, route_source = resolve_hil_network(self.pi_host)
             self.workstation_address = route_source
         self.artifacts = Path(args.artifacts_dir).resolve() / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -1591,8 +1596,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                 args.pi_host
                 or os.environ.get("III_HIL_PI_ENDPOINT")
                 or os.environ.get("III_HIL_PI_ADDRESS")
-                or "iii.local"
+                or stored_host()
             )
+            if not pi_host:
+                raise SystemExit(f"gui_v2_sim_e2e_smoke: {NO_HOST}")
             args.runtime_url = f"http://{pi_host}:8765"
         else:
             args.runtime_url = inherited_runtime_url or "http://127.0.0.1:8765"

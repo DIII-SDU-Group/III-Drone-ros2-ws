@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
 
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _store_host(home: Path, host: str = "iii.local") -> None:
+    """This computer's stored host (iii host set) in a hermetic HOME."""
+    file = home / ".config/iii/host.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(json.dumps({"schema": "iii.stored-host/v1", "host": host}), encoding="utf-8")
 
 
 def test_field_shell_starts_cleanly_without_a_ros_install_overlay(tmp_path: Path) -> None:
@@ -15,6 +23,8 @@ def test_field_shell_starts_cleanly_without_a_ros_install_overlay(tmp_path: Path
         "HOME": str(tmp_path),
         "PATH": "/usr/local/bin:/usr/bin:/bin",
     }
+    # The aircraft's host comes from this computer's stored host only.
+    _store_host(tmp_path)
     command = """
 set -eu
 source setup/setup_field.bash
@@ -77,7 +87,9 @@ def _stub_hil_peer_resolver(tmp_path: Path, *, route: str | None) -> tuple[Path,
     return bin_dir, record
 
 
-def _hil_environment(tmp_path: Path, bin_dir: Path) -> dict[str, str]:
+def _hil_environment(tmp_path: Path, bin_dir: Path, host: str | None = "iii.local") -> dict[str, str]:
+    if host is not None:
+        _store_host(tmp_path, host)
     return {
         "HOME": str(tmp_path),
         "PATH": f"{bin_dir}:/usr/local/bin:/usr/bin:/bin",
@@ -255,3 +267,34 @@ test "$(command -v iii)" = "$HOME/.local/bin/iii"
 
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""
+
+
+def test_without_a_stored_host_the_shells_name_no_aircraft(tmp_path: Path) -> None:
+    field = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         'set -eu; source setup/setup_field.bash; test -z "${III_RUNTIME_API_URL:-}${III_RUNTIME_API_HOST:-}"'],
+        cwd=ROOT, env={"HOME": str(tmp_path), "PATH": "/usr/local/bin:/usr/bin:/bin"},
+        capture_output=True, text=True, check=False,
+    )
+    assert field.returncode == 0, field.stderr
+    bin_dir, _record = _stub_hil_peer_resolver(tmp_path, route=None)
+    hil = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         'set -eu; source setup/setup_hil.bash; test -z "${III_HIL_PI_ENDPOINT}"; test -z "${III_RUNTIME_API_URL:-}"'],
+        cwd=ROOT, env=_hil_environment(tmp_path, bin_dir, host=None),
+        capture_output=True, text=True, check=False,
+    )
+    assert hil.returncode == 0, hil.stderr
+    assert "no Pi host is set; store it with 'iii host set <pi>'" in hil.stderr
+
+
+def test_a_stored_ipv4_host_is_the_hil_pi(tmp_path: Path) -> None:
+    bin_dir, _record = _stub_hil_peer_resolver(tmp_path, route="10.42.0.15 10.42.0.1")
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c",
+         'set -eu; source setup/setup_hil.bash; test "$III_HIL_PI_ENDPOINT" = 10.42.0.15; '
+         'test "$III_RUNTIME_API_URL" = http://10.42.0.15:8765'],
+        cwd=ROOT, env=_hil_environment(tmp_path, bin_dir, host="10.42.0.15"),
+        capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr

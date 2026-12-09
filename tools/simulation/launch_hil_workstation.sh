@@ -42,7 +42,16 @@ HIL_PEER_ADDRESS_FILE="${III_HIL_PEER_ADDRESS_FILE:-${HIL_RUNTIME_DIR}/pi-addres
 HIL_LIFECYCLE_LOCK="${III_HIL_LIFECYCLE_LOCK:-${HIL_RUNTIME_DIR}/lifecycle.lock}"
 HIL_OWNER_RECORD="${III_HIL_OWNER_RECORD:-${WORKSPACE_ROOT}/runtime/.iii-hil-owner-${PX4_INSTANCE}.env}"
 PROC_ROOT="${III_HIL_PROC_ROOT:-/proc}"
-PI_ENDPOINT="${III_HIL_PI_ENDPOINT:-iii.local}"
+# The Pi: an explicit selection, else this computer's stored host (iii host set).
+iii_stored_host() { :; }
+for _iii_root in "${SCRIPT_WORKSPACE_ROOT}" "${WORKSPACE_ROOT}"; do
+    if [[ -r "${_iii_root}/setup/stored_host.bash" ]]; then
+        source "${_iii_root}/setup/stored_host.bash"
+        break
+    fi
+done
+unset _iii_root
+PI_ENDPOINT="${III_HIL_PI_ENDPOINT:-$(iii_stored_host || true)}"
 PI_ADDRESS="${III_HIL_PI_ADDRESS:-}"
 PI_USER="${III_HIL_PI_USER:-iii}"
 WORKSTATION_ADDRESS="${III_HIL_WORKSTATION_ADDRESS:-}"
@@ -187,6 +196,12 @@ if [[ "${ACTION}" == "-h" || "${ACTION}" == "--help" ]]; then
     usage
     exit 0
 fi
+if [[ -z "${PI_ENDPOINT}" && -z "${PI_ADDRESS}" ]]; then
+    echo "No HIL Pi host is set: store it with 'iii host set <pi>' or pass --host <pi>." >&2
+    exit 2
+fi
+# The devcontainer re-execution cannot read this computer's stored host.
+export III_HIL_PI_ENDPOINT="${PI_ENDPOINT}"
 case "${ACTION}" in
     start)
         for argument in "$@"; do

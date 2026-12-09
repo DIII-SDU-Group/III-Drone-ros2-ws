@@ -262,6 +262,10 @@ class HilTransportProfilesTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("III_", "CYCLONEDDS_", "ROS_"))}
         env["RMW_IMPLEMENTATION"] = "rmw_cyclonedds_cpp"
         env["CYCLONEDDS_URI"] = "<CycloneDDS/>"
+        # The Pi is this computer's stored host (iii host set).
+        directory = tempfile.mkdtemp()
+        Path(directory, "host.json").write_text('{"schema": "iii.stored-host/v1", "host": "iii.local"}')
+        env["III_STORED_HOST_FILE"] = str(Path(directory, "host.json"))
         result = subprocess.run(
             ["bash", "-c", 'source "$1"; python3 -c \'import os,json; print(json.dumps(dict(os.environ)))\'', "bash", str(ROOT / "setup/setup_hil.bash")],
             env=env, text=True, capture_output=True, check=True,
@@ -333,7 +337,8 @@ class HilTransportProfilesTests(unittest.TestCase):
             )
         self.assertEqual(
             result.stdout,
-            "dev|/run/iii/system_manager.sock|/home/iii/.config/iii_drone|iii.local|http://iii.local:8765",
+            # On the Pi the runtime is this host, never a built-in name.
+            "dev|/run/iii/system_manager.sock|/home/iii/.config/iii_drone|127.0.0.1|http://127.0.0.1:8765",
         )
 
     def test_onboard_hil_shell_follows_the_provisioned_stack_domain(self):

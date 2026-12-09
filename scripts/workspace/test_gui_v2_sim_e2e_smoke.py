@@ -141,12 +141,21 @@ def test_read_only_workflow_does_not_request_vehicle_recovery():
     assert not smoke.recovery_required(args)
 
 
-def test_hil_profile_is_an_explicit_smoke_target():
+def test_hil_profile_is_an_explicit_smoke_target(monkeypatch, tmp_path):
+    # The Pi is this computer's stored host (iii host set), never a built-in name.
+    for name in ("III_HIL_PI_ENDPOINT", "III_HIL_PI_ADDRESS", "III_RUNTIME_API_URL"):
+        monkeypatch.delenv(name, raising=False)
+    host_file = tmp_path / "host.json"
+    monkeypatch.setenv("III_STORED_HOST_FILE", str(host_file))
+    with pytest.raises(SystemExit, match="no Pi host is set"):
+        smoke.parse_args(["--expected-profile", "hil"])
+    host_file.write_text('{"schema": "iii.stored-host/v1", "host": "10.42.0.15"}')
+
     args = smoke.parse_args(["--expected-profile", "hil"])
 
     assert args.expected_profile == "hil"
     assert args.pi_host is None
-    assert args.runtime_url == "http://iii.local:8765"
+    assert args.runtime_url == "http://10.42.0.15:8765"
 
 
 def test_hil_runtime_url_defaults_to_inherited_pi_hostname_without_api_url(monkeypatch):

@@ -5,19 +5,23 @@ Ground control installs on a normal Linux x86_64 workstation or field laptop.
 standalone `scripts/install_gc.py` script. That install supplies the GUI,
 checkout-pinned QGroundControl v5.0.8, and a native `iii` command. QGroundControl
 communicates directly with PX4. Native `iii` routes runtime commands to the
-matching SIM devcontainer or a selected Pi over SSH; the Pi/runtime CLI then
-uses its local daemon and Runtime API.
+Pi stored on this computer (`iii host set <host>`; `--host` for one command)
+over SSH, or with no stored host to the matching SIM devcontainer; the
+Pi/runtime CLI then uses its local daemon and Runtime API. The GUI acts on the
+same stored host: its login page and connected bar show `Host: <host> (stored
+host, <file>)`, or `No host is set` with the local runtime offered
+([the runtime host and its profile](ground-computer-installation.md#the-runtime-host-and-its-profile)).
 
 There is no receiver gateway, signed field bundle, trusted-signer store, release
 cache, or special deployment account. The normal development loop is:
 
 ```bash
 python3 scripts/install_gc.py --profile deploy
-source setup/setup_field.bash
-iii deploy dev --host iii.local --build --restart
+iii host set iii.local     # once: the aircraft's host (or its IPv4 address)
+iii deploy dev --build --restart
 iii gc start   # GUI at http://127.0.0.1:5173
-iii host inspect --host iii.local
-iii px4 inspect --host iii.local
+iii host inspect
+iii px4 inspect
 ```
 
 The install builds the GUI images tagged with its profile (`:deploy`, `:dev`)

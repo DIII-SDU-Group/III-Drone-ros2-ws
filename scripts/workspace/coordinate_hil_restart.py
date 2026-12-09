@@ -25,6 +25,8 @@ sys.path.insert(0, str(WORKSPACE / "tools" / "III-Drone-CLI"))
 sys.path.insert(0, str(WORKSPACE / "tools" / "III-Drone-MCP"))
 
 from iii.runtime_api_client import RuntimeApiClient, RuntimeApiError  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stored_host_reader import stored_host  # noqa: E402
 
 
 class HilRestartError(RuntimeError):
@@ -661,7 +663,7 @@ def profile_status(
     return {
         "profile": "hil",
         "pi_target": {
-            "host": os.environ.get("III_HIL_PI_ENDPOINT") or os.environ.get("III_HIL_PI_ADDRESS") or "iii.local",
+            "host": os.environ.get("III_HIL_PI_ENDPOINT") or os.environ.get("III_HIL_PI_ADDRESS") or stored_host(),
             "peer_ipv4": fields.get("hil_pi_peer") or None,
             "workstation_source_ipv4": fields.get("hil_workstation_source") or None,
         },
@@ -914,7 +916,7 @@ def print_operator_status(state: dict[str, Any]) -> None:
     components = state["components"]
     print(f"HIL · {state['state']}")
     target = state.get("pi_target", {})
-    print(f"Pi target:       {target.get('host', 'iii.local')}" + (
+    print(f"Pi target:       {target.get('host') or 'none set (iii host set <pi>)'}" + (
         f" ({target['peer_ipv4']})" if target.get("peer_ipv4") else ""
     ))
     print(f"Pi runtime:      {components['pi_runtime']}")
@@ -935,7 +937,9 @@ def main() -> int:
     parser.add_argument("action", choices=("start", "restart", "status", "stop"), nargs="?", default="restart")
     parser.add_argument("--headless", action="store_true", help="do not create a Gazebo viewer")
     parser.add_argument("--json", action="store_true", help="emit machine-readable status")
-    parser.add_argument("--host", help="Pi hostname or IPv4 address (default: iii.local)")
+    parser.add_argument(
+        "--host", help="Pi hostname or IPv4 address (default: this computer's stored host, iii host set)"
+    )
     args = parser.parse_args()
     if args.json and args.action != "status":
         parser.error("--json is only valid with status")

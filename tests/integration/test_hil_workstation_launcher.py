@@ -12,7 +12,9 @@ def test_hil_workstation_launcher_is_shell_valid_and_uses_isolated_links():
     source = SCRIPT.read_text(encoding="utf-8")
 
     assert "III_HIL_XRCE_PORT:-8890" in source
-    assert 'PI_ENDPOINT="${III_HIL_PI_ENDPOINT:-iii.local}"' in source
+    # The Pi: an explicit selection, else the stored host (iii host set); no built-in name.
+    assert 'PI_ENDPOINT="${III_HIL_PI_ENDPOINT:-$(iii_stored_host || true)}"' in source
+    assert "iii.local}" not in source
     assert 'PI_ADDRESS="${III_HIL_PI_ADDRESS:-}"' in source
     assert 'WORKSTATION_ADDRESS="${III_HIL_WORKSTATION_ADDRESS:-}"' in source
     assert 'WORKSTATION_INTERFACE="${III_HIL_WORKSTATION_INTERFACE:-}"' in source
@@ -113,6 +115,7 @@ def test_hil_workstation_launcher_accepts_battery_check_action(tmp_path):
             **os.environ,
             "III_HIL_WORKSPACE_ROOT": str(ROOT),
             "III_HIL_GZ_PARTITION": "test-battery-check-parser",
+            "III_HIL_PI_ENDPOINT": "pi.example",
         },
         text=True,
         capture_output=True,
@@ -137,3 +140,13 @@ def test_hil_workstation_launcher_accepts_host_before_or_after_action():
         )
         assert result.returncode == 2
         assert "Pi 192.0.2.9" in result.stderr
+
+
+def test_hil_workstation_launcher_refuses_without_a_pi_host(tmp_path):
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("III_HIL_")}
+    environment["III_STORED_HOST_FILE"] = str(tmp_path / "host.json")
+    result = subprocess.run(
+        [str(SCRIPT), "status"], env=environment, text=True, capture_output=True, check=False
+    )
+    assert result.returncode == 2
+    assert "No HIL Pi host is set: store it with 'iii host set <pi>'" in result.stderr

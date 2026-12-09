@@ -487,3 +487,28 @@ def test_virtual_profiles_need_no_pinned_identity(tmp_path):
         directory.mkdir()
         result = _dry_run_with_environment(directory, f"III_GC_EXPECTED_PROFILE={profile}\n")
         assert result.returncode == 0, result.stderr
+
+
+def test_the_launcher_passes_the_stored_host_to_the_gui_and_says_when_none_is_set(tmp_path):
+    environment = dict(os.environ)
+    environment["HOME"] = str(tmp_path)
+    host_file = tmp_path / "host.json"
+    environment["III_STORED_HOST_FILE"] = str(host_file)
+    for name in ("III_GC_ENV_FILE", "III_GC_LOG_DIR", "III_GC_LOG_RUN_DIR"):
+        environment.pop(name, None)
+
+    def runtime_host_line():
+        result = subprocess.run(
+            [str(SCRIPT), "start", "--dry-run"], cwd=ROOT, env=environment,
+            text=True, capture_output=True, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        return next(line for line in result.stdout.splitlines() if line.startswith("Runtime host: "))
+
+    assert runtime_host_line() == (
+        f"Runtime host: no host is set (nothing stored in {host_file}; 'iii host set <host>' stores one)"
+    )
+    host_file.write_text('{"schema": "iii.stored-host/v1", "host": "10.42.0.15"}')
+    assert runtime_host_line() == f"Runtime host: 10.42.0.15 (stored host, {host_file})"
+    host_file.write_text("not json")
+    assert runtime_host_line().startswith("Runtime host: no usable host: the stored host file")

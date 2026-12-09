@@ -857,7 +857,7 @@ state = json.load(sys.stdin)
 components = state["components"]
 print("HIL · {}".format(state["state"]))
 target = state.get("pi_target", {})
-print("Pi target:       {}{}".format(target.get("host", "iii.local"), " ({})".format(target["peer_ipv4"]) if target.get("peer_ipv4") else ""))
+print("Pi target:       {}{}".format(target.get("host") or "none set (iii host set <pi>)", " ({})".format(target["peer_ipv4"]) if target.get("peer_ipv4") else ""))
 print("Host install:    {}".format(state.get("native_install", {}).get("root", "unknown")))
 print("Install profile: {}".format(state.get("native_install", {}).get("install_profile", "unknown")))
 print("Runtime profile: {}".format(state.get("native_install", {}).get("runtime_profile", "hil")))

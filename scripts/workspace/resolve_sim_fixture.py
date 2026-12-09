@@ -150,7 +150,12 @@ finally:
     encoded_snippet = base64.b64encode(snippet.encode("utf-8")).decode("ascii")
     runtime_environment = ""
     if args.profile == "hil":
-        pi_host = args.pi_host or os.environ.get("III_HIL_PI_ENDPOINT") or os.environ.get("III_HIL_PI_ADDRESS") or "iii.local"
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from stored_host_reader import NO_HOST, stored_host
+
+        pi_host = args.pi_host or os.environ.get("III_HIL_PI_ENDPOINT") or os.environ.get("III_HIL_PI_ADDRESS") or stored_host()
+        if not pi_host:
+            raise SystemExit(f"resolve_sim_fixture: {NO_HOST}")
         pi_address, _workstation_address = resolve_hil_network(pi_host)
         ros_domain_id = os.environ.get("III_HIL_ROS_DOMAIN_ID", "42")
         gz_partition = os.environ.get("III_HIL_GZ_PARTITION") or workspace_partition(workspace, int(os.environ.get("III_HIL_PX4_INSTANCE", "0")))

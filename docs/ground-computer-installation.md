@@ -154,8 +154,8 @@ Notes:
 `--dry-run` names the change without writing it. `iii gc start`, `iii gc
 restart` and `iii gc status` compare the pins with the aircraft's live
 `/identity`, read once with a 2 s timeout from the Runtime API at
-this computer's stored host (`iii host set`, default `iii.local`) and
-`III_RUNTIME_API_PORT` (default 8765).
+this computer's stored host (`iii host set`) and `III_RUNTIME_API_PORT`
+(default 8765); with no stored host they say so and compare nothing.
 A mismatch ends the command with `OK WITH WARNINGS` and the exact fix, instead
 of failing only later in the browser:
 
@@ -216,6 +216,24 @@ is refused with the provisioning command to run. The `--profile` options that
 remain select data, not the runtime: which living parameter set `iii config`
 reads or writes, and which PX4 baseline file `iii px4 param-baseline` applies
 (it is checked against the provisioned profile when it goes through the Pi).
+
+The ground-control GUI and every other ground-computer tool use the same
+host. Its launcher reads the stored host at every start with the reader the
+CLI uses (`src/III-Drone-Contracts/iii_drone_contracts/stored_host.py`) and
+passes it to the proxy, which offers that host's Runtime API in the runtime
+list (and takes mDNS answers only from it). The login page and the connected
+bar name the host and where it came from, for example `Host: 10.42.0.15
+(stored host, ~/.config/iii/host.json)`; with no stored host they say
+`No host is set` and offer the local runtime (`http://127.0.0.1:8765`), and a
+stored host file that cannot be used is named with the reason. `iii host
+set`, `iii host clear` and `iii host provision` restart a running GUI so that
+it follows the change. The GUI's companion clock sync runs
+`iii host clock sync --host <stored host>`. The HIL workstation tools
+(`setup/setup_hil.bash`, `tools/simulation/launch_hil_workstation.sh`,
+`./iii-dev hil`, the HIL coordinator and smoke tests) take an explicit
+`--host`, else the stored host, and refuse with `No HIL Pi host is set` without
+one; none of them falls back to a built-in name such as `iii.local`. On the Pi
+itself the HIL shell's runtime is `127.0.0.1`.
 
 HIL keeps its split: the Pi provisioned as `hil` is the runtime host (store it
 with `iii host set` or let `iii host provision --profile hil` store it), and

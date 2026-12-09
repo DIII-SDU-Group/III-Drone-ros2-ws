@@ -27,6 +27,43 @@ fi
 # Compose passes the pin file's path to the GC proxy, which names it in
 # identity-mismatch messages.
 export III_GC_ENV_FILE="$ENV_FILE"
+# The aircraft the GUI acts on is this computer's stored host (iii host set),
+# read with the reader the CLI uses (iii_drone_contracts/stored_host.py, which
+# needs only the standard library). Without one the GUI offers the local
+# runtime and says that no host is set; it never falls back to a built-in name.
+# `iii host set|clear|provision` restart a running GUI so that it rereads it.
+STORED_HOST_READER="$WORKSPACE_DIR/src/III-Drone-Contracts/iii_drone_contracts/stored_host.py"
+resolve_stored_host() {
+  local assignments
+  if [[ ! -r "$STORED_HOST_READER" ]]; then
+    # The GUI still starts and says why it has no host.
+    export III_GC_RUNTIME_HOST="" III_GC_RUNTIME_HOST_SOURCE="invalid" III_GC_RUNTIME_HOST_FILE=""
+    export III_GC_RUNTIME_HOST_ERROR="the stored host reader $STORED_HOST_READER is missing; reinstall the ground computer (scripts/install_gc.py)"
+    export III_GC_RUNTIME_HOST_DESCRIPTION="no usable host: $III_GC_RUNTIME_HOST_ERROR"
+    return 0
+  fi
+  if ! assignments="$(python3 - "$STORED_HOST_READER" <<'PY'
+import importlib.util, shlex, sys
+spec = importlib.util.spec_from_file_location("stored_host", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+resolution = module.resolve()
+for name, value in (
+    ("III_GC_RUNTIME_HOST", resolution["host"] or ""),
+    ("III_GC_RUNTIME_HOST_SOURCE", resolution["source"]),
+    ("III_GC_RUNTIME_HOST_FILE", resolution["file"]),
+    ("III_GC_RUNTIME_HOST_ERROR", resolution["error"] or ""),
+    ("III_GC_RUNTIME_HOST_DESCRIPTION", module.describe(resolution)),
+):
+    print(f"export {name}={shlex.quote(value)}")
+PY
+)"; then
+    echo "Ground-control startup failed: the stored host could not be read with $STORED_HOST_READER." >&2
+    exit 2
+  fi
+  eval "$assignments"
+}
+resolve_stored_host
 PROJECT_NAME="${III_GC_COMPOSE_PROJECT:-iii-ground-control}"
 
 # The checkout this launcher belongs to: the GC install's source checkout
@@ -214,6 +251,7 @@ start_unlocked() {
     echo "Would start production ground control with project $PROJECT_NAME"
     echo "Compose file: $COMPOSE_FILE"
     echo "Environment file: $ENV_FILE"
+    echo "Runtime host: $III_GC_RUNTIME_HOST_DESCRIPTION"
     echo "Image tag: ${III_GC_IMAGE_TAG:-workspace}"
     echo "Logs: $LOG_DIR"
     return
@@ -245,6 +283,7 @@ start_unlocked() {
   local log_run
   log_run="$(new_log_run)"
   echo "Ground-control logs: $log_run"
+  echo "Runtime host: $III_GC_RUNTIME_HOST_DESCRIPTION"
   if compose up -d --build --remove-orphans; then
     :
   else
@@ -338,6 +377,7 @@ case "$COMMAND" in
     require_tools
     assert_project_ownership
     compose ps
+    echo "Runtime host: $III_GC_RUNTIME_HOST_DESCRIPTION"
     ;;
   owned)
     require_tools

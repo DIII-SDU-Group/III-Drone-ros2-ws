@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Split-host HIL operator profile: runtime on iii.local, Gazebo/PX4 SITL on the
-# workstation. The aircraft Runtime API remains the only III control boundary.
+# Split-host HIL operator profile: runtime on the Pi (this computer's stored host,
+# iii host set), Gazebo/PX4 SITL on the workstation. The aircraft Runtime API
+# remains the only III control boundary.
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 # A command-selected endpoint is normalized by the launcher/coordinator. When
@@ -11,7 +12,22 @@ III_HIL_API_URL_HOST=""
 if [[ -n "${III_RUNTIME_API_URL:-}" && "${III_RUNTIME_API_URL}" =~ ^[a-zA-Z][a-zA-Z0-9+.-]*://([^/:]+) ]]; then
     III_HIL_API_URL_HOST="${BASH_REMATCH[1]}"
 fi
-III_HIL_TARGET="${III_HIL_TARGET_SELECTED:-${III_RUNTIME_API_HOST:-${III_RUNTIME_HOST:-${III_SSH_HOST:-${III_HIL_API_URL_HOST:-iii.local}}}}}"
+III_HIL_TARGET="${III_HIL_TARGET_SELECTED:-${III_RUNTIME_API_HOST:-${III_RUNTIME_HOST:-${III_SSH_HOST:-${III_HIL_API_URL_HOST:-}}}}}"
+if [[ -z "${III_HIL_TARGET}" ]]; then
+    if [[ -r "${III_HIL_ONBOARD_RUNTIME_ENV:-/etc/iii/runtime.env}" ]] &&
+       grep -qx 'III_SYSTEM_PROFILE=hil' "${III_HIL_ONBOARD_RUNTIME_ENV:-/etc/iii/runtime.env}"; then
+        # On the Pi itself the runtime is this host.
+        III_HIL_TARGET="127.0.0.1"
+    else
+        # The workstation's Pi: this computer's stored host (iii host set),
+        # never a built-in name.
+        source "$SCRIPT_DIR/stored_host.bash"
+        III_HIL_TARGET="$(iii_stored_host || true)"
+        if [[ -z "${III_HIL_TARGET}" ]]; then
+            echo "HIL setup: no Pi host is set; store it with 'iii host set <pi>' or pass --host <pi>." >&2
+        fi
+    fi
+fi
 unset III_HIL_RESOLVED_PI_ADDRESS
 export III_HIL_PI_ENDPOINT="${III_HIL_TARGET}"
 export III_HIL_PI_ADDRESS="${III_HIL_PI_ADDRESS:-}"
@@ -20,8 +36,10 @@ export III_RUNTIME_API_HOST="${III_HIL_TARGET}"
 export III_SSH_HOST="${III_HIL_TARGET}"
 if [[ -n "${III_RUNTIME_API_URL:-}" && -z "${III_HIL_TARGET_SELECTED}" ]]; then
     : # Preserve a standalone explicit API URL when no HIL target was selected.
-else
+elif [[ -n "${III_HIL_TARGET}" ]]; then
     export III_RUNTIME_API_URL="http://${III_HIL_TARGET}:8765"
+else
+    unset III_RUNTIME_API_URL
 fi
 source "$SCRIPT_DIR/setup_field.bash"
 

@@ -76,7 +76,10 @@ workstation process owner used by this coordinator. Run these commands from
 the host checkout; the launcher forwards its resolved environment into the
 matching devcontainer.
 
-For a different Pi, pass the same target explicitly, for example
+The HIL Pi is this computer's stored host (`iii host set <pi>`; `iii host
+provision --profile hil` stores it); without one the commands refuse with
+`No HIL Pi host is set` instead of assuming a name. For a different Pi, pass
+the same target explicitly, for example
 `./iii-dev hil start --host alternate.local` and
 `./iii-dev hil status --host alternate.local`. The argument takes precedence
 over inherited HIL endpoint, SSH, and Runtime API defaults for that command.
