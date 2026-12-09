@@ -393,3 +393,62 @@ def test_cli_children_are_marked_as_an_agent_tool_without_stdin(monkeypatch):
 
     assert captured["env"]["III_AGENT_TOOL"] == "iii-drone-mcp"
     assert captured["stdin"] is subprocess.DEVNULL
+
+
+# -- configuration writes and lifecycle commands (arming audit D1, F2) -----------------
+
+
+@pytest.mark.parametrize("profile", ["real", "opti_track", None])
+@pytest.mark.parametrize("command", ["set", "load"])
+def test_configuration_writes_are_refused_unless_simulated(profile, command):
+    """The MCP's direct server calls would bypass the Runtime API's permission gate."""
+    tools, _sent = _tools(profile)
+    calls = []
+    tools._call_service = MethodType(lambda _self, *args, **kwargs: calls.append(args), tools)
+
+    result = tools.configuration(command, file="x.yaml", parameter_name="/control/gains/p", value=1.0)
+
+    assert result.success is False and result.data["refused"] is True
+    assert f"configuration {command} refused" in result.message and "permission gate" in result.message
+    assert calls == []
+
+
+def test_configuration_reads_and_saves_are_not_gated():
+    tools, _sent = _tools("real")
+    tools._get_parameter_yaml = object()
+    tools._call_service = MethodType(lambda _self, *args, **kwargs: SimpleNamespace(yaml="a: 1"), tools)
+    assert tools.configuration("get_yaml").success is True
+
+
+class _Commands:
+    def __init__(self):
+        self.commands = []
+
+    def __call__(self, _self, command, **kwargs):
+        self.commands.append(list(command))
+        return ToolResult(True, {"returncode": 0}, "ok")
+
+
+@pytest.mark.parametrize(
+    ("command", "extra", "tail"),
+    [
+        ("stop", {}, ["stop", "--confirm", "--non-interactive", "--force"]),
+        ("restart", {"cold": True}, ["restart", "--confirm", "--non-interactive", "--cold", "--force"]),
+        ("shutdown", {}, ["shutdown", "--confirm", "--non-interactive", "--force"]),
+        ("daemon_restart", {}, ["daemon", "restart", "--confirm", "--non-interactive", "--force"]),
+        ("service_restart", {"entity_id": "micro_ros_agent"},
+         ["service", "restart", "micro_ros_agent", "--confirm", "--non-interactive", "--force"]),
+    ],
+)
+def test_system_force_reaches_the_cli(command, extra, tail):
+    """The daemon decides the in-flight refusal; the MCP only passes --force through."""
+    tools = object.__new__(DroneAgentTools)
+    tools._iii_cli_path = "iii"
+    run = _Commands()
+    tools._run_tool_command = MethodType(run, tools)
+
+    tools.system(command, force=True, **extra)
+    tools.system(command, **extra)
+
+    assert run.commands[0][-len(tail):] == tail
+    assert "--force" not in run.commands[1]

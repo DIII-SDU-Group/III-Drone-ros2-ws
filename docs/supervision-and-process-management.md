@@ -249,6 +249,62 @@ This means:
 
 Environment and profile selection are controlled by `setup/*.bash`, the system profile resolution in `system_spec.py`, and the CLI/daemon handshake.
 
+### 7.1 Refused in flight
+
+The system daemon decides, right before a queued lifecycle command runs, from
+PX4's armed and landed state on its own PX4 link (`lifecycle_gate.py`; arming
+audit D1 and D9). Every entry point gets the same answer, because every entry
+point reaches the daemon: `iii system ...` on the Pi (the laptop routes it
+there over SSH), the Runtime API and the GUI, and the MCP (which runs the
+CLI). The Runtime API and the GUI add no vehicle gate of their own.
+
+On `real` and `opti_track`, while PX4 reports the aircraft armed or in the
+air, these are refused:
+
+| Command | Why |
+| --- | --- |
+| `iii system stop`, whole stack | III's PX4 modes go away |
+| `iii system restart`, whole stack, warm or `--cold` | the modes go away; a cold restart also stops the DDS agent and the arming authority |
+| `iii system shutdown` | the modes, the DDS agent (the PX4 bridge) and the arming authority stop |
+| `iii system service stop|restart micro_ros_agent` (or `--select-nodes micro_ros_agent`) | the PX4 bridge is cut |
+| `iii system service stop|restart arming_authority` (or `--select-nodes arming_authority`) | every hold is voided |
+| `iii system daemon stop|restart`, `POST /runtime/daemon/restart`, MCP `system daemon_restart` | III shuts down with the daemon |
+
+- A vehicle state PX4 has not reported (no heartbeat on the PX4 link, no
+  armed or landed state yet) is refused too. `--force` (the API's `force`,
+  the GUI's "Override an unknown vehicle state", the MCP's `force`) overrides
+  only that, never an armed or flying aircraft.
+- Never refused: `iii system boot` (also auto-boot), `iii system start`,
+  every command with `--select-nodes` of managed nodes (the charger/gripper
+  node restarted on the cable) and `iii system service start`. They are
+  in-flight recovery actions. A gripper-node restart on the cable holds
+  arming while it runs, so the mission's arm on the cable retries for about
+  8 s.
+- `sim` and `hil` fly a simulated PX4 and are never refused in flight.
+- The refusal names its reasons: `{"ok": false, "code":
+  "LIFECYCLE_REFUSED_IN_FLIGHT", "error", "refusals": [{"code", "reason",
+  "resolve", "overridable"}], "overridable"}`. The daemon logs it.
+- The daemon cannot refuse its own stop, which systemd runs, so `iii system
+  daemon stop|restart` and the Runtime API's daemon route ask it first
+  (`{"command": "lifecycle_check", "operation": "daemon_stop"}`). A daemon
+  that is not running has nothing to protect; one that does not answer leaves
+  the state unknown, which `--force` overrides.
+- **The arming authority in use (D9).** Stopping or restarting
+  `arming_authority` by itself is refused on every profile while another
+  owner holds arming (the authority's own status lists them; `--force` does
+  not override it): wait until those holds are released. An authority whose
+  status is stale holds nothing for PX4, so restarting it is allowed.
+
+`iii deploy dev`, `iii deploy missions` and `iii host provision` restart the
+daemon too; their own vehicle gate on the laptop follows the same rule
+(armed or in flight never overridden, an unreadable state overridden by
+`--force`) and adds the Ethernet requirement.
+
+Every lifecycle command also holds arming while it runs (an operation hold,
+`system_daemon/lifecycle/<n>`; see
+[runtime-launch-and-node-graph.md](runtime-launch-and-node-graph.md),
+"Arming authority").
+
 ## 8. Auto-boot
 
 On a provisioned Pi the system daemon boots III by itself whenever it starts.
@@ -351,6 +407,13 @@ attempt starts clean.
 `off`, `not_provisioned` or `cancelled`).
 
 ### Commands that restart the daemon
+
+From right after their vehicle gate until the restart they hold arming through
+the Runtime API (`POST /cli/arming/hold`, a lease renewed before every stage);
+the restart ends the hold with the arming authority, and nothing holds arming
+until III is booted again (arming audit D5). The command reports whether the
+hold was placed (`arming hold: ...`; a warning when III was down and nothing
+could hold).
 
 `iii deploy dev`, `iii deploy missions` and `iii host provision` wait (up to
 180 s) after their restart until the auto-boot has settled and report it:

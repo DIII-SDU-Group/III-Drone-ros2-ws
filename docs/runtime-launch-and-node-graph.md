@@ -423,24 +423,76 @@ while any **hold** is active.
   under 25 characters), `III_ARMING_AUTHORITY_PX4_TOPIC_PREFIX` (default
   empty: `/fmu/...`). An invalid value is logged and the default used.
 
+Two kinds of hold:
+
+- A **condition hold** is held while a condition lasts and has one owner per
+  condition (`<prefix>/<name>`): set when the condition starts, released
+  when it ends.
+- An **operation hold** is held while one operation runs. Every operation
+  gets an owner of its own (`<prefix>/<name>/<n>`), so two overlapping
+  operations never release each other's hold, and the hold ends at the
+  operation's own timeout even when the operation hangs: the client then
+  releases it and logs a WARN. A hung operation never keeps the aircraft on
+  the ground for longer than its timeout.
+
 The owners and their holds:
 
-| Owner | Reason (example) | While | Kind |
-| --- | --- | --- | --- |
-| `system_daemon/px4_log_download` | PX4 log download running | a PX4 log downloads (`iii flight-data pull`) | confirmed: no download starts before the status shows the hold reported to PX4 while registered; refreshed during the download |
-| `system_daemon/px4_reboot` | flight controller reboot running | `iii px4 reboot` runs | best effort |
-| `system_daemon/lifecycle` | III system start running | a lifecycle command (boot, start, stop, restart, shutdown, service start/stop/restart) runs | best effort |
-| `mission_executor/mission_selection` | mission selection being applied: field-hover | the mission executor applies and stores a mission selection (every entry point: CLI, GUI, Runtime API, MCP); refused when PX4 reports the vehicle armed or in the air ([mission selection](mission-and-behavior-layer.md#mission-selection)) | best effort: waited for at most 1.5 s, then the selection proceeds and says so; C++ client `ArmingHoldClient`, ttl 10 s, refreshed every 3 s |
-| `runtime_api/clock_not_settled` | onboard clock is not settled: ... | chrony has not settled the clock (aircraft profiles) | gate, once a second |
-| `runtime_api/custom_operation_selected` | Custom Operation is still selected from the last flight; select Hold (iii px4 hold) before arming | PX4's mode is Custom Operation and the aircraft is not on a cable | gate, once a second |
-| `runtime_api/px4_parameter_baseline` | PX4 parameter baseline being written | `iii px4 param-baseline` writes | best effort |
-| `runtime_api/configuration_write` | configuration write running | a configuration apply or snapshot load | best effort |
+| Owner | Reason (example) | While | Kind | Authority unreachable |
+| --- | --- | --- | --- | --- |
+| `system_daemon/px4_log_download` | PX4 log download running | a PX4 log downloads (`iii flight-data pull`) | condition; confirmed: no download starts before the status shows the hold reported to PX4 while registered | the download is refused |
+| `system_daemon/px4_reboot` | flight controller reboot running | `iii px4 reboot` runs | condition | the reboot runs (PX4 cannot arm while it reboots) |
+| `system_daemon/recording` | (why the recording is unhealthy) | the flight recording is unhealthy on `real` and `opti_track` (never during a mission or Custom Operation) | condition | WARN |
+| `system_daemon/lifecycle/<n>` | III system stop running | a lifecycle command (boot, start, stop, restart, shutdown, service start/stop/restart, auto-boot) runs; ends at the command's timeout (300 s) | operation | the command runs (boot starts the authority; the others are recovery actions or are refused in flight anyway); its reply's `arming_hold` says so and the daemon logs a WARN |
+| `configuration_server/<service>/<n>` | configuration snapshot load running | every configuration write: `apply_configuration_transaction`, `set_parameter_from_gc`, `set_boot_parameter`, `load_parameters`, `sync_default_parameter_set`, `activate_pending_boot_parameters`; ends after 60 s | operation | a ground-only write (snapshot load, default sync, a boot-only value, the activation, a batch with a boot-only value) waits up to 5 s, then is refused and changes nothing; a live write runs with a WARN |
+| `mission_executor/mission_selection/<n>` | mission selection being applied: field-hover | the mission executor applies and stores a mission selection (every entry point: CLI, GUI, Runtime API, MCP); refused when PX4 reports the vehicle armed or in the air ([mission selection](mission-and-behavior-layer.md#mission-selection)); C++ client `ArmingHoldClient`, ttl 10 s, refreshed every 3 s; ends after 60 s | operation | refused: the authority must answer within 1.5 s (waiting for its service that long), else nothing is selected |
+| `runtime_api/clock_not_settled` | onboard clock is not settled: ... | chrony has not settled the clock (aircraft profiles) | gate (condition), once a second | WARN and `runtime_arming_holds` in `iii system status`; the Runtime keeps refusing its own arm |
+| `runtime_api/custom_operation_selected` | Custom Operation is still selected from the last flight; select Hold (iii px4 hold) before arming | PX4's mode is Custom Operation and the aircraft is not on a cable | gate (condition), once a second | as above |
+| `runtime_api/px4_parameter_baseline/<n>` | PX4 parameter baseline being written | `iii px4 param-baseline` writes and reboots; ends after 300 s | operation | refused: nothing is written |
+| `runtime_api/parameter_cold_restart/<n>` | parameter cold restart running | the GUI's "Apply pending constants": the cold restart of III and the activation after it; ends after 300 s | operation | refused: nothing is restarted |
+| `runtime_api/opti_track_calibration/<n>` | OptiTrack body-alignment calibration running | from the accepted start until the result is persisted or the session fails or is cancelled; ends after 300 s | operation | the start is refused before the relay is asked |
+| `runtime_api/cli/<name>/<n>` | iii deploy dev: source sync | a lease the CLI takes through `POST /cli/arming/hold`: `deploy_dev`, `deploy_missions`, `host_provision` from right after the vehicle gate until the restart of the daemon and the Runtime API ends it; `config_sync` around `iii config sync`'s file write; ends at its lease (at most 900 s) unless renewed | operation | the operation runs (III is down: nothing can hold, see below) and reports `arming hold: ... not held` as a warning |
 
-"Best effort" holds never delay their operation and are not waited for (a
-write of a few milliseconds rarely meets one of PX4's requests, every 3 s).
-The Runtime keeps refusing its own (GUI, `iii`) arming for its gates with
-the same text. A PX4 log download is refused while the authority is not
-running or not registered with PX4: it cannot hold.
+A hold is never sent silently into the void. Each client (the daemon's,
+the configuration server's, the Runtime API's, the mission executor's) logs a WARN when it has wanted
+holds it cannot send because the authority does not answer, and again when
+they go out; the daemon's `arming` status and the Runtime's
+`runtime_arming_holds` (both in `iii system status`) carry `reachable` and
+the reason. "Unreachable" means no fresh status from the authority (none, or
+older than 3.5 s) or its hold service not available.
+
+Holds are best effort at both ends, except the PX4 log download's: placing
+one is not confirmed (PX4 asks every 3 s, so an arm in the first seconds of a
+short operation can still pass), and a release is not awaited (PX4 may deny
+arming for up to about 3 s after a release). The mission's arm on the cable
+retries for about 8 s for that reason (`leave_cable_tree.xml`; a gripper-node
+restart on the cable takes the lifecycle hold). The Runtime keeps refusing its
+own (GUI, `iii`) arming for its gates with the same text, and its Arm button
+lists every other active hold.
+
+What holds nothing, by decision (arming audit D10): flight, mission and
+Custom Operation commands; gripper commands, also with the GUI's operator
+override; live tuning in PX4 Hold (it holds, but is never refused); perception
+and overview commands; `iii viz`; auto-boot on/off; `iii flight-data clear`;
+and the laptop-only commands.
+
+Accepted gaps:
+
+- **Nothing holds while III is down** (D5). A shutdown, a cold restart, a
+  daemon restart, `iii deploy dev`, `iii deploy missions` and `iii host
+  provision` stop the authority; from then until it is back, PX4 arms on its
+  own checks. A pilot arming by RC while III is down is a pilot decision;
+  nothing short of a PX4-side change could close the gap. The CLI's lease
+  covers the part before the restart.
+- **`iii api restart` drops the Runtime's gate holds** (D8) for the length of
+  the restart (they lapse with their 10 s ttl and are placed again within a
+  second of the Runtime API being back).
+
+Lifecycle commands that would take III's PX4 modes, the DDS agent or the
+authority from a flying aircraft are refused in flight by the system daemon
+for every entry point alike, and the authority is not stopped while another
+owner holds arming: see
+[supervision-and-process-management.md](supervision-and-process-management.md),
+"Refused in flight".
 
 Safety properties:
 

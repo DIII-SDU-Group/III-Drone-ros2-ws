@@ -497,16 +497,20 @@ CLI and MCP only read it from the drone and ask the drone to change it.
   (`last_selection_refusal`). `iii mission status` prints them; the GUI shows
   the selected mission and the mission status in a header on every page.
 - **Arming and refusals** (arming-hold audit D3). While a selection is applied
-  the executor holds arming at III's arming authority (owner
-  `mission_executor/mission_selection`, ttl 10 s, refreshed every 3 s,
-  released when the selection is applied and stored). After placing the hold
+  the executor holds arming at III's arming authority (an operation hold,
+  owner `mission_executor/mission_selection/<n>`, ttl 10 s, refreshed every
+  3 s, released when the selection is applied and stored, and ending after
+  60 s at the latest even if the selection hangs). After placing the hold
   it refuses the selection when PX4 reports the vehicle armed or in the air, on
   every profile; on `real` and `opti_track` it also refuses when vehicle status
   or the land detector is missing or older than 2.5 s. The executor is the
   lowest layer every entry point passes through; the Runtime API keeps its
   fuller gate above it (nav state, mission or custom operation running), and
-  MCP selects through the Runtime API. The hold is best effort: without an
-  answer from the authority the selection proceeds and its response says so.
+  MCP selects through the Runtime API. A selection is made only on the
+  ground, where the hold matters, so it fails safe: when the authority does
+  not accept the hold within 1.5 s (no authority, its service not there, no
+  answer) the selection is refused and nothing is changed; the refusal says
+  why and the executor logs it.
 
 `iii system boot` performs a simulation-only source/install preflight. It verifies
 the installed local catalog and its source-state attestation, runs an incremental

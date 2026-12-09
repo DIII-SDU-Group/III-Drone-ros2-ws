@@ -2681,6 +2681,12 @@ class DroneAgentTools:
             request.overwrite = bool(kwargs.get("overwrite", False))
             response = self._call_service(self._save_parameters, request, kwargs.get("timeout_sec", 5.0))
             return ToolResult(bool(response.success), {"file": response.file, "message": response.message})
+        if command in {"load", "set"}:
+            refusal = vehicle_safety.simulated_only_refusal(
+                self._profile_evidence(), f"configuration {command}", vehicle_safety.CONFIGURATION_WRITE_WHY
+            )
+            if refusal is not None:
+                return self._safety_refusal(refusal)
         if command == "load":
             request = LoadParameters.Request()
             request.file = kwargs["file"]
@@ -4108,12 +4114,19 @@ class DroneAgentTools:
                     include_dependencies=bool(kwargs.get("include_dependencies", True)),
                 )
             return self._system_start_until_ready(timeout_sec=float(kwargs.get("timeout_sec", 120.0)))
+        # force: on real and opti_track the daemon refuses the in-flight
+        # lifecycle commands (whole-stack stop and restart, shutdown, the DDS
+        # agent or the arming authority, its own restart) while PX4 reports the
+        # aircraft armed or in the air; force overrides only a state PX4 has not
+        # reported, never an armed or flying aircraft.
+        forced = ["--force"] if kwargs.get("force") else []
         if command == "stop":
             args = self._iii_mutation_command("system", "stop")
             if kwargs.get("entity_id"):
                 args.extend(["--select-nodes", str(kwargs["entity_id"])])
                 if kwargs.get("include_dependencies", True):
                     args.append("--include-dependencies")
+            args.extend(forced)
             timeout_sec = float(kwargs.get("timeout_sec", 60.0))
             return self._run_tool_command(args, timeout_sec=timeout_sec, daemon_timeout_sec=timeout_sec)
         if command == "restart":
@@ -4124,16 +4137,21 @@ class DroneAgentTools:
                 args.extend(["--select-nodes", str(kwargs["entity_id"])])
                 if kwargs.get("include_dependencies", True):
                     args.append("--include-dependencies")
+            args.extend(forced)
             timeout_sec = float(kwargs.get("timeout_sec", 180.0))
             return self._run_tool_command(args, timeout_sec=timeout_sec, daemon_timeout_sec=timeout_sec)
         if command == "shutdown":
             args = self._iii_mutation_command("system", "shutdown")
             if kwargs.get("keep_session", False):
                 args.append("--keep-session")
+            args.extend(forced)
             timeout_sec = float(kwargs.get("timeout_sec", 90.0))
             return self._run_tool_command(args, timeout_sec=timeout_sec, daemon_timeout_sec=timeout_sec)
         if command == "daemon_restart":
-            return self._run_tool_command(self._iii_mutation_command("system", "daemon", "restart"), timeout_sec=kwargs.get("timeout_sec", 30.0))
+            return self._run_tool_command(
+                [*self._iii_mutation_command("system", "daemon", "restart"), *forced],
+                timeout_sec=kwargs.get("timeout_sec", 30.0),
+            )
         if command == "status":
             return self._run_tool_command(self._iii_command("system", "status"), timeout_sec=kwargs.get("timeout_sec", 10.0))
         if command == "service_list":
@@ -4141,7 +4159,7 @@ class DroneAgentTools:
         if command == "service_restart":
             timeout_sec = float(kwargs.get("timeout_sec", 60.0))
             return self._run_tool_command(
-                self._iii_mutation_command("system", "service", "restart", str(kwargs["entity_id"])),
+                [*self._iii_mutation_command("system", "service", "restart", str(kwargs["entity_id"])), *forced],
                 timeout_sec=timeout_sec,
                 daemon_timeout_sec=timeout_sec,
             )

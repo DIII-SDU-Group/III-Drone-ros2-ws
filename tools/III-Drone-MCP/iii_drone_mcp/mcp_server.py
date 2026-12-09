@@ -1073,7 +1073,11 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "system",
-                "Run supervised system operations through the III CLI.",
+                "Run supervised system operations through the III CLI. On real and opti_track the system daemon "
+                "refuses stop, restart, shutdown, daemon_restart and a service_restart of micro_ros_agent or "
+                "arming_authority while PX4 reports the aircraft armed or in the air; force overrides only a "
+                "state PX4 has not reported, never an armed or flying aircraft. boot, start and single-entity "
+                "commands are never refused.",
                 _object_schema(
                     {
                         "command": {
@@ -1084,6 +1088,7 @@ class DroneMcpServer:
                         "include_dependencies": {"type": "boolean"},
                         "cold": {"type": "boolean"},
                         "keep_session": {"type": "boolean"},
+                        "force": {"type": "boolean"},
                         "timeout_sec": {"type": "number"},
                     },
                     ["command"],

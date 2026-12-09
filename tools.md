@@ -21,6 +21,8 @@ Use these MCP tools instead of shelling into the container:
   - `boot`, `start`, `stop`, `restart`, `shutdown`, `status`
   - pass `entity_id` for selected-node start/stop/restart when needed
   - pass `include_dependencies=true` for selected-node operational restarts unless deliberately isolating a node
+  - on `real` and `opti_track` the system daemon refuses `stop`, `restart`, `shutdown`, `daemon_restart` and a `service_restart` of `micro_ros_agent` or `arming_authority` while PX4 reports the aircraft armed or in the air; `force=true` overrides only a state PX4 has not reported, never an armed or flying aircraft (`docs/supervision-and-process-management.md` 7.1)
+- Configuration writes (`mcp__iii_drone__.configuration` `set`, `load`) run only against a simulated runtime (`sim`, `hil`): on an aircraft use the GUI or `iii`, which apply the Runtime API's permission gate
 - Logs: `mcp__iii_drone__.logs`
   - capture entity logs instead of running `iii system logs` through `docker exec`
 - Mission deploy flow: `mcp__iii_drone__.workflow_start_mission_deploy`, `workflow_mission_deploy_status`, `workflow_cancel_mission_deploy`

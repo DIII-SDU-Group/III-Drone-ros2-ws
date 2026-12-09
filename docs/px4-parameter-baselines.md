@@ -105,7 +105,11 @@ writes only those parameters, reboots the flight controller, and reads them
 back. A flight controller that already matches is left alone and not rebooted.
 `--dry-run` only shows the difference.
 
-It refuses unless PX4 itself reports disarmed and landed.
+It refuses unless PX4 itself reports disarmed and landed. Through the Pi
+(below), the Runtime API holds arming at III's arming authority while it writes,
+reboots and reads back (owner `runtime_api/px4_parameter_baseline/<n>`, ending
+after 300 s at the latest), and refuses before writing anything when the
+authority does not answer: boot III (`iii system boot`) and run it again.
 
 It reaches the flight controller in one of two ways:
 

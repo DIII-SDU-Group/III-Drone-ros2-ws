@@ -89,6 +89,20 @@ nodes.
   heartbeat missing for 15 s (a hung process) restarts it too. `iii system
   shutdown` stops it; a cold full `iii system restart --cold` is a shutdown
   and a boot, so it restarts it like every boot-level entity.
+- Every write holds arming at III's arming authority while it runs, whoever
+  calls it (the GUI and `iii` through the Runtime API, a calibration's
+  persist, the parameter cold restart's activation, `iii config sync`, the
+  MCP, a plain `ros2 service call`): `apply_configuration_transaction`,
+  `set_parameter_from_gc`, `set_boot_parameter`, `load_parameters`,
+  `sync_default_parameter_set` and `activate_pending_boot_parameters`, each
+  with an owner of its own (`configuration_server/<service>/<n>`) that ends
+  after 60 s at the latest (`arming_hold.py`). A snapshot save and setting the
+  default hold nothing: no live value changes. With the authority unreachable,
+  a ground-only write (a snapshot load, the default sync, a boot-only value,
+  the activation, a batch with a boot-only value) waits up to 5 s for it and
+  is then refused without changing anything; a live write runs with a WARN
+  (live tuning in PX4 Hold is never blocked, and in flight a hold changes
+  nothing). See runtime-launch-and-node-graph.md, "Arming authority".
 - On SIGTERM it finishes the write in progress (a batch Apply or sync holds
   the server's state lock from start to end; up to 15 s, within the daemon's
   20 s stop timeout), then refuses every further write ("the configuration
@@ -298,12 +312,13 @@ reading, is never written to. `hil` and `sim` fly a simulated PX4 and are not
 gated. The Runtime API route applies the same gate again, and refuses during a
 mission or custom operation. Refusals are `III_CONFIG_SYNC_VEHICLE_GATE`.
 
-Arming is held at III's arming authority (owner
-`runtime_api/configuration_sync`) while the sync writes: the Runtime API route
-holds it from the moment its gate passes until the server's result; the file
-write asks the Runtime API to hold it (`POST /cli/configuration/sync-hold`,
-released after the write, or by the Runtime after a 60 s lease). With III shut
-down no authority runs and nothing is held; the result says which applied.
+Arming is held at III's arming authority while the sync writes: the
+configuration server holds it around its batch, as around every write (owner
+`configuration_server/sync_default_parameter_set/<n>`, below); the file write
+takes a lease hold through the Runtime API (`POST /cli/arming/hold`, owner
+`runtime_api/cli/config_sync/<n>`, released after the write, or by the Runtime
+when its 60 s lease ends). With III shut down no authority runs and nothing is
+held; the result says which applied.
 
 From a ground computer the command runs on the Pi and this checkout's tracked
 default travels with it, so an edited default needs no build. A parameter that

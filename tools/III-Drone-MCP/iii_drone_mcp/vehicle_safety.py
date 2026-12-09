@@ -19,6 +19,12 @@ mission executor, bypassing III's own gates, so it refuses here:
 - a forced arm (``px4 arm_direct`` ``force``) and any PX4 parameter write
   (``px4 set_param``) unless the runtime is provably a simulated one: on a
   real aircraft PX4 parameters change only through ``iii px4 param-baseline``;
+- a configuration write (``configuration set``, ``configuration load``)
+  unless the runtime is provably a simulated one: the MCP calls the
+  configuration server's services directly, past the Runtime API's
+  permission gate (boot-only values disarmed and landed only, live values in
+  PX4 Hold or on the ground) that the GUI and ``iii`` go through; the server
+  itself holds arming around every write, whoever calls it;
 - a ROS service call into the charger/gripper node's namespace through the
   generic service tools (its OPEN and bench-open services have their own
   tools and gates; the bench override is CLI-only, interactive).
@@ -175,6 +181,11 @@ def simulated_only_refusal(evidence: ProfileEvidence, action: str, why: str) -> 
 FORCED_ARM_WHY = (
     "a forced arm skips PX4's preflight checks and III's arming gate (a perched aircraft, the "
     "Custom Operation left selected, the PX4 log download)"
+)
+CONFIGURATION_WRITE_WHY = (
+    "on an aircraft, III parameters change through the GUI or `iii` (the Runtime API's permission "
+    "gate: boot-only values only disarmed and landed, live values in PX4 Hold or on the ground), "
+    "which the MCP's direct configuration-server calls would bypass"
 )
 SET_PARAM_WHY = (
     "on a real aircraft PX4 parameters change only through `iii px4 param-baseline --profile "
