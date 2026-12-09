@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# twin: the digital-twin replay of real flights in the SIM world (tools/digital_twin/README.md).
+#
+# Runs in the workspace devcontainer (ROS 2, Gazebo): from the host it finds the
+# main checkout's devcontainer (also from a git worktree of the workspace),
+# passes the X display like `iii viz`, and runs itself there. ROS traffic stays
+# on a local domain (III_TWIN_DOMAIN_ID, default 45, localhost discovery only).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONTAINER_WS=/home/iii/ws
+
+if [[ -d /opt/ros/jazzy && -d "$CONTAINER_WS" && "$(id -un)" == "iii" ]]; then
+  set +u  # the ROS setup scripts read unset variables
+  # shellcheck source=/dev/null
+  source /opt/ros/jazzy/setup.bash
+  # shellcheck source=/dev/null
+  [[ -f "$CONTAINER_WS/install/setup.bash" ]] && source "$CONTAINER_WS/install/setup.bash"
+  set -u
+  export ROS_DOMAIN_ID="${III_TWIN_DOMAIN_ID:-45}" ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+  export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
+  export III_TWIN_ASSETS="${III_TWIN_ASSETS:-$CONTAINER_WS/src/III-Drone-Simulation/Gazebo-simulation-assets}"
+  exec python3 -m iii_twin "$@"
+fi
+
+MAIN="$(cd "$(git -C "$HERE" rev-parse --git-common-dir)/.." && pwd)"
+CID="$(docker ps --filter "label=devcontainer.local_folder=$MAIN" --format '{{.ID}}' | head -n1)"
+if [[ -z "$CID" ]]; then
+  echo "twin: no running devcontainer for $MAIN (./iii-dev container up)" >&2
+  exit 2
+fi
+case "$HERE" in
+  "$MAIN"/*) INSIDE="$CONTAINER_WS/${HERE#"$MAIN"/}" ;;
+  *) echo "twin: $HERE is outside the checkout $MAIN; the devcontainer sees only the checkout" >&2; exit 2 ;;
+esac
+ENVS=(-e "III_TWIN_DOMAIN_ID=${III_TWIN_DOMAIN_ID:-45}")
+if [[ -n "${DISPLAY:-}" ]]; then
+  ENVS+=(-e "DISPLAY=$DISPLAY" -e QT_X11_NO_MITSHM=1)
+  if [[ -n "${XAUTHORITY:-}" && -r "$XAUTHORITY" ]]; then
+    mkdir -p "$MAIN/.cache/iii/viz"
+    install -m 600 "$XAUTHORITY" "$MAIN/.cache/iii/viz/Xauthority"
+    ENVS+=(-e "XAUTHORITY=$CONTAINER_WS/.cache/iii/viz/Xauthority")
+  fi
+fi
+TTY=()
+[[ -t 0 && -t 1 ]] && TTY=(-it)
+exec docker exec "${TTY[@]}" "${ENVS[@]}" --user iii --workdir "$CONTAINER_WS" "$CID" "$INSIDE/twin" "$@"

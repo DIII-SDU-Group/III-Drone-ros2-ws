@@ -285,6 +285,11 @@ conductors and pylons, and the stored overviews, in the stack's `world` frame:
   the median of up to 60 samples at 2 Hz. It is −0.04 m in the 2026-12-08
   14:36 bag. Until the aircraft has stood on the ground, the offset is 0 and
   the caption says "provisional". `--datum-offset <m>` sets it.
+- **Calibration.** `deployment/sites/hca/calibration.yaml` (written by
+  `tools/digital_twin/twin calibrate`, see
+  [digital-twin-replay.md](digital-twin-replay.md)) holds the vertical offset,
+  the residual across the line and the radar mount measured from the
+  2026-12-08 flights.
 - **Stored overviews** (separate layer): `powerline_overview.yaml` and
   `pylon_overview.yaml` from `--overviews DIR`, else `<flight>/overviews/`,
   else `flight-data/<profile>/overviews/`. The bag's own

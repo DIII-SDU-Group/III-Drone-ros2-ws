@@ -25,6 +25,9 @@ Core runtime documentation remains in the package and subsystem guides:
   topics from the Pi over Wi-Fi to RViz on the laptop, replaying pulled
   flights under a terminal UI, and the site's true power-line structure
   (`deployment/sites/`, shared with the workstation's replay tooling).
+- `digital-twin-replay.md` for real field flights replayed in the SIM world
+  (RViz twin, Gazebo kinematic replay), the site's georeferencing and
+  calibration, and the perception metrics against the true conductors.
 - `host-provisioning.md` for the editable Pi workflow.
 - `deployment-hardware-roles.md` for the Pi, PX4, Wi-Fi, and OptiTrack links
   and the stack ROS domain.
