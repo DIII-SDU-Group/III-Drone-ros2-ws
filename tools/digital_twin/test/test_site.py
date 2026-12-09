@@ -73,7 +73,8 @@ def test_the_shared_site_file_supplies_truth_and_field_alignment(assets, tmp_pat
     s = site.load(assets, world="w", site_name="test")
     lat, lon, h = s.frame.to_geodetic(s.conductors[0].points)
     shared = {
-        "format": "iii_powerline_truth", "format_version": 1, "site": "test", "horizontal_datum": "WGS84",
+        "format": "iii_powerline_truth", "format_version": site.shared_truth_module().SITE_FORMAT_VERSION,
+        "site": "test", "horizontal_datum": "WGS84",
         "vertical_datum": {"name": "sim_world_elevation_approx_amsl"}, "ground": {"altitude_m": 16.0},
         "source": {"gazebo_origin": {"latitude_deg": 55.47, "longitude_deg": 10.33, "elevation_m": 16.0}},
         "conductors": [{"id": "conductor_1", "radius_m": 0.0125,
