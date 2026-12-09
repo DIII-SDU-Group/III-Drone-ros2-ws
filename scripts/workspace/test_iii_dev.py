@@ -136,6 +136,10 @@ class IiiDevTests(unittest.TestCase):
             "III_GC_INSTALL_ROOT": str(self.root / "installed-gc"),
             # This computer stores no runtime host (iii host set): iii acts on SIM.
             "III_STORED_HOST_FILE": str(self.root / "config/iii/host.json"),
+            # A private ground-control lock: the default lives in the user's
+            # XDG runtime directory, shared with the real GC lifecycle and with
+            # every other test run, so one stuck or killed run blocked the next.
+            "III_GC_LOCK_DIR": str(self.root / "gc-locks"),
         }
 
     def tearDown(self) -> None:
@@ -151,7 +155,9 @@ class IiiDevTests(unittest.TestCase):
             text=True,
             capture_output=True,
             check=False,
-            timeout=10,
+            # A safety net only: every wait under test has its own short,
+            # configured deadline. Leave headroom for a loaded machine.
+            timeout=30,
         )
 
     def commands(self) -> list[list[str]]:
@@ -1428,34 +1434,37 @@ class IiiDevTests(unittest.TestCase):
             "III_SSH_HOST": "old.local",
             "III_RUNTIME_API_URL": "http://old.local:8765",
         })
-        result = self.run_cli("hil", "status", "--json", "--host", "alternate.local", env=env)
+        # Alternate hosts use the reserved .invalid domain (RFC 6761): their
+        # lookup fails at once. A made-up .local name waits for mDNS (about
+        # 14 s on a host with nss-mdns) and outran the 10 s command timeout.
+        result = self.run_cli("hil", "status", "--json", "--host", "alternate.invalid", env=env)
         self.assertEqual(result.returncode, 0, result.stderr)
         selected = json.loads(capture.read_text())
-        self.assertEqual(selected["args"], ["status", "--json", "--host", "alternate.local"])
+        self.assertEqual(selected["args"], ["status", "--json", "--host", "alternate.invalid"])
         self.assertEqual(selected["env"], {
-            "III_HIL_PI_ENDPOINT": "alternate.local",
+            "III_HIL_PI_ENDPOINT": "alternate.invalid",
             "III_HIL_PI_ADDRESS": "",
-            "III_SSH_HOST": "alternate.local",
-            "III_RUNTIME_HOST": "alternate.local",
-            "III_RUNTIME_API_HOST": "alternate.local",
-            "III_RUNTIME_API_URL": "http://alternate.local:8765",
+            "III_SSH_HOST": "alternate.invalid",
+            "III_RUNTIME_HOST": "alternate.invalid",
+            "III_RUNTIME_API_HOST": "alternate.invalid",
+            "III_RUNTIME_API_URL": "http://alternate.invalid:8765",
         })
 
     def test_hil_start_and_stop_forward_host_argument(self):
         env = self.hil_environment()
         bind_capture = self.root / "gc-bind.json"
         env["FAKE_BIND_CAPTURE"] = str(bind_capture)
-        started = self.run_cli("hil", "start", "--host", "alternate.local", env=env)
+        started = self.run_cli("hil", "start", "--host", "alternate.invalid", env=env)
         self.assertEqual(started.returncode, 0, started.stderr)
-        self.assertIn(["hil", "start", "--host", "alternate.local"], self.commands())
+        self.assertIn(["hil", "start", "--host", "alternate.invalid"], self.commands())
         self.assertEqual(json.loads(bind_capture.read_text()), [
             "--proxy-url", "http://127.0.0.1:8781",
-            "--runtime-url", "http://alternate.local:8765",
+            "--runtime-url", "http://alternate.invalid:8765",
         ])
         self.log.unlink(missing_ok=True)
-        stopped = self.run_cli("hil", "stop", "--host", "alternate.local", env=env)
+        stopped = self.run_cli("hil", "stop", "--host", "alternate.invalid", env=env)
         self.assertEqual(stopped.returncode, 0, stopped.stderr)
-        self.assertIn(["hil", "stop", "--host", "alternate.local"], self.commands())
+        self.assertIn(["hil", "stop", "--host", "alternate.invalid"], self.commands())
 
     def hil_stop_environment(self, *, coordinator_rc=0, gc_rc=0, components=""):
         env = self.hil_environment()
@@ -1533,7 +1542,7 @@ class IiiDevTests(unittest.TestCase):
 
     def test_hil_start_fails_if_ground_control_selects_another_runtime(self):
         env = {**self.hil_environment(), "FAKE_BIND_RC": "1", "FAKE_GC_OWNED_RC": "1"}
-        result = self.run_cli("hil", "start", "--host", "alternate.local", env=env)
+        result = self.run_cli("hil", "start", "--host", "alternate.invalid", env=env)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ground-control runtime selection", result.stderr)
         self.assertIn(["gc", "stop"], self.commands())
