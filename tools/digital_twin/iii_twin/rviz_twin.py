@@ -333,6 +333,11 @@ def run(args) -> int:
         config = Path(__file__).resolve().parents[1] / "rviz" / "twin.rviz"
         rviz = subprocess.Popen(["rviz2", "-d", str(config)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 start_new_session=True)
+    def interrupt(signum, frame):  # a kill ends RViz too (it runs in its own session)
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGHUP, interrupt)
     rclpy.init()
     node = TwinNode(scene, rate=args.rate, start_s=args.start, end_s=args.end, loop=args.loop)
     try:

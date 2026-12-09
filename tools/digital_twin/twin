@@ -20,6 +20,12 @@ if [[ -d /opt/ros/jazzy && -d "$CONTAINER_WS" && "$(id -un)" == "iii" ]]; then
   export ROS_DOMAIN_ID="${III_TWIN_DOMAIN_ID:-45}" ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
   export PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}"
   export III_TWIN_ASSETS="${III_TWIN_ASSETS:-$CONTAINER_WS/src/III-Drone-Simulation/Gazebo-simulation-assets}"
+  if [[ -n "${III_TWIN_SESSION:-}" ]]; then
+    # The host's launcher stops this session by its PID (docker exec does not
+    # forward signals without a terminal).
+    mkdir -p /tmp/iii-twin/sessions
+    echo $$ > "/tmp/iii-twin/sessions/$III_TWIN_SESSION"
+  fi
   exec python3 -m iii_twin "$@"
 fi
 
@@ -44,4 +50,15 @@ if [[ -n "${DISPLAY:-}" ]]; then
 fi
 TTY=()
 [[ -t 0 && -t 1 ]] && TTY=(-it)
-exec docker exec "${TTY[@]}" "${ENVS[@]}" --user iii --workdir "$CONTAINER_WS" "$CID" "$INSIDE/twin" "$@"
+SESSION="twin-$$-$(date +%s%N)"
+ENVS+=(-e "III_TWIN_SESSION=$SESSION")
+stop_session() {
+  docker exec "$CID" bash -c "f=/tmp/iii-twin/sessions/$SESSION; [[ -f \$f ]] && kill -TERM \$(cat \$f) 2>/dev/null; rm -f \$f" \
+    >/dev/null 2>&1 || true
+}
+trap stop_session EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+status=0
+docker exec "${TTY[@]}" "${ENVS[@]}" --user iii --workdir "$CONTAINER_WS" "$CID" "$INSIDE/twin" "$@" || status=$?
+exit "$status"

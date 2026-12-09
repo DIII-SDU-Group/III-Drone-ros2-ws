@@ -166,6 +166,11 @@ def run(args) -> int:
     print(f"Gazebo replay of {scene.flight.id}: {site.world}_twin (partition {PARTITION}), "
           f"{(t_end - t_start) / 1e9:.0f} s at x{args.rate:g}; stop with: twin gazebo {args.flight} --stop", flush=True)
 
+    def interrupt(signum, frame):  # the launcher's stop: end the replay and its gz sim
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGHUP, interrupt)
     recorder = RadarRecorder(env) if args.compare else None
     wall0 = time.monotonic()
     t = t_start
@@ -182,7 +187,8 @@ def run(args) -> int:
             t = t_start + int(elapsed * args.rate * 1e9)
             time.sleep(max(0.0, 1.0 / STEP_HZ - (time.monotonic() - wall0 - elapsed)))
     except KeyboardInterrupt:
-        pass
+        stop()
+        return 130
     result = 0
     if recorder is not None:
         recorder.spin(1.0)
