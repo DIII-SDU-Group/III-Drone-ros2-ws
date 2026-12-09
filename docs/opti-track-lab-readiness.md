@@ -156,8 +156,9 @@ QGroundControl <--telemetry radio--> PX4
     to 1.5 m, holds, returns to 1.2 m, holds, then hands over to PX4 Hold.
   - M2 `opti-track-maneuvers`, "OT Maneuvers": airborne start; a box
     (half-size 0.5 m at 1.2 m) flown stop-and-go and blended, yaw in place
-    ±90° and 180°, a height step to 1.5 m, a waypoint path at 0.3 m/s, then
-    Hold.
+    ±90° and 180°, a height step to 1.5 m, a waypoint path at the real set's
+    interpolation limits, capped in `opti_track` at 1.35 m/s and 0.9 m/s
+    vertically (no tree override since 2026-12-09), then Hold.
   - M3 `opti-track-cycle`: "OT Takeoff" (may arm when started on the ground;
     takes off to 1.2 m; waits up to 60 s for the operator's Proceed intent from
     the GUI and lands if none arrives), then "OT Shuttle" (±0.6 m along y with a

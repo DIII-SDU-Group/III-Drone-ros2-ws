@@ -309,7 +309,8 @@ mounts, gripper geometry, RC and battery values).
       `field-maneuvers`, `field-cycle` and `field-mode-loop` (real, sim, hil;
       experimental): every target is an offset from the origin stored at
       mission start, 3.0 m to 4.0 m above the take-off point and within 2.5 m
-      across, at 0.45 m/s (Mission README, "Field Flight-Basics Missions").
+      across, at the real set's interpolation limits (Mission README,
+      "Field Flight-Basics Missions").
       Remaining: a SIM run of each on the workstation, and the result record.
 - [ ] **A missing peripheral no longer blocks missions.** 2026-12-03: payload,
       perception, sensor and overview entities are optional capabilities

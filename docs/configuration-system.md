@@ -638,11 +638,14 @@ generator.
     `minimum_target_altitude` at use;
   - the fly-to-object tracking session reads the `controlled_cancel_*` limits
     at each certified stop and when a cancellation starts;
-  - the waypoint path resolves the interpolator limits again when a stop
-    replans the rest of the path;
+  - the waypoint path reads the interpolator limits (speed, climb, descent,
+    acceleration, jerk) whenever it plans, including when a stop replans the
+    rest of the path; a goal cannot override them;
   - the maneuver reference client's continuity guard reads the
-    `/mission/reference_continuity_*` tolerances, the cancel jerk bounds and
-    `/mission/reference_loss_timeout_ms` at every evaluation; a tightened
+    `/mission/reference_continuity_*` tolerances, the cancel jerk bounds,
+    `interpolation_max_jerk_m_s3` (the envelope allows the larger jerk) and
+    `/mission/reference_loss_timeout_ms` at every evaluation, the hand-over
+    check of a successor in motion included; a tightened
     envelope latches the fault and begins the bounded stop, as any violation
     does;
   - the Mission battery check reads `/mission/bypass_battery_checks` and the

@@ -322,24 +322,81 @@ def test_tilt_limits_leave_thrust_to_hold_altitude(profile):
         assert parameters["MPC_THR_HOVER"] / math.cos(tilt) < 1.0, name
 
 
-def test_opti_track_speed_limits_are_above_the_commanded_speed():
-    configuration = yaml.safe_load(
+# Share of a PX4 velocity limit the stack may command (Core
+# flight_speed_limits.hpp, kPx4VelocityLimitMargin).
+PX4_VELOCITY_MARGIN = 0.9
+SPEED_CAP_HEADER = "src/III-Drone-Core/include/iii_drone_core/control/flight_speed_limits.hpp"
+PROFILE_CAP_PREFIX = {"real": "kRealProfile", "opti_track": "kOptiTrackProfile"}
+
+
+def _core_speed_caps(profile: str) -> dict[str, float]:
+    import re
+
+    header = (ROOT / SPEED_CAP_HEADER).read_text(encoding="utf-8")
+    margin = float(re.search(r"kPx4VelocityLimitMargin\s*=\s*([0-9.]+);", header).group(1))
+    assert margin == PX4_VELOCITY_MARGIN
+    caps = {}
+    for key, suffix in (("speed", "MaxSpeedCapMS"), ("up", "MaxUpCapMS"), ("down", "MaxDownCapMS")):
+        name = PROFILE_CAP_PREFIX[profile] + suffix
+        caps[key] = float(re.search(name + r"\s*=\s*([0-9.]+);", header).group(1))
+    return caps
+
+
+def _commanded_speed_limits() -> dict[str, float]:
+    parameters = yaml.safe_load(
         (ROOT / "src/III-Drone-Configuration/config/parameter_sets/real/tracked/default.yaml")
         .read_text(encoding="utf-8")
-    )
-    text = yaml.safe_dump(configuration)
-    commanded = float(
-        text.split("/control/trajectory_interpolator/interpolation_max_velocity_m_s:")[1].split()[0]
-    )
+    )["/**"]["ros__parameters"]
+    prefix = "/control/trajectory_interpolator/interpolation_"
+    return {
+        "speed": parameters[prefix + "max_velocity_m_s"],
+        "up": parameters[prefix + "max_up_velocity_m_s"],
+        "down": parameters[prefix + "max_down_velocity_m_s"],
+    }
+
+
+PX4_SPEED_LIMIT = {"speed": "MPC_XY_VEL_MAX", "up": "MPC_Z_VEL_MAX_UP", "down": "MPC_Z_VEL_MAX_DN"}
+
+
+@pytest.mark.parametrize("profile", AIRCRAFT)
+def test_the_stack_never_commands_faster_than_the_profiles_px4_limits(profile):
+    """real and opti_track fly the same `real` parameter set; Core caps it per
+    runtime profile below 90 % of that profile's PX4 limits. The planned
+    speed (a 3-D norm, which bounds the horizontal speed), climb and descent
+    must stay within them, or PX4 clamps the reference and it runs ahead of
+    the vehicle."""
+    px4 = _parameters(profile)
+    caps = _core_speed_caps(profile)
+    commanded = _commanded_speed_limits()
+    for key, px4_name in PX4_SPEED_LIMIT.items():
+        # The cap is 90 % of the baseline: a baseline change must move it.
+        assert caps[key] == pytest.approx(PX4_VELOCITY_MARGIN * px4[px4_name]), (profile, key)
+        effective = min(commanded[key], caps[key])
+        assert effective <= PX4_VELOCITY_MARGIN * px4[px4_name] + 1e-9, (profile, key)
+    # PX4 limits its automatic modes to the maxima by itself; the baselines
+    # must already agree.
+    assert px4["MPC_XY_CRUISE"] <= px4["MPC_XY_VEL_MAX"]
+    assert px4["MPC_VEL_MANUAL"] <= px4["MPC_XY_VEL_MAX"]
+    assert px4["MPC_Z_V_AUTO_UP"] <= px4["MPC_Z_VEL_MAX_UP"]
+    assert px4["MPC_Z_V_AUTO_DN"] <= px4["MPC_Z_VEL_MAX_DN"]
+
+
+def test_the_field_parameters_fly_within_the_field_limits_without_a_cap():
+    # Outdoors the tracked real values themselves are the commanded limits
+    # (the accepted 2.1 m/s; 1.5 m/s up and 1.0 m/s down from 2026-12-09):
+    # the real cap never has to cut them.
+    px4 = _parameters("real")
+    commanded = _commanded_speed_limits()
+    for key, px4_name in PX4_SPEED_LIMIT.items():
+        assert commanded[key] <= PX4_VELOCITY_MARGIN * px4[px4_name], key
+
+
+def test_lab_speed_limits_are_stricter_than_the_field_limits():
     opti_track, real = _parameters("opti_track"), _parameters("real")
-    limits = ("MPC_XY_VEL_MAX", "MPC_Z_VEL_MAX_UP", "MPC_Z_VEL_MAX_DN")
-    for name in limits:
-        # Looser than the stack's fastest reference, tighter than outdoors.
-        assert 2 * commanded <= opti_track[name] <= real[name], name
+    for name in PX4_SPEED_LIMIT.values():
+        assert opti_track[name] < real[name], name
+    lab_caps, field_caps = _core_speed_caps("opti_track"), _core_speed_caps("real")
+    for key in PX4_SPEED_LIMIT:
+        assert lab_caps[key] < field_caps[key], key
     for name in ("MPC_TILTMAX_AIR", "MPC_MAN_TILT_MAX"):
         assert opti_track[name] < real[name], name
-    # PX4 lowers these to the maxima by itself; the baseline must already agree.
-    assert opti_track["MPC_XY_CRUISE"] <= opti_track["MPC_XY_VEL_MAX"]
-    assert opti_track["MPC_VEL_MANUAL"] <= opti_track["MPC_XY_VEL_MAX"]
-    assert opti_track["MPC_Z_V_AUTO_UP"] <= opti_track["MPC_Z_VEL_MAX_UP"]
-    assert opti_track["MPC_Z_V_AUTO_DN"] <= opti_track["MPC_Z_VEL_MAX_DN"]

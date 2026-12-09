@@ -196,7 +196,9 @@ aircraft flies sideways.
         1.2 m, hold, then PX4 Hold.
   - [ ] M2 "OT Maneuvers" (`opti-track-maneuvers`): airborne start; box
         (half-size 0.5 m at 1.2 m) stop-and-go and blended, yaw in place ±90°
-        and 180°, height step to 1.5 m, waypoint path at 0.3 m/s, then Hold.
+        and 180°, height step to 1.5 m, waypoint path at the real set's
+        interpolation limits, capped in `opti_track` at 1.35 m/s and
+        0.9 m/s vertically (no tree override since 2026-12-09), then Hold.
   - [ ] M3 `opti-track-cycle`: "OT Takeoff" (may arm when started on the
         ground; takes off to 1.2 m; waits up to 60 s for the Proceed intent
         from the GUI and lands without it), "OT Shuttle" (±0.6 m along y with a

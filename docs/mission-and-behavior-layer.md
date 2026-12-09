@@ -220,8 +220,10 @@ offsets into world-frame targets and yaws; later modes read the origin from the
 executor's global blackboard (`@field_origin`), which the executor clears when
 a run ends, so a later mode selected on its own fails instead of flying
 elsewhere. Conservative limits: 3.0 m to 4.0 m above the take-off point,
-targets within 2.5 m horizontally of the origin, FlyToPosition at the parameter
-set's 0.45 m/s and at most 0.75 rad/s yaw, waypoint paths at 0.4 m/s. The
+targets within 2.5 m horizontally of the origin, FlyToPosition and waypoint
+paths at the parameter set's trajectory interpolation limits
+(`/control/trajectory_interpolator/interpolation_*`; no tree, mission
+specification or custom operation overrides them). The
 Mission README has the per-mission geometry. In `real`, select the mission on
 the ground (selection needs a disarmed, landed vehicle); III Mission on the RC
 switch starts it only while armed.
@@ -234,12 +236,25 @@ hover 1.5 m below the target conductor and ends in Hold, without gripper
 command or landing; it needs perception and overview only.
 
 Reach Cable, `powerline-approach-experimental` and the other trees that use
-`PowerlineWaypointProvider` keep the start heading during transit and turn
-only at the sensing position (`align_with_cable_at_sensing_position`).
-Nothing on the aircraft must face the conductor, so that turn's yaw
-(`cable_facing_yaw`) is the cable-facing heading folded to whichever of
-facing and facing + 180 degrees is nearer the start heading: the turn is at
-most 90 degrees, and an exact 90 degree tie keeps the facing heading. The
+`PowerlineWaypointProvider` fly the whole departure route as one blended
+`FollowWaypointPath`: through the corridor boundary without stopping, to the
+sensing position below the target conductor, where perception starts. They
+keep the start heading during transit and fly the turn to the cable axis along
+the last segment (`final_yaw`, zero yaw rate where the segment begins and
+ends, within `interpolation_max_yaw_rate_rad_s`). Nothing on the aircraft must
+face the conductor, so that turn's yaw (`cable_facing_yaw`) is the
+cable-facing heading folded to whichever of facing and facing + 180 degrees is
+nearer the start heading: the turn is at most 90 degrees, and an exact 90
+degree tie keeps the facing heading. A blended corner never cuts into the
+corridor: the provider lists in `depart_stop_indices` (and, for Leave Cable's
+single return path, `return_stop_indices`) every corner whose blend triangle
+would reach into the corridor band below half the top clearance above the
+highest conductor; the path stops there instead (the first return waypoint
+below the conductor always stops). A blended `FlyToPosition`
+(`blend_to_next`) hands over in motion only to another `FlyToPosition`, which
+continues from its predecessor's latest reference; Core refuses a
+`FollowWaypointPath` there, and the consumer's continuity guard latches the
+bounded stop on any velocity step at a handover (never on speed alone). The
 approach side and approach point are unchanged. The mission log line
 `Under-cable target overview line id` gives `start_yaw`,
 `raw_cable_facing_yaw` and the folded `cable_facing_yaw`.
