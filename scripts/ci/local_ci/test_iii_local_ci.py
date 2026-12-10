@@ -226,3 +226,19 @@ def test_unknown_branch_is_not_queued(ci, fake_systemd, tmp_path):
     cfg = config(ci, sim_slot=str(tmp_path / "none"))
     ci.poll(cfg, fetch=False, requests=[{"branch": "nope", "sha": None, "mode": None}])
     assert ci.load_state()["queue"] == {} and ci.load_state()["running"] == {}
+
+
+def test_checkout_commands_that_reach_remotes_are_retried(ci, tmp_path):
+    counter = tmp_path / "count"
+    flaky = tmp_path / "flaky.sh"
+    flaky.write_text(f'#!/bin/sh\nn=$(cat {counter} 2>/dev/null || echo 0); echo $((n + 1)) > {counter}\n[ "$n" -ge 2 ]\n')
+    flaky.chmod(0o755)
+    worker = ci.Worker.__new__(ci.Worker)
+    worker.checkout = tmp_path
+    with open(tmp_path / "log", "w") as handle:
+        assert worker.sh_retry(handle, [str(flaky)], network=True, backoff_s=0) == 0
+    assert counter.read_text().strip() == "3"  # failed twice (a network hiccup), then succeeded
+    counter.unlink()
+    with open(tmp_path / "log", "w") as handle:
+        assert worker.sh_retry(handle, [str(flaky)], network=False, backoff_s=0) != 0
+    assert counter.read_text().strip() == "1"  # a local command is not retried

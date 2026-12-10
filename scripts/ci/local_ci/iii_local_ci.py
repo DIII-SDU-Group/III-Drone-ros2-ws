@@ -507,6 +507,19 @@ class Worker:
         return subprocess.run(argv, cwd=cwd, stdout=handle, stderr=subprocess.STDOUT,
                               env=dict(os.environ, **GIT_ENV), timeout=timeout).returncode
 
+    def sh_retry(self, handle, argv: list[str], network: bool, attempts: int = 3, backoff_s: float = 30) -> int:
+        """Run a checkout command; one that talks to remotes gets `attempts` tries."""
+        rc = 1
+        for attempt in range(1, (attempts if network else 1) + 1):
+            rc = self.sh(handle, argv, cwd=self.checkout, timeout=1800)
+            if rc == 0:
+                return 0
+            if network and attempt < attempts:
+                handle.write(f"[iii-local-ci] attempt {attempt} failed (rc {rc}); retrying in {backoff_s:.0f} s\n")
+                handle.flush()
+                time.sleep(backoff_s)
+        return rc
+
     # -- steps
     def do_checkout(self, handle) -> int:
         if not (self.checkout / ".git").exists():
@@ -515,19 +528,23 @@ class Worker:
             argv = [str(maker), str(self.checkout)] if maker.exists() else \
                 ["git", "clone", self.config["remote_url"], str(self.checkout)]
             rc = self.sh(handle, argv, timeout=3600)
-            if rc:
+            if rc and not (self.checkout / ".git").exists():
                 return rc
-        for argv in (
-            ["git", "-c", "submodule.recurse=false", "fetch", "--no-tags", "-q", str(MIRROR),
-             "+refs/heads/*:refs/remotes/ci/*"],
-            ["git", "-c", "submodule.recurse=false", "checkout", "-q", "--force", "--detach", self.sha],
-            ["git", "-c", "submodule.recurse=false", "clean", "-ffdxq",
-             "-e", "/build/", "-e", "/install/", "-e", "/log/", "-e", "/.cache/"],
-            ["git", "submodule", "sync", "--recursive", "--quiet"],
-            ["git", "submodule", "update", "--init", "--recursive", "--force", "--jobs", "8"],
-            ["git", "submodule", "foreach", "--recursive", "--quiet", "git clean -ffdxq"],
+            # A clone whose recursive submodule update failed (a network
+            # hiccup) is completed by the update below, with retries.
+        for argv, network in (
+            (["git", "-c", "submodule.recurse=false", "fetch", "--no-tags", "-q", str(MIRROR),
+              "+refs/heads/*:refs/remotes/ci/*"], False),
+            (["git", "-c", "submodule.recurse=false", "checkout", "-q", "--force", "--detach", self.sha], False),
+            (["git", "-c", "submodule.recurse=false", "clean", "-ffdxq",
+              "-e", "/build/", "-e", "/install/", "-e", "/log/", "-e", "/.cache/"], False),
+            (["git", "submodule", "sync", "--recursive", "--quiet"], False),
+            # Clones and fetches submodules from their remotes (GitHub and the
+            # third-party hosts of PX4's nested submodules).
+            (["git", "submodule", "update", "--init", "--recursive", "--force", "--jobs", "8"], True),
+            (["git", "submodule", "foreach", "--recursive", "--quiet", "git clean -ffdxq"], False),
         ):
-            rc = self.sh(handle, argv, cwd=self.checkout, timeout=1800)
+            rc = self.sh_retry(handle, argv, network)
             if rc:
                 return rc
         handle.write(git("submodule", "status", "--recursive", cwd=self.checkout) + "\n")
