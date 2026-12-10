@@ -90,8 +90,8 @@ flight-data/<profile>/<UTC date>/<UTC start>Z/       one flight
   flight.yaml       the record (below), rewritten atomically as things happen
   timeline.jsonl    append-only events, one JSON object per line, fsynced
   rosbag/           the flight's bag: metadata.yaml, *.mcap (split hourly)
-  rosbag_definitions.json    every recorded type's ros2msg definition (also the
-                             action types the MCAP has none for)
+  rosbag_definitions.json    every recorded type's ros2msg definition (the MCAP
+                             carries them too; older bags and `ros2 bag record` lack the action types)
   px4/<UTC start>Z.ulg       the PX4 log(s) that end in this flight, named by
                              creation (PX4's listed last-write time minus the log's span)
   parameters/active.yaml     the active III parameter set (every managed value in force)
@@ -480,12 +480,17 @@ writes each command decision and result into the timeline
 
 ### Message definitions
 
-`ros2 bag record` (Jazzy) stores no definition for the types an action
+rosbag2's own definition lookup (Jazzy) finds none for the types an action
 generates (`*/_action/feedback`, `*/_action/status`: "Message definition ...
-not found"), so those topics could not be decoded offline. After each bag
-stops the daemon writes `rosbag_definitions.json`: every recorded type's
-complete `ros2msg` definition (with its nested types, as MCAP's schema
-encoding has them), built from the installed interfaces that ran.
+not found", a WARN per action topic at every recording start), and such topics could not be decoded
+offline. `flight_recorder` (iii_drone_core) writes the bag through a
+sequential writer that builds every definition the lookup leaves empty from
+the installed `.msg` and `.action` files, so the MCAP itself carries a
+complete `ros2msg` schema for every topic and the recorder logs no such
+warning. After each bag stops the daemon also writes
+`rosbag_definitions.json` beside it: every recorded type's complete
+definition, for bags recorded without `flight_recorder` (`ros2 bag record`)
+and older flights.
 
 ### Recording health
 
@@ -686,6 +691,16 @@ endpoint of the profile, serving gRPC on `127.0.0.1:50051`. It keeps running
 through daemon and Runtime API restarts. The system daemon (flight data,
 clock, PX4 logs) and the Runtime API (flight commands, GUI telemetry,
 parameters) are both clients of it.
+
+A client subscribes to `core.connection_state()` once per connection to the
+server and keeps that stream through PX4 link losses (the server reports PX4
+lost and back on it). `mavsdk_server` never drops a connection-state
+subscription, not even after its client is gone, and calls every one it ever
+had at each new subscription and at each PX4 discovery or timeout: one per
+reconnect or per short-lived client made its "User callback queue slow"
+bursts grow for the server's lifetime. Short-lived clients (the MCP tools)
+wait for a heartbeat on `telemetry.armed()` instead, which the server drops
+at its first write after the client closed it.
 
 ## Getting the data
 
