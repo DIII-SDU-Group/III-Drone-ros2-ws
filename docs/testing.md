@@ -70,13 +70,17 @@ Every stage's log, the JUnit XML and `summary.txt`/`summary.json` go to
 even after an earlier one failed (tests do not run after a failed build); the
 exit status is 0 only when every stage passed. `--no-build` skips the build.
 
-Measured on the workstation in a 12-CPU container (2026-12-10, deployment
-head 20d197d, warm build):
+Measured on the workstation in a 12-CPU container (2026-12-10; the serial
+suite at deployment head 20d197d, the new one at ddc916d), test time without
+the build:
 
-| | Before (one serial run) | FAST | FULL |
+| | Serial suite (before) | FAST | FULL |
 | --- | --- | --- | --- |
-| Tests (without the build) | 22.6 min | @FAST_TESTS@ | @FULL_TESTS@ |
-| Supervision suite | 9.4 min | @SUP_FAST@ | @SUP_FULL@ |
+| All tests | 22.6 min | 3.1 min | 4.5 min |
+| Supervision package | 9.9 min | 31 s | 1.9 min |
+
+A warm incremental build adds seconds; a cold build of the III packages takes
+about 15 minutes in that container (less with the shared ccache).
 
 If `npm` is unavailable, the script downloads a pinned Node 22 toolchain into
 `.cache/` and runs the frontend commands from there. Set `III_NODE_VERSION` to
