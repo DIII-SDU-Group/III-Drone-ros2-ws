@@ -457,7 +457,10 @@ checkout deployments overwrite.
   `+ - * /`, parentheses and `min(...)`/`max(...)`; for example the
   charger/gripper board thresholds take `min: max(1948, /payload/charger_gripper/board_threshold_low_mode3_mode1)`
   and `max: min(2148, /payload/charger_gripper/board_threshold_high_mode3_mode1)`
-  (their own range and LOW <= HIGH)
+  (their own range and LOW <= HIGH). A refused change names the parameter, its
+  value and the bound, with the expression for a computed bound; the edited
+  parameters are checked first, so raising LOW above HIGH reports LOW
+  ("... = 2130 is above schema maximum 2120 (min(2148, ...))")
 
 Implication:
 - Parameter files encode both values and constraints, not only flat config values.
