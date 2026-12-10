@@ -22,6 +22,9 @@ GZ_GUI_READY_POLL_INTERVAL_SECONDS="${III_SIM_TOOLS_GZ_GUI_READY_POLL_INTERVAL_S
 GZ_GUI_PROC_ROOT="${III_SIM_TOOLS_GZ_GUI_PROC_ROOT:-/proc}"
 PX4_PROC_ROOT="${III_SIM_TOOLS_PROC_ROOT:-/proc}"
 PS_LIST_COMMAND="${III_SIM_TOOLS_PS_COMMAND:-ps -eo pid=,pgid=,comm=,args=}"
+# Where PX4 SITL keeps its instance lock and socket (/tmp); tests use a private
+# directory so parallel tests never share, or remove, each other's locks.
+PX4_RUN_DIR="${III_SIM_TOOLS_PX4_RUN_DIR:-/tmp}"
 HOST_QGC_UDP_PORT="${III_SIM_TOOLS_HOST_QGC_UDP_PORT:-14550}"
 ATTACH=1
 ATTACH_ONLY=0
@@ -403,7 +406,7 @@ EOF
     process_groups="$(px4_simulation_process_groups)"
 
     if [[ -z "${process_groups}" && ( -n "${foreign// /}" ||
-          ( ! -e "/tmp/px4_lock-${PX4_INSTANCE}" && ! -e "/tmp/px4-sock-${PX4_INSTANCE}" ) ) ]]; then
+          ( ! -e "${PX4_RUN_DIR}/px4_lock-${PX4_INSTANCE}" && ! -e "${PX4_RUN_DIR}/px4-sock-${PX4_INSTANCE}" ) ) ]]; then
         return
     fi
 
@@ -426,7 +429,7 @@ EOF
     # The instance lock/socket belong to whichever PX4 holds them; never remove
     # them from under another live owner.
     if [[ -z "${foreign// /}" ]]; then
-        rm -f "/tmp/px4_lock-${PX4_INSTANCE}" "/tmp/px4-sock-${PX4_INSTANCE}"
+        rm -f "${PX4_RUN_DIR}/px4_lock-${PX4_INSTANCE}" "${PX4_RUN_DIR}/px4-sock-${PX4_INSTANCE}"
     fi
 }
 
@@ -630,7 +633,7 @@ print_simulation_status() {
     fi
     echo "host_qgc_transport: host-network udp/${HOST_QGC_UDP_PORT} (lifecycle owned by iii qgc)"
 
-    if [[ -e "/tmp/px4_lock-${PX4_INSTANCE}" || -e "/tmp/px4-sock-${PX4_INSTANCE}" ]]; then
+    if [[ -e "${PX4_RUN_DIR}/px4_lock-${PX4_INSTANCE}" || -e "${PX4_RUN_DIR}/px4-sock-${PX4_INSTANCE}" ]]; then
         echo "px4_instance_state: lock_or_socket_present"
     else
         echo "px4_instance_state: no_lock_or_socket"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-set -euo pipefail
+set -uo pipefail
 
 usage() {
   cat <<'USAGE'
@@ -8,40 +8,95 @@ NAME
   run_iii_test_suite.sh - run the workspace-owned III package test suite
 
 SYNOPSIS
-  scripts/workspace/run_iii_test_suite.sh
+  scripts/workspace/run_iii_test_suite.sh [--fast | --full] [--jobs N]
+                                          [--report-dir DIR] [--no-build]
 
 DESCRIPTION
   Runs the curated III-only test suite for this workspace:
   - ROS package tests for the selected III packages via `colcon test`
+    (C++ tests through ctest, Python packages through pytest)
   - generated TypeScript contract freshness check
   - GUI v2 frontend lint, typecheck, unit tests, and production build
   - top-level integration pytest suite under `tests/`
   - workspace tooling pytest suite under `scripts/workspace` (iii-dev, HIL
     coordinator/launcher, peer resolution; children, Docker, tmux, SSH and
     the Pi are faked, so no live HIL/SIM runtime is touched)
+  - local CI tool tests under `scripts/ci`
   - CLI pytest suite under `tools/III-Drone-CLI/test`
+  - MCP pytest suite under `tools/III-Drone-MCP/test`
+  - last, alone: the ctest tests labelled `timing` (real-time logic on
+    wall-clock deadlines)
+
+  The ROS packages, the pytest suites and the GUI checks run concurrently, and
+  every pytest suite runs on pytest-xdist workers (`-n`, `--dist loadgroup`);
+  ctest runs with `-j`. Every pytest process and every ctest test takes a
+  coordinated ROS domain of its own, so parallel workers never share a graph.
+  Without pytest-xdist (a devcontainer built before it was added to
+  Dockerfile.dev) the pytest suites run serially, with a warning.
 
   This script intentionally excludes third-party package tests.
+
+MODES
+  --fast  (default) The inner-loop suite. Skips the tests marked slow: pytest
+          tests marked `slow` (`dry_configure`, the real-ROS configure of
+          every managed node of every profile) and ctest tests labelled `slow`
+          (a single test over a minute). Everything else runs.
+  --full  Acceptance and CI. Runs everything, including the slow tests, and
+          verifies the submodule lock (scripts/git/verify_submodule_lock.sh).
+
+OPTIONS
+  --jobs N        Parallel workers per suite (default: $III_TEST_JOBS, else
+                  the container's CPU quota, else nproc).
+  --report-dir D  Where per-stage logs, JUnit XML and summary.json/.txt go
+                  (default: log/iii-test-suite/<UTC>-<mode>).
+  --no-build      Skip the colcon build (the install space must be current).
+
+EXIT STATUS
+  0 when every stage passed, 1 otherwise. Every stage runs even after an
+  earlier one failed (except that tests do not run after a failed build); the
+  summary lists each stage's result, time and log.
 USAGE
 }
 
-if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-  usage
-  exit 0
-fi
+mode=fast
+jobs="${III_TEST_JOBS:-}"
+report_dir=""
+do_build=1
+while (($#)); do
+  case "$1" in
+    --fast) mode=fast ;;
+    --full) mode=full ;;
+    --jobs) jobs="${2:?--jobs needs a value}"; shift ;;
+    --report-dir) report_dir="${2:?--report-dir needs a value}"; shift ;;
+    --no-build) do_build=0 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+  shift
+done
 
 workspace_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 workspace_root="$(cd "${workspace_root}/.." && pwd)"
 cd "${workspace_root}"
 
-run_frontend_tests_with_npm() {
-  npm --prefix src/III-Drone-GC/frontend ci --no-audit --no-fund
-  npm --prefix src/III-Drone-GC/frontend run contracts:check
-  npm --prefix src/III-Drone-GC/frontend run lint
-  npm --prefix src/III-Drone-GC/frontend run typecheck
-  npm --prefix src/III-Drone-GC/frontend test
-  npm --prefix src/III-Drone-GC/frontend run build
+cpu_quota_jobs() {
+  # cgroup v2 CPU quota ("max 100000" when unlimited), rounded up.
+  local quota period
+  if read -r quota period 2>/dev/null </sys/fs/cgroup/cpu.max && [[ "$quota" != max ]]; then
+    echo $(((quota + period - 1) / period))
+  fi
 }
+if [[ -z "$jobs" ]]; then
+  jobs="$(cpu_quota_jobs)"
+  [[ -n "$jobs" ]] || jobs="$(nproc)"
+fi
+((jobs >= 1)) || jobs=1
+
+if [[ -z "$report_dir" ]]; then
+  report_dir="log/iii-test-suite/$(date -u +%Y%m%dT%H%M%SZ)-${mode}"
+fi
+mkdir -p "${report_dir}/junit" "${report_dir}/.stages"
+report_dir="$(cd "${report_dir}" && pwd)"
 
 if [[ -n "${ROS_DISTRO:-}" ]] && [[ -f "/opt/ros/${ROS_DISTRO}/setup.sh" ]]; then
   set +u
@@ -67,6 +122,77 @@ packages=(
   iii_drone_gc
 )
 
+# Pytest selection and parallelism.
+# ctest tests labelled `timing` (real-time logic on wall-clock deadlines) run
+# in a last stage of their own, after every other test, so the parallel load
+# cannot starve them.
+marker_args=()
+ctest_select=(-LE timing)
+timing_select=(-L timing)
+if [[ "$mode" == fast ]]; then
+  marker_args=(-m "not slow")
+  ctest_select=(-LE "slow|timing")
+  timing_select=(-L timing -LE slow)
+fi
+xdist_args=()
+if python3 -c 'import xdist' >/dev/null 2>&1; then
+  xdist_args=(-n "$jobs" --dist loadgroup)
+else
+  echo "WARNING: pytest-xdist is not installed (python3-pytest-xdist, in Dockerfile.dev);" \
+       "the pytest suites run serially. Rebuild the devcontainer to get the parallel suite." >&2
+fi
+
+stage_started=()
+run_stage() { # <name> <command...>: run, log and record one stage
+  local name="$1"; shift
+  local log="${report_dir}/${name}.log"
+  local start end rc
+  start=$(date +%s%N)
+  {
+    printf '$'; printf ' %q' "$@"; printf '\n'
+  } >"$log"
+  "$@" >>"$log" 2>&1
+  rc=$?
+  end=$(date +%s%N)
+  printf '%s %s %s\n' "$rc" "$(((end - start) / 1000000))" "${name}.log" >"${report_dir}/.stages/${name}"
+  printf '[%s] %-28s %s %6.1fs\n' "$(date +%H:%M:%S)" "$name" "$([[ $rc == 0 ]] && echo PASS || echo "FAIL($rc)")" \
+    "$(awk -v ms=$(((end - start) / 1000000)) 'BEGIN { print ms / 1000 }')"
+  return "$rc"
+}
+
+skip_stage() { # <name> <reason>
+  printf '%s\n' "$2" >"${report_dir}/$1.log"
+  printf '%s %s %s\n' 1 0 "$1.log" >"${report_dir}/.stages/$1"
+  printf '[%s] %-28s SKIPPED (%s)\n' "$(date +%H:%M:%S)" "$1" "$2"
+}
+
+write_summary() {
+  python3 - "$report_dir" "$mode" "$jobs" "$suite_start" <<'PY'
+import json, sys, time
+from pathlib import Path
+report, mode, jobs, start = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+stages = []
+for path in sorted((report / ".stages").iterdir(), key=lambda p: p.stat().st_mtime):
+    rc, ms, log = path.read_text().split()
+    stages.append({"name": path.name, "rc": int(rc), "seconds": round(int(ms) / 1000, 1), "log": log})
+result = "PASS" if stages and all(s["rc"] == 0 for s in stages) else "FAIL"
+wall = round(time.time() - start, 1)
+summary = {"mode": mode, "jobs": jobs, "result": result, "wall_seconds": wall, "stages": stages}
+(report / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+lines = [f"{result} {mode.upper()} suite in {wall:.0f}s ({jobs} jobs)"]
+lines += [f"  {s['name']:<28} {'PASS' if s['rc'] == 0 else 'FAIL'} {s['seconds']:>7.1f}s  {s['log']}" for s in stages]
+(report / "summary.txt").write_text("\n".join(lines) + "\n")
+print("\n".join(lines))
+PY
+}
+
+suite_start=$(date +%s)
+echo "III test suite: ${mode^^} mode, ${jobs} jobs, report in ${report_dir}"
+if [[ "$mode" == fast ]]; then
+  echo "FAST mode skips the slow tests; run --full for acceptance."
+fi
+
+# ---------------------------------------------------------------- build
 has_stale_colcon_prefix=0
 if [[ -f install/setup.sh ]]; then
   install_prefix="$(sed -n 's/^_colcon_prefix_chain_sh_COLCON_CURRENT_PREFIX=//p' install/setup.sh | head -n 1 | tr -d '"')"
@@ -87,63 +213,154 @@ if (( has_stale_colcon_prefix == 1 )); then
   echo "Detected stale colcon build/install metadata from a different workspace path."
   echo "Cleaning build/, install/, and log/ before rebuilding test targets."
   rm -rf build install log
+  mkdir -p "${report_dir}/junit" "${report_dir}/.stages"
 fi
 
-colcon build \
-  --base-paths src \
-  --packages-up-to \
-  "${packages[@]}"
+build_ok=1
+if (( do_build )); then
+  run_stage build env MAKEFLAGS="${MAKEFLAGS:--j${jobs}}" colcon build \
+    --base-paths src \
+    --parallel-workers "$(( jobs < 6 ? jobs : 6 ))" \
+    --packages-up-to \
+    "${packages[@]}" || build_ok=0
+fi
 
-colcon test \
-  --base-paths src \
-  --packages-select \
-  "${packages[@]}"
+if [[ "$mode" == full ]]; then
+  run_stage submodule_lock ./scripts/git/verify_submodule_lock.sh &
+fi
 
-colcon test-result --verbose
+# ----------------------------------------------------------------- tests
+parallel_args() { # <parallel|serial>: pytest-xdist arguments for a suite
+  if [[ "$1" == parallel ]]; then
+    printf '%s\n' "${xdist_args[@]}"
+  fi
+}
 
-set +u
-. install/setup.sh
-set -u
+ros_package_stage() { # <package> <parallel|serial>: colcon test of one package, then its results
+  local pkg="$1" xdist=()
+  mapfile -t xdist < <(parallel_args "$2")
+  # Results of tests a previous (e.g. full) run executed must not be reported.
+  rm -rf "build/${pkg:?}/test_results" "build/${pkg:?}/pytest.xml"
+  local rc=0
+  colcon --log-base "${report_dir}/colcon-log/${pkg}" test \
+    --base-paths src \
+    --packages-select "$pkg" \
+    --return-code-on-test-failure \
+    --event-handlers console_direct+ \
+    --ctest-args -j "$jobs" --output-on-failure "${ctest_select[@]}" \
+    --pytest-args "${xdist[@]}" "${marker_args[@]}" --durations=25 || rc=$?
+  colcon test-result --test-result-base "build/${pkg}" --verbose || rc=$((rc ? rc : 1))
+  mkdir -p "${report_dir}/junit/${pkg}"
+  find "build/${pkg}" \( -path "build/${pkg}/test_results/*" -o -name pytest.xml \) -name '*.xml' \
+    -exec cp {} "${report_dir}/junit/${pkg}/" \;
+  return "$rc"
+}
 
-python3 src/III-Drone-Contracts/scripts/generate_typescript.py \
-  --output src/III-Drone-GC/frontend/src/generated/contracts.ts \
-  --check
+timing_stage() { # <package...>: the timing-labelled ctest tests, alone
+  colcon --log-base "${report_dir}/colcon-log/timing" test \
+    --base-paths src \
+    --packages-select "$@" \
+    --return-code-on-test-failure \
+    --event-handlers console_direct+ \
+    --ctest-args -j "$jobs" --output-on-failure "${timing_select[@]}"
+  local rc=$?
+  local pkg
+  for pkg in "$@"; do
+    mkdir -p "${report_dir}/junit/${pkg}"
+    find "build/${pkg}/test_results" -name '*.xml' -exec cp {} "${report_dir}/junit/${pkg}/" \; 2>/dev/null
+  done
+  return "$rc"
+}
 
-if command -v npm >/dev/null 2>&1; then
-  run_frontend_tests_with_npm
-elif command -v docker >/dev/null 2>&1; then
-  docker run --rm \
-    -v "${workspace_root}/src/III-Drone-GC/frontend:/app:ro" \
-    -v iii_gc_frontend_npm_cache:/root/.npm \
-    --tmpfs /app/node_modules:rw,exec,size=1g \
-    --tmpfs /app/dist:rw \
-    -w /app \
-    node:22-alpine \
-    sh -lc 'npm ci --no-audit --no-fund && npm run lint && npm run typecheck && npm test && npm run build'
-else
-  node_version="${III_NODE_VERSION:-22.21.1}"
+pytest_stage() { # <name> <parallel|serial> <pythonpath-or-empty> <paths...>
+  local name="$1" xdist=() pythonpath="$3"
+  mapfile -t xdist < <(parallel_args "$2")
+  shift 3
+  PYTHONPATH="${pythonpath}${pythonpath:+${PYTHONPATH:+:}}${PYTHONPATH:-}" \
+    python3 -m pytest "$@" "${xdist[@]}" "${marker_args[@]}" --durations=25 \
+    --junitxml="${report_dir}/junit/${name}.xml" -o junit_family=xunit2
+}
+
+frontend_stages() {
+  local node_bin
+  node_bin="$(ensure_node)" || { skip_stage gui_npm_ci "no Node.js toolchain"; return 1; }
+  PATH="${node_bin}:${PATH}"
+  local npm_prefix=(npm --prefix src/III-Drone-GC/frontend)
+  run_stage gui_npm_ci "${npm_prefix[@]}" ci --no-audit --no-fund || return 1
+  run_stage gui_contracts "${npm_prefix[@]}" run contracts:check
+  run_stage gui_lint "${npm_prefix[@]}" run lint
+  run_stage gui_typecheck "${npm_prefix[@]}" run typecheck
+  run_stage gui_test "${npm_prefix[@]}" test
+  run_stage gui_build "${npm_prefix[@]}" run build
+}
+
+ensure_node() { # prints the directory that holds npm
+  if command -v npm >/dev/null 2>&1; then
+    dirname "$(command -v npm)"
+    return 0
+  fi
+  local node_version="${III_NODE_VERSION:-22.21.1}" node_arch
   case "$(uname -m)" in
     x86_64|amd64) node_arch="x64" ;;
     aarch64|arm64) node_arch="arm64" ;;
-    *)
-      echo "Unsupported architecture for automatic Node.js download: $(uname -m)" >&2
-      exit 1
-      ;;
+    *) echo "Unsupported architecture for automatic Node.js download: $(uname -m)" >&2; return 1 ;;
   esac
-  node_dist="node-v${node_version}-linux-${node_arch}"
-  node_dir="${workspace_root}/.cache/${node_dist}"
+  local node_dist="node-v${node_version}-linux-${node_arch}"
+  local node_dir="${workspace_root}/.cache/${node_dist}"
   if [[ ! -x "${node_dir}/bin/npm" ]]; then
     mkdir -p "${workspace_root}/.cache"
     curl -fsSL "https://nodejs.org/dist/v${node_version}/${node_dist}.tar.xz" \
-      | tar -xJ -C "${workspace_root}/.cache"
+      | tar -xJ -C "${workspace_root}/.cache" || return 1
   fi
-  export PATH="${node_dir}/bin:${PATH}"
-  run_frontend_tests_with_npm
+  echo "${node_dir}/bin"
+}
+
+if (( build_ok )); then
+  set +u
+  . install/setup.sh
+  set -u
+
+  # Three lanes run at the same time: the C++ packages one after another (each
+  # ctest -j), the Python suites one after another (each on pytest-xdist
+  # workers when large enough to gain from them), and the light frontend
+  # checks. The load stays near twice the jobs: timing tests (rates, stalls,
+  # deadlines) keep their margins, which running every suite at once did not.
+  (
+    for pkg in iii_drone_core iii_drone_configuration iii_drone_mission; do
+      run_stage "ros_${pkg#iii_drone_}" ros_package_stage "$pkg" serial
+    done
+  ) &
+
+  (
+    run_stage ros_supervision ros_package_stage iii_drone_supervision parallel
+    run_stage ros_runtime ros_package_stage iii_drone_runtime parallel
+    run_stage ros_contracts ros_package_stage iii_drone_contracts serial
+    run_stage ros_gc ros_package_stage iii_drone_gc serial
+    run_stage pytest_tests pytest_stage pytest_tests parallel "" tests
+    # Workspace tooling tests. The powerline final-test manifest contract skips
+    # itself when the sibling disturbance_nmpc dataset checkout is absent.
+    run_stage pytest_scripts_workspace pytest_stage pytest_scripts_workspace parallel "" scripts/workspace
+    run_stage pytest_cli pytest_stage pytest_cli parallel "${workspace_root}/tools/III-Drone-CLI" \
+      tools/III-Drone-CLI/test
+    run_stage ros_simulation ros_package_stage iii_drone_simulation serial
+    run_stage ros_interfaces ros_package_stage iii_drone_interfaces serial
+    run_stage pytest_scripts_ci pytest_stage pytest_scripts_ci serial "" scripts/ci
+    run_stage pytest_mcp pytest_stage pytest_mcp serial "${workspace_root}/tools/III-Drone-MCP" \
+      tools/III-Drone-MCP/test
+  ) &
+
+  (
+    run_stage contracts_ts python3 src/III-Drone-Contracts/scripts/generate_typescript.py \
+      --output src/III-Drone-GC/frontend/src/generated/contracts.ts --check
+    frontend_stages
+  ) &
+  wait
+  run_stage ros_timing timing_stage iii_drone_core iii_drone_configuration iii_drone_mission \
+    iii_drone_simulation
+else
+  skip_stage tests "the build failed"
 fi
 
-python3 -m pytest tests
-# Workspace tooling tests. The powerline final-test manifest contract skips
-# itself when the sibling disturbance_nmpc dataset checkout is absent.
-python3 -m pytest scripts/workspace
-PYTHONPATH="${workspace_root}/tools/III-Drone-CLI${PYTHONPATH:+:${PYTHONPATH}}" \
-  python3 -m pytest tools/III-Drone-CLI/test
+wait
+write_summary
+grep -q '^PASS' "${report_dir}/summary.txt"

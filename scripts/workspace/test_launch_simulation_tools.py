@@ -148,6 +148,7 @@ def test_rendered_start_repairs_only_the_owned_gazebo_viewer() -> None:
             "III_SIM_TOOLS_GZ_GUI_READY_TIMEOUT_SECONDS": "1",
             "III_SIM_TOOLS_GZ_GUI_READY_POLL_INTERVAL_SECONDS": "0.01",
             "GZ_PARTITION": "iii_hil_fb50fb32be99_0",
+            "III_SIM_TOOLS_PX4_RUN_DIR": str(root / "px4-run"),
         }
         proc_dir = root / "proc" / "4242"
         proc_dir.mkdir(parents=True)
@@ -303,6 +304,7 @@ def _foreign_px4_env(root: Path, px4_partition: str, own_partition: str | None) 
     ps_listing.write_text(f"4321 4321 px4 {build_dir}/bin/px4 -i 97\n", encoding="utf-8")
     proc = root / "proc" / "4321"
     proc.mkdir(parents=True)
+    (root / "px4-run").mkdir()
     (proc / "environ").write_bytes(f"HOME=/home/iii\0GZ_PARTITION={px4_partition}\0".encode())
     env = {
         **os.environ,
@@ -317,6 +319,9 @@ def _foreign_px4_env(root: Path, px4_partition: str, own_partition: str | None) 
         "III_SIM_TOOLS_PX4_COMMAND": "true",
         "III_SIM_TOOLS_PS_COMMAND": f"cat {ps_listing}",
         "III_SIM_TOOLS_PROC_ROOT": str(root / "proc"),
+        # A private PX4 run directory: the real /tmp/px4_lock-97 was shared by
+        # tests running in parallel (one wrote it while another cleaned it).
+        "III_SIM_TOOLS_PX4_RUN_DIR": str(root / "px4-run"),
     }
     env.pop("GZ_PARTITION", None)
     if own_partition is not None:
@@ -339,7 +344,7 @@ def test_sim_stop_leaves_a_hil_owned_px4_and_its_lock_alone() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         env = _foreign_px4_env(root, "iii_hil_fb50fb32be99_0", None)
-        lock = Path("/tmp/px4_lock-97")
+        lock = root / "px4-run" / "px4_lock-97"
         lock.write_text("held by hil", encoding="utf-8")
         try:
             result = run_launcher(env, "--stop")
