@@ -442,7 +442,11 @@ while any **hold** is active.
   authority's log.
 - **PX4 or the agent absent.** The registration runs on its own thread and
   node: while nothing publishes PX4's arming check requests it waits; once
-  PX4 is there it registers (retrying every 5 s when PX4 refuses). When PX4
+  PX4 is there it registers (retrying every 5 s when PX4 refuses). A PX4
+  that is still starting does not answer the first attempts: those are
+  logged at INFO, and only a registration still failing after 30 s is an
+  ERROR (once per failure text; the next registration says after how many
+  seconds of retries it got in). When PX4
   stops asking for 10 s (a PX4 reboot, a DDS agent restart) it drops the
   registration and registers again once PX4 is back. Holds are kept
   meanwhile; `reported_to_px4` starts over with the new registration.
