@@ -129,6 +129,12 @@ simulation, PX4 SITL with it, runs slower than real time, so:
   link) stay on the steady clock: the charger/gripper driver's link timers,
   and the simulated board's frame cadence, which stands for hardware.
 
+Behavior trees use `VehicleDelay` and `VehicleSleep` (vehicle time) instead of
+BT.CPP's `Delay` and `Sleep` (wall time); a lint keeps it so. The MCP's waits on
+the vehicle's progress read `/clock` in `sim` and `hil`
+(`tools/III-Drone-MCP/README.md`, "Waits on the vehicle's progress"). The
+CLI's waits are on processes and I/O only.
+
 ### 2.3 Boot-level entities and stack services
 
 Boot-level entities run whenever III is booted:

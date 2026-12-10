@@ -23,6 +23,20 @@ on `/identity` (on a Pi, the one `iii host provision --profile` provisioned).
 The ground computer's stored host (`iii host set`) belongs to the native `iii`
 on the host and does not apply here.
 
+## Waits on the vehicle's progress
+
+A wait that judges PX4, the vehicle or the simulated world (a take-off, a
+pose and its settle time, a mode, a stable PX4 health report, arm/disarm,
+take-off and land postconditions, powerline detection, the simulated
+battery, the SIM observation tools) measures its timeout in the vehicle's
+time (`iii_drone_mcp/vehicle_time.py`): simulation time read from `/clock`
+when the Runtime API proves a `sim` or `hil` runtime and `/clock` is live,
+the monotonic clock otherwise, so a real aircraft is unchanged. A Gazebo
+slower than real time therefore stretches these waits instead of failing
+them; a stopped simulation still ends a wait after 10x its timeout of wall
+time. Waits on I/O and processes (a message, a service, a publisher match,
+the daemon) stay on the monotonic clock.
+
 ## Gripper and disarm safety
 
 A perched aircraft hangs disarmed under a power line held only by the
