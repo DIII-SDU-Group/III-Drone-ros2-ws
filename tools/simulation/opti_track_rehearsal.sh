@@ -10,7 +10,9 @@
 #   - the Runtime API and the system daemon in profile opti_track, with the
 #     pose relay's host settings (rigid-body ID, the rehearsal's own identity
 #     calibration file) in .config/iii-opti-track.env.
-# Everything shares ROS domain 0, as the SIM stack does.
+# The SIM stack runs in this shell's ROS domain. As in the lab, the gateway's
+# poses are in the lab domain (III_OPTI_TRACK_LAB_ROS_DOMAIN_ID, default 0),
+# which the relay reads from .config/iii-opti-track.env too.
 #
 # Usage (inside the devcontainer): opti_track_rehearsal.sh start|stop|status
 set -euo pipefail
@@ -19,6 +21,7 @@ WORKSPACE_ROOT="${III_SIM_TOOLS_WORKSPACE_ROOT:-/home/iii/ws}"
 SIM_TOOLS="${WORKSPACE_ROOT}/tools/simulation/launch_simulation_tools.sh"
 ADAPTER_SESSION="iii_opti_track_rehearsal"
 RIGID_BODY_ID="${III_OPTI_TRACK_REHEARSAL_RIGID_BODY_ID:-1}"
+LAB_ROS_DOMAIN_ID="${III_OPTI_TRACK_LAB_ROS_DOMAIN_ID:-0}"
 API_ENV_FILE="${WORKSPACE_ROOT}/.config/iii-runtime-api.env"
 API_ENV_BACKUP="${API_ENV_FILE}.before-opti-track-rehearsal"
 # The pose relay's host settings; the daemon and Runtime API units read it.
@@ -55,7 +58,7 @@ start() {
     tmux new-session -d -s "${ADAPTER_SESSION}" -n bridges \
         "bash -lc $(printf '%q' "${setup} && exec ros2 launch iii_drone_simulation sim_assets.launch.py include_diagnostics:=false")"
     tmux new-window -t "${ADAPTER_SESSION}" -n gateway \
-        "bash -lc $(printf '%q' "${setup} && exec ros2 run iii_drone_simulation simulated_lab_mocap_gateway --ros-args -p rigid_body_id:=${RIGID_BODY_ID} -p use_sim_time:=true")"
+        "bash -lc $(printf '%q' "${setup} && exec ros2 run iii_drone_simulation simulated_lab_mocap_gateway --ros-args -p rigid_body_id:=${RIGID_BODY_ID} -p use_sim_time:=true -p lab_domain_id:=${LAB_ROS_DOMAIN_ID}")"
 
     # Keep the operator's own override, but never a rehearsal's leftover.
     if [[ -f "${API_ENV_FILE}" && ! -f "${API_ENV_BACKUP}" ]] &&
@@ -68,8 +71,8 @@ start() {
 
     local calibration
     calibration="$(python3 "${REHEARSAL_PARAMETERS}" prepare "${RIGID_BODY_ID}" | tail -n 1)"
-    printf 'III_OPTI_TRACK_RIGID_BODY_ID=%s\nIII_OPTI_TRACK_CALIBRATION_FILE=%s\n' \
-        "${RIGID_BODY_ID}" "${calibration}" >"${OPTI_TRACK_ENV_FILE}"
+    printf 'III_OPTI_TRACK_RIGID_BODY_ID=%s\nIII_OPTI_TRACK_CALIBRATION_FILE=%s\nIII_OPTI_TRACK_LAB_ROS_DOMAIN_ID=%s\n' \
+        "${RIGID_BODY_ID}" "${calibration}" "${LAB_ROS_DOMAIN_ID}" >"${OPTI_TRACK_ENV_FILE}"
     # The units read the relay's settings at their start (the installer
     # refreshes the daemon unit and restarts it).
     "${WORKSPACE_ROOT}/scripts/systemd/install_dev_systemd_service.sh"
@@ -85,7 +88,9 @@ stop() {
     python3 "${REHEARSAL_PARAMETERS}" restore
     if [[ -f "${API_ENV_BACKUP}" ]]; then
         mv -f "${API_ENV_BACKUP}" "${API_ENV_FILE}"
-    else
+    elif [[ -f "${API_ENV_FILE}" ]] &&
+        grep -qx 'III_RUNTIME_API_PROFILE=opti_track' "${API_ENV_FILE}"; then
+        # Only the rehearsal's own file: a second stop keeps the restored one.
         rm -f "${API_ENV_FILE}"
     fi
     rm -f "${OPTI_TRACK_ENV_FILE}"
