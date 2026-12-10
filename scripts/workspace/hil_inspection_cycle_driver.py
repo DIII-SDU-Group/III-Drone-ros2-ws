@@ -47,8 +47,9 @@ from px4_msgs.msg import (
     VehicleLocalPosition,
     VehicleStatus,
 )
-from iii_drone_interfaces.msg import ChargerStatus, GripperStatus, StringStamped
-from iii_drone_interfaces.srv import GripperCommand
+from iii_drone_interfaces.msg import StringStamped
+from magnetic_charger_gripper_interfaces.msg import ChargerStatus, GripperStatus
+from magnetic_charger_gripper_interfaces.srv import GripperCommand
 
 # The Pi developer image keeps the MCP helpers as workspace source rather than
 # an installed wheel.  Resolve that source path from this script so the

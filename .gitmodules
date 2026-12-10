@@ -75,3 +75,7 @@
 	path = src/III-Drone-Runtime
 	url = git@github.com:DIII-SDU-Group/III-Drone-Runtime.git
 	branch = main
+[submodule "src/magnetic-charger-gripper-ros2"]
+	path = src/magnetic-charger-gripper-ros2
+	url = git@github.com:DIII-SDU-Group/magnetic-charger-gripper-ros2.git
+	branch = main

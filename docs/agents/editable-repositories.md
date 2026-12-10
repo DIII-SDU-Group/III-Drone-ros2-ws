@@ -12,6 +12,9 @@ This contract applies to the workspace and these editable III repositories:
 - `src/III-Drone-Simulation`
 - `src/III-Drone-Supervision`
 - `tools/III-Drone-CLI`
+- `src/magnetic-charger-gripper-ros2` (public: nothing private or
+  III-specific goes into it; its pin is on its `main`,
+  `docs/dependency-governance.md`)
 
 Forks, PX4, vendor dependencies, recursive dependencies, generated build trees,
 datasets, sealed evidence, and unrelated user changes are outside this edit

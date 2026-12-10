@@ -65,6 +65,10 @@ packages=(
   iii_drone_simulation
   iii_drone_supervision
   iii_drone_gc
+  # The public charger/gripper driver (src/magnetic-charger-gripper-ros2).
+  magnetic_charger_gripper_interfaces
+  magnetic_charger_gripper
+  magnetic_charger_gripper_sim
 )
 
 has_stale_colcon_prefix=0

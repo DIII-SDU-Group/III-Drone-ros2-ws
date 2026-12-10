@@ -1,5 +1,10 @@
 # Simulated Charger/Gripper Implementation Plan
 
+> Historical plan. The simulated board it led to is now
+> `magnetic_charger_gripper_sim` in the public driver repository
+> (`src/magnetic-charger-gripper-ros2`); the paths below are the original ones.
+> See [charger/gripper safety](charger-gripper-safety.md) section 8.
+
 ## Purpose
 
 The simulated charger/gripper should model the real integrated gripper and energy harvesting unit closely enough that mission logic, ground control, and operator workflows can be tested without special-case simulation behavior.

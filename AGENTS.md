@@ -153,6 +153,7 @@ These are core project code and can be edited when the task needs it:
 - `src/III-Drone-Runtime`: runtime-host control plane (`iii-runtime-api`, daemon client, host adapters).
 - `src/III-Drone-GC`: ground control/operator tooling package.
 - `tools/III-Drone-CLI`: main CLI used for canonical bringup.
+- `src/magnetic-charger-gripper-ros2`: the charger/gripper driver, its interfaces and simulated board. **Public** (MIT): keep it free of III-specific code and of anything private (hostnames, addresses, keys, credentials, site data, firmware internals); III's integration stays in the III repositories (`docs/charger-gripper-safety.md` section 8, `docs/dependency-governance.md`).
 
 ### 5.2 Forked open-source libraries (ask for verification first)
 

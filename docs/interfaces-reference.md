@@ -35,12 +35,17 @@ Perception/environment messages:
 - `SingleLine`, `ProjectionPlane`, `Powerline`
 - `PLMapperCommand` (command payload message)
 
-Payload/aux messages:
+Payload messages and services, in `magnetic_charger_gripper_interfaces` (the
+public driver repository `src/magnetic-charger-gripper-ros2`; until
+2026-12-10 in `iii_drone_interfaces`, same fields):
 - `GripperStatus` (what the board reports), `ChargerStatus`, `ChargerOperatingMode`
 - `GripperCommandState` (the charger/gripper node's commanded state, board
   status and frame age, last refused OPEN; latched on
   `/payload/charger_gripper/gripper_commanded`; see
   [charger/gripper safety](charger-gripper-safety.md))
+- `GripperCommand`, `GripperBenchOpen` (services)
+
+Aux messages:
 - `StringStamped`, `TrajectoryMode`, `TrajectoryComputeTime`
 
 Most central message semantically:

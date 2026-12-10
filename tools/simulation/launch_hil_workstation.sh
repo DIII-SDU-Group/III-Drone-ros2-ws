@@ -1267,7 +1267,7 @@ start_adapters() {
     bridge_command="source '${WORKSPACE_ROOT}/setup/setup_dev.bash' && ${ros_env} && exec ros2 launch iii_drone_simulation sim_assets.launch.py include_diagnostics:=false use_camera_rate_limiter:=true camera_output_topic:=/simulation/local/cable_camera/image_raw camera_rate_hz:=${CAMERA_RATE_HZ}"
     # The payload uses the same PX4 BatteryStatus input and SimBatteryCharge
     # output as SIM. Both topics cross the Pi/workstation Fast DDS link.
-    payload_command="source '${WORKSPACE_ROOT}/setup/setup_dev.bash' || exit; ${ros_env}; ros2 run iii_drone_simulation sim_charger_gripper_node --ros-args -p use_sim_time:=true & node_pid=\$!; for attempt in {1..60}; do ros2 lifecycle get /payload/charger_gripper/charger_gripper >/dev/null 2>&1 && break; sleep 0.5; done; ros2 lifecycle set /payload/charger_gripper/charger_gripper configure && ros2 lifecycle set /payload/charger_gripper/charger_gripper activate; wait \${node_pid}"
+    payload_command="source '${WORKSPACE_ROOT}/setup/setup_dev.bash' || exit; ${ros_env}; ros2 run magnetic_charger_gripper_sim sim_charger_gripper_node --ros-args -p use_sim_time:=true -p bench_interlock:=iii_drone_simulation/IIIBenchInterlock & node_pid=\$!; for attempt in {1..60}; do ros2 lifecycle get /payload/charger_gripper/charger_gripper >/dev/null 2>&1 && break; sleep 0.5; done; ros2 lifecycle set /payload/charger_gripper/charger_gripper configure && ros2 lifecycle set /payload/charger_gripper/charger_gripper activate; wait \${node_pid}"
     # The Pi owns dynamic world-to-drone TF from PX4 odometry. This adapter
     # publishes only the simulated payload statics, preventing Gazebo
     # ground-truth odometry from competing with the controller's PX4 state.
