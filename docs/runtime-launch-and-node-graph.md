@@ -125,6 +125,14 @@ simulation, PX4 SITL with it, runs slower than real time, so:
   tree node it creates (`iii_drone_mission/utils/sim_time.hpp`); the PX4 mode
   node keeps its clock, and its gripper and PX4 sample ages use the
   executor's clock (`ModeProvider::vehicle_clock`);
+- the maneuver reference stream runs on ROS timers, so it follows `/clock`
+  as well: its deadlines (delivery, continuity, the reference-loss stop and
+  bounded recovery, ACK and claim ages, the controlled-stop trajectory) are
+  measured in the node's ROS time (`iii_drone::control::maneuver::StreamClock`,
+  a time type that cannot be mixed with a steady one), and the terminal and
+  cancellation proofs of the maneuvers in vehicle time. Mission's wait for
+  a bounded recovery that owns the stream before a dispatch uses the same
+  ROS time. Service calls and other real I/O waits stay steady;
 - liveness checks of real I/O (serial bytes, processes, the timers that poll a
   link) stay on the steady clock: the charger/gripper driver's link timers,
   and the simulated board's frame cadence, which stands for hardware.
@@ -134,6 +142,17 @@ BT.CPP's `Delay` and `Sleep` (wall time); a lint keeps it so. The MCP's waits on
 the vehicle's progress read `/clock` in `sim` and `hil`
 (`tools/III-Drone-MCP/README.md`, "Waits on the vehicle's progress"). The
 CLI's waits are on processes and I/O only.
+
+To test this, slow the simulation with CPU contention, not with Gazebo's
+physics real-time factor. Lowering `real_time_factor` (`set_physics`) puts
+PX4 SITL out of step with Gazebo: in two runs at 0.3x and 0.48x the vehicle
+climbed to about 216 m in PX4's own modes. Contention keeps PX4 and Gazebo in
+lockstep through `/clock`. Let the stack boot and start unloaded, because a
+starved boot fails registration. Then restrict the devcontainer
+(`docker update --cpuset-cpus <set> --cpus 3.5`) and run a busy loop on
+the other cores. On a 32-core workstation, cores 0-23 with 3.5 CPUs plus
+a busy loop on cores 24-31 held 0.49-0.55x, and reach-charge-leave completed.
+Restore the container's limits afterwards.
 
 ### 2.3 Boot-level entities and stack services
 
