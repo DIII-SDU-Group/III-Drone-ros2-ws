@@ -37,6 +37,8 @@ DURATIONS = {
     "iii_drone_core": (85, 90), "iii_drone_configuration": (31, 33), "iii_drone_mission": (20, 20),
     "iii_drone_simulation": (28, 28), "iii_drone_interfaces": (1, 1), "iii_drone_supervision": (30, 120),
     "iii_drone_runtime": (12, 12), "iii_drone_contracts": (2, 2), "iii_drone_gc": (4, 4),
+    "magnetic_charger_gripper": (95, 95), "magnetic_charger_gripper_sim": (85, 85),
+    "magnetic_charger_gripper_interfaces": (2, 2),
 }
 NEW_PACKAGE_S = 60
 PYTEST_SUITES_S = 70     # tests/, scripts/workspace, scripts/ci, CLI and MCP: the Python lane's own suites
