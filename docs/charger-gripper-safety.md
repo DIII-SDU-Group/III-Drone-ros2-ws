@@ -247,7 +247,10 @@ iii payload gripper open --bench --host <pi>
     bench interlock);
   - the node saw the gripper latch while PX4 reported the aircraft armed (a
     cable landing) and has not seen a ground disarm with the gripper OPEN
-    since.
+    since. During a cable landing (a cable mission mode active, or Core's
+    fresh awareness on the cable, the interlock's `expected_latch`) the node
+    logs that latch as INFO; a latch while armed with no cable landing in
+    progress is a WARN.
 
   It logs the request and the OPEN at ERROR level with `BENCH OVERRIDE` and
   the requesting user and host.
@@ -601,6 +604,12 @@ Never run SIM on the field laptop. Hand this to the workstation:
   it only in modes where its position controller runs (Position, Hold,
   Mission, offboard and III's external modes). In Stabilized or Acro, a gated
   OPEN is refused while the board reports CLOSED (the GUI's Open is not).
+- Clocks (SIM): the driver measures PX4 sample ages on its ROS clock under
+  `use_sim_time` (simulation time) and its board link on the steady clock;
+  the latch evidence (Core, Mission) and the trees' timeouts run on simulation
+  time (`docs/runtime-launch-and-node-graph.md` section 2.2). A simulation at
+  0.3 x real time therefore needs about three times as many board frames for
+  the latch confirmation (the simulated board sends at its real-time rate).
 - The GUI's Open drops a perched aircraft: nothing in the stack asks for a
   confirmation or checks the aircraft's state first. Only the operator's
   judgement and the Payload page's state (Closed (latched), the cable hold)
