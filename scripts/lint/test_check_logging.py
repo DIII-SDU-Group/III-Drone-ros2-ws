@@ -145,3 +145,27 @@ def test_bare_failure_messages_are_reported():
     assert _cpp('void f() {\n    RCLCPP_ERROR(get_logger(), "Configuration failed.");\n}\n') == ["bare-message"]
     assert _cpp('void f() {\n    RCLCPP_ERROR(get_logger(), "configure failed: %s", why);\n}\n') == []
     assert _py('def f():\n    LOGGER.error("Process is not running.")\n') == [("bare-message", 2)]
+
+
+def test_a_method_a_tick_calls_is_a_callback_too():
+    """A BT condition's onTick() called evaluate(), which logged at INFO on
+    every tick (9 lines/s while Leave Cable re-confirmed the latch)."""
+    source = """
+BT::NodeStatus Verify::onTick(const Msg & msg) {
+    return evaluate(now());
+}
+BT::NodeStatus Verify::evaluate(const rclcpp::Time & now) {
+    RCLCPP_INFO(logger, "latched");
+    return check(now);
+}
+bool Verify::check(const rclcpp::Time & now) {
+    RCLCPP_WARN(logger, "two calls deep: not followed");
+    RCLCPP_INFO(logger, "on change");  // log: edge last_
+    return true;
+}
+void Verify::configure() {
+    RCLCPP_INFO(logger, "once at configure");
+}
+"""
+    findings = cl.check_cpp(Path("x.cpp"), source, {"cpp-callback"})
+    assert [finding.line for finding in findings] == [6]
