@@ -7,8 +7,9 @@ Checks, each a rule of the logging conventions:
     In a C++ callback body (a lambda passed to ``create_subscription``,
     ``create_wall_timer`` or ``create_timer``; a method bound with
     ``std::bind(&X::m`` in such a call; a method named ``*Callback``,
-    ``*Timer``, ``tick``, ``onRunning``, ``computeReference`` or
-    ``updateSetpoint``) an ``RCLCPP_INFO|WARN|ERROR`` must be ``_THROTTLE`` or
+    ``*Timer``, ``tick``, ``onTick``, ``onRunning``, ``computeReference`` or
+    ``updateSetpoint``; and a method of the same file that ``tick``,
+    ``onTick`` or ``onRunning`` calls) an ``RCLCPP_INFO|WARN|ERROR`` must be ``_THROTTLE`` or
     ``_ONCE``, or carry a ``// log: <kind>`` marker on its first line or the
     line above (``edge <flag>``, ``once-per-goal``, ``per-request``,
     ``throttled ...``, ``once``); the marker on the callback's header line
@@ -50,7 +51,9 @@ PY_MARKER = re.compile(r"#\s*log:\s*(" + "|".join(re.escape(kind) for kind in MA
 PY_SILENT = re.compile(r"#\s*silent:\s*\S")
 PY_CLI = re.compile(r"#\s*log:\s*cli\b")
 
-CPP_CALLBACK_NAME = re.compile(r"(Callback|Timer)$|^(tick|onRunning|computeReference|updateSetpoint)$")
+CPP_CALLBACK_NAME = re.compile(r"(Callback|Timer)$|^(tick|onTick|onRunning|computeReference|updateSetpoint)$")
+CPP_TICK_NAME = re.compile(r"^(tick|onTick|onRunning)$")
+CPP_CALL = re.compile(r"\b(\w+)\s*\(")
 CPP_UNTHROTTLED = re.compile(r"\bRCLCPP_(INFO|WARN|ERROR)\s*\(")
 CPP_REGISTRATION = re.compile(r"\bcreate_(subscription|wall_timer|timer)\s*(<[^;{}]*?>)?\s*\(")
 CPP_BIND = re.compile(r"std::bind\s*\(\s*&\s*(?:\w+::)*(\w+)")
@@ -190,8 +193,20 @@ def check_cpp(path: Path, source: str, rules: set[str]) -> list[Finding]:
     if "cpp-callback" in rules:
         lambdas, bound = _registered_callbacks(blank)
         regions = list(lambdas)
-        for name, header, start, end in _function_bodies(blank):
-            if CPP_CALLBACK_NAME.search(name) or name in bound:
+        bodies = _function_bodies(blank)
+        callbacks = {name for name, _, _, _ in bodies if CPP_CALLBACK_NAME.search(name) or name in bound}
+        # A method a behavior-tree tick calls runs at the tree's rate too: a
+        # condition's onTick() logged at INFO from evaluate() at 9 Hz
+        # (2026-12-10). Same-file methods called directly from a tick.
+        defined = {name for name, _, _, _ in bodies}
+        for name, _, start, end in bodies:
+            if not CPP_TICK_NAME.match(name):
+                continue
+            for call in CPP_CALL.finditer(blank, start, end):
+                if call.group(1) in defined:
+                    callbacks.add(call.group(1))
+        for name, header, start, end in bodies:
+            if name in callbacks:
                 regions.append((header, start, end))
         seen: set[int] = set()
         for header, start, end in regions:
