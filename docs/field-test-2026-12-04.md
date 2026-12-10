@@ -371,7 +371,14 @@ its start heading; nothing on it must face the conductor. Since 2026-12-09
 the turn is flown along the last segment of the single blended approach path
 (`follow_departure_route_to_sensing_position`, no stop at the corridor
 boundary); check the mission log's `raw_cable_facing_yaw` / `cable_facing_yaw`.
-Not SIM-qualified yet.
+SIM-qualified on 2026-12-10 (`sim` set, 0.45 m/s): from a start 8.8 m off
+the corridor the approach to the sensing position took 19.3 s (P2) and
+19.6 s (P3) against 31.8 s and 30.7 s on the previous trees, with no stop
+between the start and the sensing hover, the turn (0.40 rad) flown along the
+last segment, the path completing 0.33-0.37 s after its planned end and no
+blocked terminal phase. From the far side (over the top at 12.56 m) the
+folded turn was 0.75 rad where the unfolded one would have been 2.40 rad.
+The closest approach to a conductor stayed at the planned 2.0 m.
 
 ### P3. Cable landing and take-off (only when every gate holds)
 
