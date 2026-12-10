@@ -10,6 +10,7 @@ import signal
 import subprocess
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 
@@ -760,11 +761,20 @@ class IiiDevTests(unittest.TestCase):
             " print('III_HIL_PROGRESS|workstation_start|done|Workstation PX4 and Gazebo started', flush=True)\n",
             encoding="utf-8",
         )
+        # stderr goes to a file and the rest of stdout is read from the same
+        # buffered reader as the first lines: communicate() reads the pipe
+        # itself and missed the lines readline() had already buffered (the
+        # "[wait]" line, whenever it arrived in one chunk with "[start]":
+        # 2026-12-10, under load).
+        stderr_file = tempfile.TemporaryFile(mode="w+")
+        self.addCleanup(stderr_file.close)
         process = subprocess.Popen(
             [str(ENTRYPOINT), "hil", "start"],
             cwd=WORKSPACE, env=env, text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=stderr_file,
         )
+        watchdog = threading.Timer(30, process.kill)
+        watchdog.start()
         try:
             observed = []
             while True:
@@ -774,17 +784,48 @@ class IiiDevTests(unittest.TestCase):
                     break
                 self.assertTrue(line, "HIL start ended without stage progress")
             self.assertIsNone(process.poll(), "progress arrived only after completion")
-            stdout, stderr = process.communicate(timeout=10)
+            stdout = process.stdout.read()
+            process.wait(timeout=10)
         finally:
+            watchdog.cancel()
             if process.poll() is None:
                 process.kill()
-                process.communicate(timeout=5)
+                process.wait(timeout=5)
+            process.stdout.close()
+        stderr_file.seek(0)
+        stderr = stderr_file.read()
         output = "".join(observed) + stdout
         self.assertEqual(process.returncode, 0, stderr)
         self.assertIn("[done] Workstation PX4 and Gazebo started", output)
         self.assertIn("[wait] runtime=ready vehicle=waiting checks=waiting workstation=ready", output)
         self.assertNotIn("raw child diagnostic", output)
         self.assertIn("raw child diagnostic", (self.root / "hil-logs" / "latest.log").read_text())
+
+    def test_hil_start_renders_a_progress_record_written_in_parts(self):
+        # The progress reader polls the coordinator's log while it is written:
+        # a record caught half written (no newline yet) is completed by the
+        # next read, never dropped (2026-12-10: under load a "[wait]" record
+        # was lost).
+        env = self.hil_environment()
+        coordinator = Path(env["III_DEV_HIL_COORDINATOR"])
+        coordinator.write_text(
+            "import json,sys,time\n"
+            "if sys.argv[1:] == ['status','--json']:\n"
+            " print(json.dumps({'state':'ready','components':{'pi_runtime':'ready','workstation':'ready','gazebo_viewer':'running','ground_control':'ready'},'viewer_state':'running','render_mode':'rendered','gc_url':'http://127.0.0.1:5174','log_path':'test.log'}))\n"
+            "else:\n"
+            " sys.stdout.write('III_HIL_PROGRESS|readiness|update|runtime=ready vehi'); sys.stdout.flush()\n"
+            " time.sleep(0.7)\n"
+            " sys.stdout.write('cle=waiting checks=waiting workstation=ready\\n'); sys.stdout.flush()\n"
+            " time.sleep(0.5)\n"
+            " sys.stdout.write('III_HIL_PROGRESS|workstation_start|done|Workstation PX4 and Gazebo started'); sys.stdout.flush()\n",
+            encoding="utf-8",
+        )
+        result = self.run_cli("hil", "start", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[wait] runtime=ready vehicle=waiting checks=waiting workstation=ready", result.stdout)
+        self.assertEqual(result.stdout.count("[wait] "), 1, result.stdout)
+        # The last record, without a newline, is drained at the end.
+        self.assertIn("[done] Workstation PX4 and Gazebo started", result.stdout)
 
     def test_hil_start_heartbeat_and_failure_do_not_report_false_completion(self):
         env = {**self.hil_environment(), "III_HIL_PROGRESS_HEARTBEAT_SEC": "1"}
