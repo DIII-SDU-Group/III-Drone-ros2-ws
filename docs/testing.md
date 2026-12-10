@@ -37,31 +37,46 @@ about 2 minutes per profile) and Core's
 test `slow` only on that ground, and only when FULL keeps it: CI runs FULL on
 `deployment-infrastructure-redesign` and `int-*` ([local CI](local-ci.md)).
 
-### Parallelism
+### Packages and parallelism
 
-- Three lanes run at once: the C++ packages one after another (each
-  `ctest -j`), the Python suites one after another (each on pytest-xdist
-  workers, `-n <jobs> --dist loadgroup`, when large enough to gain from them),
-  and the frontend checks. The load stays near twice the job count, so tests
-  with timing margins keep them.
+- The III packages are found, not listed: every package `colcon list` finds
+  under `src/` except those of the forked and third-party submodules (CLAUDE.md
+  5.2 and 5.3) and `example_*` (`scripts/workspace/suite_plan.py packages`). A
+  new III repository or package (e.g. the charger/gripper driver's three) is
+  built and tested without editing the suite.
+- Three lanes run at once: two lanes of packages, balanced by their measured
+  durations (a package without a measurement counts 60 s; `suite_plan.py
+  lanes`), the second followed by the pytest suites, and the frontend checks.
+  The load stays near twice the job count, so tests with timing margins keep
+  them.
 - ctest tests labelled `timing` (real-time logic on wall-clock deadlines, e.g.
   Core's odometry ingress starvation and maneuver reference handoff tests) run
-  last, in a stage of their own, after everything else has finished.
-- Every pytest process (each xdist worker too) and every isolated ctest test
-  takes a coordinated ROS domain of its own (`domain_coordinator`, the test
-  conftests and `test/ros_domain_isolated_runner.py`), with discovery on
-  localhost, so parallel workers never share a graph. Tests keep their files
-  under pytest's per-worker temporary directories; a test must not use a fixed
-  path, port or lock shared with another test or with the live workspace (see
-  `III_DEV_LOCK_DIR`, `III_SIM_TOOLS_PX4_RUN_DIR` and `III_GC_LOCK_DIR` in the
-  tooling tests).
-- Tests that must share one process's state under xdist carry the same
-  `pytest.mark.xdist_group` (the four `dry_configure` profiles each have one,
-  so they run on four workers at once).
+  last, in a stage of their own over every CMake package, after everything
+  else has finished.
+- Isolation: every stage runs in a ROS domain taken through
+  `domain_coordinator` and held for the stage, and a Gazebo partition of its
+  own (`suite_plan.py isolate`); every pytest process (each xdist worker too)
+  and every isolated ctest test takes a coordinated domain of its own on top
+  (the test conftests and `test/ros_domain_isolated_runner.py`). A test that
+  needs more domains takes them through `domain_coordinator` as well, never a
+  fixed or pid-derived number: such a pick in the visualization bridge tests
+  shared a graph with a charger/gripper simulation test in parallel
+  (bundle2b, 2026-12-10). Tests keep their files under pytest's per-worker
+  temporary directories; a test must not use a fixed path, port or lock shared
+  with another test or with the live workspace (see `III_DEV_LOCK_DIR`,
+  `III_SIM_TOOLS_PX4_RUN_DIR` and `III_GC_LOCK_DIR` in the tooling tests).
+- A package's pytest suite runs on xdist workers only when its test conftest
+  gives each worker its own domain (it handles `PYTEST_XDIST_WORKER`). Tests
+  that must share one process's state carry the same `pytest.mark.xdist_group`
+  (the four `dry_configure` profiles each have one, so they run on four
+  workers at once).
 - `--jobs N` (or `III_TEST_JOBS`) sets the workers per suite; the default is
   the container's CPU quota, else `nproc`. Without pytest-xdist
   (`python3-pytest-xdist`, installed by `Dockerfile.dev`; a devcontainer built
   before it needs a rebuild) the pytest suites run serially, with a warning.
+- `--repeat PACKAGE:N` runs one package's suite N times in a lane of its own
+  beside the others: the way to hunt, or disprove, a flake under the parallel
+  load.
 
 ### Results
 
