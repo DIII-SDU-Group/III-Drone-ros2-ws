@@ -50,3 +50,22 @@ def test_log_scan_of_a_missing_tree_finds_nothing(tmp_path: Path) -> None:
     script = rehearsal.log_scan_script(str(tmp_path / "absent"), 0.0)
     result = subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, check=True)
     assert json.loads(result.stdout) == []
+
+
+def test_expected_warnings_match_the_current_runtime_lines() -> None:
+    # W7 subset (ref ddc916d): the canonical-mission refusal is now logged by
+    # MissionExecutorNode, and a SIM workspace switched to opti_track logs that
+    # its stored sim selection is not used; both are the rehearsal design.
+    lines = [
+        "[WARN] [1796916623.091200144] [mission.mission_executor.mission_executor]: MissionExecutorNode: "
+        "mission selection refused: mission catalog ID inspection-production is not available in the "
+        "opti_track profile",
+        "[WARN] [1796918000.0] [mission.mission_executor.mission_executor]: Mission selection: the stored "
+        "mission selection reach-charge-leave-experimental was made in the sim profile, not in opti_track; "
+        "the profile default runs",
+    ]
+    for line in lines:
+        assert any(pattern.search(line) for pattern in rehearsal.EXPECTED_WARNINGS), line
+    # A real refusal of another mission is not hidden.
+    assert not any(pattern.search("mission catalog ID opti-track-cycle is not available in the opti_track profile")
+                   for pattern in rehearsal.EXPECTED_WARNINGS)
