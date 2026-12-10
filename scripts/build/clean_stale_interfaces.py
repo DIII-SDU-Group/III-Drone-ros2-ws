@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Clean an interface package's build and install when its set of interface files changed.
+
+An incremental colcon build of a ROS interface package after a .msg/.srv/.action
+file was removed (or added) leaves generated code of the old set behind: after
+the charger/gripper types left iii_drone_interfaces (2026-12-10), the rebuilt
+package still exported the removed types and its Python type support failed to
+load ("undefined symbol: iii_drone_interfaces__msg__gripper_command_state__
+convert_from_py"), so every import of the package failed until a clean rebuild.
+
+Run this before `colcon build`. For each interface package (a package.xml that
+is a member of rosidl_interface_packages) under the base paths it compares the
+sorted list of the package's interface files with the list recorded at the last
+run (build/<pkg>/iii_interface_files.txt). For a build from before the record
+existed, the last built set is read from rosidl's own output
+(build/<pkg>/rosidl_adapter/<pkg>/{msg,srv,action}/*.idl). When the set
+differs, the package's build directory and its installed files are removed, so
+colcon builds it from scratch; its dependents then rebuild against it as usual.
+An up-to-date package's set is recorded.
+
+Installed files: an isolated install (the default) loses install/<pkg>; a merged
+install (--merge-install) loses the files in the package's CMake install
+manifest (build/<pkg>/install_manifest.txt), mapped from the install prefix the
+package was configured with to --install-base, so a build in a container whose
+install prefix is mounted elsewhere (the ARM64 cross-build) is handled.
+
+Nothing outside the build and install bases is touched, and no package's
+sources are modified. Exit status 0 (also when something was cleaned), 2 on
+usage errors.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+STAMP = "iii_interface_files.txt"
+INTERFACE_KINDS = {"msg": (".msg", ".idl"), "srv": (".srv", ".idl"), "action": (".action", ".idl")}
+SKIP_DIRS = {".git", "node_modules", "build", "install", "log", "__pycache__", ".cache"}
+
+
+def discover_interface_packages(base_paths: list[Path]) -> dict[str, Path]:
+    """name -> package directory of every interface package under the base paths."""
+    found: dict[str, Path] = {}
+    for base in base_paths:
+        for root, dirs, files in os.walk(base):
+            if "COLCON_IGNORE" in files or "AMENT_IGNORE" in files:
+                dirs[:] = []
+                continue
+            if "package.xml" in files:
+                dirs[:] = []  # packages do not nest
+                text = (Path(root) / "package.xml").read_text(encoding="utf-8", errors="replace")
+                name = re.search(r"<name>\s*([^<\s]+)\s*</name>", text)
+                if name and re.search(r"<member_of_group>\s*rosidl_interface_packages\s*</member_of_group>", text):
+                    found[name.group(1)] = Path(root)
+                continue
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+    return found
+
+
+def interface_files(package_dir: Path) -> list[str]:
+    """The package's interface files, as sorted paths relative to the package."""
+    files = []
+    for kind, suffixes in INTERFACE_KINDS.items():
+        folder = package_dir / kind
+        if folder.is_dir():
+            files += [p.relative_to(package_dir).as_posix() for p in folder.rglob("*")
+                      if p.is_file() and p.suffix in suffixes]
+    return sorted(files)
+
+
+def _interface_names(files: list[str]) -> set[str]:
+    """kind/Name of each file (msg/Foo.msg and msg/Foo.idl are the same interface)."""
+    return {str(Path(f).with_suffix("")) for f in files}
+
+
+def last_built_names(build_dir: Path, package: str) -> set[str] | None:
+    """kind/Name of the interfaces rosidl generated in this build directory, if known."""
+    adapter = build_dir / "rosidl_adapter" / package
+    if not adapter.is_dir():
+        return None
+    return {p.relative_to(adapter).with_suffix("").as_posix() for p in adapter.rglob("*.idl")
+            if p.relative_to(adapter).parts[0] in INTERFACE_KINDS}
+
+
+def stale_reason(build_dir: Path, package: str, current: list[str]) -> str | None:
+    """Why the package's build no longer matches its interface files, or None."""
+    stamp = build_dir / STAMP
+    if stamp.is_file():
+        recorded = stamp.read_text(encoding="utf-8").splitlines()
+        if recorded != current:
+            return _describe(_interface_names(recorded), _interface_names(current), "recorded at the last build")
+        return None
+    if any(f.endswith(".idl") for f in current):
+        return None  # rosidl_adapter only holds converted .msg/.srv/.action: no inference
+    built = last_built_names(build_dir, package)
+    if built is not None and built != _interface_names(current):
+        return _describe(built, _interface_names(current), "generated by the last build")
+    return None
+
+
+def _describe(before: set[str], now: set[str], source: str) -> str:
+    parts = []
+    if before - now:
+        parts.append("removed " + ", ".join(sorted(before - now)))
+    if now - before:
+        parts.append("added " + ", ".join(sorted(now - before)))
+    return f"interface files changed since the set {source}: " + "; ".join(parts or ["renamed"])
+
+
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _configured_install_prefix(build_dir: Path) -> Path | None:
+    cache = build_dir / "CMakeCache.txt"
+    if not cache.is_file():
+        return None
+    match = re.search(r"^CMAKE_INSTALL_PREFIX:[A-Z]+=(.*)$", cache.read_text(errors="replace"), re.MULTILINE)
+    return Path(match.group(1).strip()) if match else None
+
+
+def remove_installed(package: str, build_dir: Path, install_base: Path, merge_install: bool) -> int:
+    """Remove the package's installed files; returns how many paths were removed."""
+    if not merge_install:
+        target = install_base / package
+        if target.is_symlink() or target.is_file():
+            target.unlink()
+            return 1
+        if target.is_dir() and _inside(target, install_base):
+            shutil.rmtree(target)
+            return 1
+        return 0
+    manifest = build_dir / "install_manifest.txt"
+    if not manifest.is_file():
+        return 0
+    prefix = _configured_install_prefix(build_dir) or install_base
+    removed = 0
+    for line in manifest.read_text(encoding="utf-8", errors="replace").splitlines():
+        installed = Path(line.strip())
+        if not line.strip():
+            continue
+        try:
+            relative = installed.relative_to(prefix)
+        except ValueError:
+            continue  # not under the install prefix: never touched
+        target = install_base / relative
+        if (target.is_symlink() or target.is_file()) and _inside(target.parent, install_base):
+            target.unlink()
+            removed += 1
+    return removed
+
+
+def check(workspace: Path, base_paths: list[str], build_base: Path, install_base: Path,
+          merge_install: bool, packages: list[str] | None = None, dry_run: bool = False,
+          out=sys.stdout) -> list[str]:
+    """Clean every stale interface package and record the current sets; returns the cleaned names."""
+    build_base = build_base if build_base.is_absolute() else workspace / build_base
+    install_base = install_base if install_base.is_absolute() else workspace / install_base
+    found = discover_interface_packages([workspace / p for p in base_paths])
+    cleaned = []
+    for package, package_dir in sorted(found.items()):
+        if packages and package not in packages:
+            continue
+        build_dir = build_base / package
+        current = interface_files(package_dir)
+        reason = stale_reason(build_dir, package, current) if build_dir.is_dir() else None
+        if reason:
+            cleaned.append(package)
+            print(f"{package}: {reason}; {'would clean' if dry_run else 'cleaning'} its build and install",
+                  file=out)
+            if not dry_run:
+                installed = remove_installed(package, build_dir, install_base, merge_install)
+                if _inside(build_dir, build_base):
+                    shutil.rmtree(build_dir)
+                print(f"{package}: removed {build_dir} and {installed} installed path(s)", file=out)
+        elif build_dir.is_dir() and not dry_run:
+            # Up to date: record the set. A cleaned or never built package gets
+            # its record at the run after its next build (from rosidl's output).
+            (build_dir / STAMP).write_text("".join(f"{f}\n" for f in current), encoding="utf-8")
+    return cleaned
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--workspace", type=Path, default=Path.cwd(), help="workspace root (default: cwd)")
+    parser.add_argument("--base-paths", nargs="+", default=["src"], help="as colcon's (default: src)")
+    parser.add_argument("--build-base", type=Path, default=Path("build"), help="as colcon's (default: build)")
+    parser.add_argument("--install-base", type=Path, default=Path("install"), help="as colcon's (default: install)")
+    parser.add_argument("--merge-install", action="store_true", help="the install base is merged (colcon --merge-install)")
+    parser.add_argument("--packages", nargs="+", help="only these interface packages")
+    parser.add_argument("--dry-run", action="store_true", help="report, change nothing")
+    args = parser.parse_args(argv)
+    workspace = args.workspace.resolve()
+    check(workspace, args.base_paths, args.build_base, args.install_base, args.merge_install,
+          args.packages, args.dry_run)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
