@@ -42,7 +42,7 @@ src/BehaviorTree.ROS2 c72596242684ed6f03796665908d337269afb4b3
 src/III-Drone-Configuration c30a548d9d3160af41566eeacde9db82024eab23
 src/III-Drone-Contracts e8d6e3cfa99ad8567dbb2f2e625fcdce9deadf93
 src/III-Drone-Core 6ffa451276020df9c93eb27c6ec9124356484e11
-src/III-Drone-GC 9c3594eeae8cfa2fc3e681be2d6f2b2cec75515f
+src/III-Drone-GC 1f4869d3371e5dece3e676b5f7779c5e6bc96d0e
 src/III-Drone-Interfaces 8563e4d00c9593be9fb97fdd8f648ebd309072ee
 src/III-Drone-Mission fc1216e6d1c2aec747eca867e79b7c869fb882b1
 src/III-Drone-Runtime 0df47edf4db34ce153a08de206632759da6d71ac
