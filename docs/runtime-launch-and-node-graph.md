@@ -111,6 +111,24 @@ Examples from the specification:
 - managed TF simulation launch wrapper (`tf`)
 - managed simulation asset launch wrapper (`sim_assets`)
 
+**Clocks in SIM.** Every node entity runs with `use_sim_time` in `sim`
+(`/clock` from Gazebo, published once the stack starts). Under load the
+simulation, PX4 SITL with it, runs slower than real time, so:
+
+- ages and timeouts that judge the simulated vehicle or world (PX4 sample
+  freshness, gripper latch evidence, push, hold, take-off and release
+  timeouts, the behavior trees' timeouts) use the node's ROS clock, i.e.
+  simulation time. C++ code uses `iii_drone::utils::VehicleNow`
+  (`iii_drone_core/utils/vehicle_clock.hpp`): simulation time under
+  `use_sim_time`, the steady clock otherwise, so on the aircraft nothing
+  changes. The mission executor passes its `use_sim_time` to the behavior
+  tree node it creates (`iii_drone_mission/utils/sim_time.hpp`); the PX4 mode
+  node keeps its clock, and its gripper and PX4 sample ages use the
+  executor's clock (`ModeProvider::vehicle_clock`);
+- liveness checks of real I/O (serial bytes, processes, the timers that poll a
+  link) stay on the steady clock: the charger/gripper driver's link timers,
+  and the simulated board's frame cadence, which stands for hardware.
+
 ### 2.3 Boot-level entities and stack services
 
 Boot-level entities run whenever III is booted:
