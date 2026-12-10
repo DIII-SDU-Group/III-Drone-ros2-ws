@@ -10,6 +10,7 @@ import signal
 import subprocess
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 
@@ -140,10 +141,41 @@ class IiiDevTests(unittest.TestCase):
             # XDG runtime directory, shared with the real GC lifecycle and with
             # every other test run, so one stuck or killed run blocked the next.
             "III_GC_LOCK_DIR": str(self.root / "gc-locks"),
+            # The stack-mutation lock and the HIL ground log default to the
+            # workspace (runtime/, flight-data/): private ones keep parallel
+            # test workers (pytest -n) from contending for, or writing into,
+            # the live workspace's.
+            "III_DEV_LOCK_DIR": str(self.root / "iii-dev-locks"),
+            "III_DEV_HIL_LOG_DIR": str(self.root / "hil-logs"),
         }
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
+
+    @staticmethod
+    def _drain(process: subprocess.Popen, timeout: float = 10) -> tuple[str, str]:
+        """The rest of a text-mode process's stdout and stderr, then its exit."""
+        rest: dict[str, str] = {}
+        readers = [
+            threading.Thread(target=lambda n=name, s=stream: rest.__setitem__(n, s.read()), daemon=True)
+            for name, stream in (("stdout", process.stdout), ("stderr", process.stderr))
+        ]
+        for reader in readers:
+            reader.start()
+        for reader in readers:
+            reader.join(timeout)
+        process.wait(timeout=timeout)
+        return rest.get("stdout", ""), rest.get("stderr", "")
+
+    @staticmethod
+    def _proc_cmdlines() -> list[bytes]:
+        cmdlines = []
+        for proc_dir in Path("/proc").glob("[0-9]*"):
+            try:
+                cmdlines.append((proc_dir / "cmdline").read_bytes())
+            except OSError:
+                continue
+        return cmdlines
 
     def run_cli(
         self, *args: str, env: dict[str, str] | None = None
@@ -774,7 +806,10 @@ class IiiDevTests(unittest.TestCase):
                     break
                 self.assertTrue(line, "HIL start ended without stage progress")
             self.assertIsNone(process.poll(), "progress arrived only after completion")
-            stdout, stderr = process.communicate(timeout=10)
+            # Read the rest through the same buffered streams: communicate()
+            # reads the raw pipe and misses lines readline() already buffered
+            # (on a loaded host [start] and [wait] arrive in one chunk).
+            stdout, stderr = self._drain(process)
         finally:
             if process.poll() is None:
                 process.kill()
@@ -824,7 +859,9 @@ class IiiDevTests(unittest.TestCase):
     def test_hil_start_waits_for_valid_running_to_become_ready_without_restart(self):
         env = {
             **self.hil_environment(),
-            "III_DEV_HIL_FINAL_STATUS_TIMEOUT_MS": "1500",
+            # The deadline is not under test here (start returns at `ready`);
+            # 1.5 s for two status calls was missed on a loaded host.
+            "III_DEV_HIL_FINAL_STATUS_TIMEOUT_MS": "10000",
             "FAKE_GC_OWNED_RC": "1",
             "FAKE_STATUS_COUNTER": str(self.root / "status-counter"),
         }
@@ -1187,7 +1224,9 @@ class IiiDevTests(unittest.TestCase):
     def test_hil_sigterm_during_unreleased_gate_reaps_gate_and_rolls_back(self):
         env = {
             **self.hil_environment(),
-            "III_HIL_GATE_PUBLISH_DELAY_SEC": "1",
+            # Long enough that the SIGTERM below lands while the gate is
+            # unreleased even on a loaded host; cleanup reaps the gate at once.
+            "III_HIL_GATE_PUBLISH_DELAY_SEC": "3",
             "FAKE_GC_OWNED_RC": "1",
         }
         payload_marker = self.root / "sigterm-gate-payload-ran"
@@ -1217,9 +1256,17 @@ class IiiDevTests(unittest.TestCase):
             stderr=subprocess.PIPE,
         )
         self.assertIn("HIL · starting", process.stdout.readline())
-        time.sleep(0.05)
+        # Signal once the gated coordinator child exists: iii-dev installs its
+        # signal handlers before it launches the gate. (A fixed 50 ms after the
+        # banner raced the handler installation on a loaded host: rc -15.)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not any(
+            b"hil-child" in cmdline and str(coordinator).encode() in cmdline
+            for cmdline in self._proc_cmdlines()
+        ):
+            time.sleep(0.01)
         process.send_signal(signal.SIGTERM)
-        stdout, stderr = process.communicate(timeout=5)
+        stdout, stderr = process.communicate(timeout=10)
 
         self.assertEqual(process.returncode, 143, (stdout, stderr))
         self.assertFalse(payload_marker.exists())

@@ -1,0 +1,10 @@
+{
+  "include": ["*"],
+  "exclude": ["main", "release", "develop", "dependabot/*", "gh-pages", "*-q"],
+  "full": ["deployment-infrastructure-redesign", "int-*"],
+  "slots": 2,
+  "cpus": 8,
+  "memory": "24g",
+  "timeout_min": {"fast": 45, "full": 120},
+  "retention": {"runs_per_branch": 10, "max_age_days": 30, "max_total_mb": 10240}
+}

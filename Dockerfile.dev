@@ -152,7 +152,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ros-${ROS_DISTRO}-image-transport \
     ros-${ROS_DISTRO}-usb-cam \
     ros-${ROS_DISTRO}-domain-bridge \
-    libzmq3-dev && \
+    libzmq3-dev \
+    python3-pytest-xdist && \
     rm -rf /var/lib/apt/lists/*
 
 ENV SHELL=/bin/bash

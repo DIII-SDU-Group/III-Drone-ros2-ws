@@ -38,6 +38,9 @@ Core runtime documentation remains in the package and subsystem guides:
 - `ground-computer-installation.md` for the native operator workstation and
   field ground-computer install, pins, paths, and runtime routing.
 - `host-development-commands.md` for everyday workstation commands.
+- `testing.md` for the III test suite (FAST and FULL modes, parallelism) and
+  the targeted, frontend and SIM test procedures.
+- `local-ci.md` for the workstation's pull-based local CI (`iii-local-ci`).
 - `field-readiness-todo.md` for the open items to close before field flights.
 - `field-test-2026-12-04.md` for the first field day's on-site checks and the
   manual shake-down flight.
