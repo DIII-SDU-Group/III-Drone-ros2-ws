@@ -40,6 +40,7 @@ def test_lanes_cover_every_package_once_and_list_the_cmake_ones():
     entries = lines[0].split()[1:] + lines[1].split()[1:]
     assert sorted(e.split(":")[0] for e in entries) == sorted(name for name, _p, _k in rows)
     assert lines[2].split()[1:] == ["iii_drone_core", "magnetic_charger_gripper_sim"]
+    assert lines[3].startswith("timing-python")
 
 
 def test_only_a_python_package_whose_conftest_handles_xdist_runs_parallel(tmp_path, monkeypatch):

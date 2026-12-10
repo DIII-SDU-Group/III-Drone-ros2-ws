@@ -139,11 +139,14 @@ fi
 # ctest tests labelled `timing` (real-time logic on wall-clock deadlines) run
 # in a last stage of their own, after every other test, so the parallel load
 # cannot starve them.
-marker_args=()
+# pytest tests marked `timing` (wall-clock judgements) likewise run last, alone.
+marker_args=(-m "not timing")
+timing_markers=(-m "timing")
 ctest_select=(-LE timing)
 timing_select=(-L timing)
 if [[ "$mode" == fast ]]; then
-  marker_args=(-m "not slow")
+  marker_args=(-m "not slow and not timing")
+  timing_markers=(-m "timing and not slow")
   ctest_select=(-LE "slow|timing")
   timing_select=(-L timing -LE slow)
 fi
@@ -282,12 +285,31 @@ timing_stage() { # <package...>: the timing-labelled ctest tests, alone
     --packages-select "$@" \
     --return-code-on-test-failure \
     --event-handlers console_direct+ \
-    --ctest-args -j "$jobs" --output-on-failure "${timing_select[@]}"
+    --ctest-args -j "$jobs" --output-on-failure "${timing_select[@]}" \
+    --pytest-args "${timing_markers[@]}"
   local rc=$?
   local pkg
   for pkg in "$@"; do
     mkdir -p "${report_dir}/junit/${pkg}"
     find "build/${pkg}/test_results" -name '*.xml' -exec cp {} "${report_dir}/junit/${pkg}/" \; 2>/dev/null
+  done
+  return "$rc"
+}
+
+pytest_timing_stage() { # the pytest suites' tests marked timing, one suite after another
+  local rc=0 suite_rc pythonpath target junit_name
+  for target in "tests|" "scripts/workspace|" "scripts/ci|" \
+                "tools/III-Drone-CLI/test|${workspace_root}/tools/III-Drone-CLI" \
+                "tools/III-Drone-MCP/test|${workspace_root}/tools/III-Drone-MCP"; do
+    pythonpath="${target#*|}"
+    junit_name="${target%%|*}"
+    junit_name="${junit_name//\//_}"
+    PYTHONPATH="${pythonpath}${pythonpath:+${PYTHONPATH:+:}}${PYTHONPATH:-}" \
+      python3 scripts/workspace/suite_plan.py isolate timing-pytest -- python3 -m pytest "${target%%|*}" \
+      "${timing_markers[@]}" -p no:cacheprovider --junitxml="${report_dir}/junit/pytest_timing_${junit_name}.xml"
+    suite_rc=$?
+    # 5: no test of this suite is marked timing.
+    if (( suite_rc != 0 && suite_rc != 5 )); then rc=$suite_rc; fi
   done
   return "$rc"
 }
@@ -359,6 +381,7 @@ if (( build_ok )); then
   read -r -a cpp_lane <<<"${lanes[0]#cpp }"
   read -r -a python_lane <<<"${lanes[1]#python }"
   read -r -a cmake_packages <<<"${lanes[2]#cmake }"
+  read -r -a timing_python_packages <<<"${lanes[3]#timing-python}"
 
   ( lane_stages "${cpp_lane[@]}" ) &
 
@@ -393,7 +416,8 @@ if (( build_ok )); then
     frontend_stages
   ) &
   wait
-  run_stage ros_timing timing_stage "${cmake_packages[@]}"
+  run_stage ros_timing timing_stage "${cmake_packages[@]}" "${timing_python_packages[@]}"
+  run_stage pytest_timing pytest_timing_stage
 else
   skip_stage tests "the build failed"
 fi
