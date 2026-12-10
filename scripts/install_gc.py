@@ -47,7 +47,15 @@ IGNORE_NAMES = {
 # reused and a changed Dockerfile or toolchain file rebuilds it.
 CROSS_BUILDER_IMAGE = "iii-arm64-cross-builder:p1"
 CROSS_BUILDER_LABEL = "org.iii.cross-builder.inputs"
-CROSS_BUILDER_INPUTS = (Path("Dockerfile.cc"), Path("entrypoint_cc.sh"), Path("cc_ws"))
+# The files the cross-builder image is built from: Dockerfile.cc copies these
+# three from cc_ws, whose local leftovers (cc_ws/src, ...) are no input.
+CROSS_BUILDER_INPUTS = (
+    Path("Dockerfile.cc"),
+    Path("entrypoint_cc.sh"),
+    Path("cc_ws/arm64-toolchain.cmake"),
+    Path("cc_ws/ros-snapshot-builder.asc"),
+    Path("cc_ws/run-target-emulated.sh"),
+)
 # The Dockerfile's sysroot stage runs arm64 commands, which needs QEMU
 # registered with the kernel's binfmt_misc on this x86_64 host.
 ARM64_BINFMT = Path("/proc/sys/fs/binfmt_misc/qemu-aarch64")

@@ -55,3 +55,19 @@ config-snapshots/
 
 # Agent git worktrees of the superproject and its submodules.
 .worktrees/
+
+# Local and generated trees that nothing in Git produces any more but that
+# remain in existing checkouts: without these every file in them is a dirty
+# path of the software stamp (docs/flight-data.md "Software").
+# setuptools output of the deployment package,
+deployment/build/
+# outputs and copies of the old cross-compilation workspace (cc_ws keeps only
+# the toolchain file, the emulation wrapper and the snapshot key in Git),
+cc_ws/build/
+cc_ws/install/
+cc_ws/log/
+cc_ws/src/
+cc_ws/setup/
+# analysis data and bags from before flight-data/.
+data_analysis/
+rosbags/

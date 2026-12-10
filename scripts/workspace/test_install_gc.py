@@ -60,6 +60,8 @@ def _repo(tmp_path: Path) -> Path:
     _write(root / "Dockerfile.cc", "FROM scratch AS cross-compiler\n")
     _write(root / "entrypoint_cc.sh", "#!/bin/sh\n", 0o755)
     _write(root / "cc_ws/arm64-toolchain.cmake", "set(CMAKE_SYSTEM_NAME Linux)\n")
+    _write(root / "cc_ws/ros-snapshot-builder.asc", "key\n")
+    _write(root / "cc_ws/run-target-emulated.sh", "#!/bin/sh\n", 0o755)
     _write(
         root / "scripts/workspace/iii_ground_control.sh", "#!/usr/bin/env bash\n", 0o755
     )
@@ -661,6 +663,16 @@ def test_a_changed_toolchain_input_makes_the_image_outdated(monkeypatch, tmp_pat
     assert plan["cross_builder"].endswith("(outdated)")
     assert builds == [(install_gc.cross_builder_inputs_hash(), False)]
     assert builds[0][0] != built_from
+
+
+def test_local_cc_ws_leftovers_are_no_cross_builder_input(monkeypatch, tmp_path):
+    root = _repo(tmp_path)
+    monkeypatch.setattr(install_gc, "REPO_ROOT", root)
+    built_from = install_gc.cross_builder_inputs_hash()
+    _write(root / "cc_ws/src/old_repo/a.cpp", "int main() {}\n")
+    _write(root / "cc_ws/setup/paths.bash", "export X=1\n")
+
+    assert install_gc.cross_builder_inputs_hash() == built_from
 
 
 def test_skip_cross_builder_neither_inspects_nor_builds(monkeypatch, tmp_path):
