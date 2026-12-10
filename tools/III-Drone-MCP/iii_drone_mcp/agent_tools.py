@@ -102,6 +102,8 @@ class ToolResult:
 # Powerline.estimate (iii_drone_interfaces): what the PL mapper's lines are.
 POWERLINE_ESTIMATE_LABELS = {0: "unspecified", 1: "measured", 2: "predicted", 3: "frozen", 4: "none"}
 # Lines the mapper did not measure: no current detection.
+# Default wait for a configuration server service call (reads and writes).
+CONFIGURATION_TIMEOUT_S = 5.0
 HELD_POWERLINE_ESTIMATES = frozenset({"predicted", "frozen", "none"})
 
 
@@ -2685,24 +2687,27 @@ class DroneAgentTools:
         return ToolResult(bool(containers), data, f"found {len(containers)} matching devcontainer(s)")
 
     def configuration(self, command: str, **kwargs: Any) -> ToolResult:
+        # Reads wait as long as writes: each iii-drone-mcp-call is a fresh process
+        # whose discovery of the configuration server alone can take 2 s on a
+        # loaded host (W7 runner, item 3.5: get failed at 2 s, set passed at 5 s).
         if command == "get_yaml":
-            response = self._call_service(self._get_parameter_yaml, GetParameterYaml.Request(), kwargs.get("timeout_sec", 2.0))
+            response = self._call_service(self._get_parameter_yaml, GetParameterYaml.Request(), kwargs.get("timeout_sec", CONFIGURATION_TIMEOUT_S))
             return ToolResult(True, {"yaml": response.yaml})
         if command == "get_declared":
             response = self._call_service(
                 self._get_declared_parameters,
                 GetDeclaredParameters.Request(),
-                kwargs.get("timeout_sec", 2.0),
+                kwargs.get("timeout_sec", CONFIGURATION_TIMEOUT_S),
             )
             return ToolResult(True, {"declared_parameters_yaml": response.declared_parameters_yaml})
         if command == "files":
-            response = self._call_service(self._get_parameter_files, GetParameterFiles.Request(), kwargs.get("timeout_sec", 2.0))
+            response = self._call_service(self._get_parameter_files, GetParameterFiles.Request(), kwargs.get("timeout_sec", CONFIGURATION_TIMEOUT_S))
             return ToolResult(True, {"parameter_files": list(response.parameter_files)})
         if command == "current_file":
             response = self._call_service(
                 self._get_current_parameter_file,
                 GetCurrentParameterFile.Request(),
-                kwargs.get("timeout_sec", 2.0),
+                kwargs.get("timeout_sec", CONFIGURATION_TIMEOUT_S),
             )
             return ToolResult(
                 True,
@@ -2715,7 +2720,7 @@ class DroneAgentTools:
             # One managed parameter's value in force, read from the server's
             # schema tree (the same payload configuration set reads).
             current_yaml = self._call_service(
-                self._get_parameter_yaml, GetParameterYaml.Request(), kwargs.get("timeout_sec", 2.0)
+                self._get_parameter_yaml, GetParameterYaml.Request(), kwargs.get("timeout_sec", CONFIGURATION_TIMEOUT_S)
             ).yaml
             entries = _managed_parameter_entries(yaml.safe_load(current_yaml or ""))
             name = str(kwargs["parameter_name"])
