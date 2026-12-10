@@ -809,7 +809,7 @@ class SmokeRunner:
             px4_system_address = f"udpin://0.0.0.0:{parameter_port}"
             runtime_environment = (
                 f"export ROS_DOMAIN_ID={shlex.quote(ros_domain_id)} "
-                "ROS_LOCALHOST_ONLY=0 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET "
+                "ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET "
                 "ROS2CLI_DISABLE_DAEMON=1 RMW_IMPLEMENTATION=rmw_fastrtps_cpp "
                 "FASTDDS_BUILTIN_TRANSPORTS=UDPv4 "
                 "III_DRONE_MCP_KEEP_RMW=1 III_MAVSDK_SERVER_PORT=50052 "

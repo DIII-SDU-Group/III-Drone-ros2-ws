@@ -63,7 +63,14 @@ if [[ -r "${_iii_runtime_env}" ]] &&
           export "${_iii_key}=${_iii_value}"
         fi
         ;;
-      ROS_LOCALHOST_ONLY|ROS_AUTOMATIC_DISCOVERY_RANGE|RMW_IMPLEMENTATION|FASTDDS_BUILTIN_TRANSPORTS)
+      ROS_LOCALHOST_ONLY)
+        # Deprecated in Jazzy (rcl warns at every node start); a runtime.env
+        # provisioned before 2026-12-09 still has it as 0, which is the default.
+        if [[ "${_iii_value}" =~ ^[A-Za-z0-9_]+$ && "${_iii_value}" != "0" ]]; then
+          export "${_iii_key}=${_iii_value}"
+        fi
+        ;;
+      ROS_AUTOMATIC_DISCOVERY_RANGE|RMW_IMPLEMENTATION|FASTDDS_BUILTIN_TRANSPORTS)
         if [[ "${_iii_value}" =~ ^[A-Za-z0-9_]+$ ]]; then
           export "${_iii_key}=${_iii_value}"
         fi

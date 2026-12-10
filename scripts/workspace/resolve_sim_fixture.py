@@ -160,7 +160,7 @@ finally:
         ros_domain_id = os.environ.get("III_HIL_ROS_DOMAIN_ID", "42")
         gz_partition = os.environ.get("III_HIL_GZ_PARTITION") or workspace_partition(workspace, int(os.environ.get("III_HIL_PX4_INSTANCE", "0")))
         runtime_environment = (
-            f"export ROS_DOMAIN_ID={ros_domain_id} ROS_LOCALHOST_ONLY=0 "
+            f"export ROS_DOMAIN_ID={ros_domain_id} "
             "ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET ROS2CLI_DISABLE_DAEMON=1 "
             "RMW_IMPLEMENTATION=rmw_fastrtps_cpp FASTDDS_BUILTIN_TRANSPORTS=UDPv4 "
             "III_DRONE_MCP_KEEP_RMW=1 "

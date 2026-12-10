@@ -78,11 +78,11 @@
     content: |
       [Service]
       Environment=ROS_DOMAIN_ID={{ iii_ros_domain_id }}
-      Environment=ROS_LOCALHOST_ONLY=0
       Environment=ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
       Environment=RMW_IMPLEMENTATION=rmw_fastrtps_cpp
       Environment=FASTDDS_BUILTIN_TRANSPORTS=DEFAULT
       UnsetEnvironment=CYCLONEDDS_URI
+      UnsetEnvironment=ROS_LOCALHOST_ONLY
   loop:
     - iii-system-daemon
     - iii-runtime-api
