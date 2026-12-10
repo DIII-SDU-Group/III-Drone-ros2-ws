@@ -416,6 +416,15 @@ reports the vehicle in flight with at least 0.8x the hover thrust
 (`GripperUnlatchedInFlight`); otherwise the gripper stays armed. The mode then
 fails into Hold.
 
+### Timing of the cable trees
+
+The cable trees' waits and bounded windows (`VehicleDelay` around a retried
+check, `VehicleSleep`, and the gripper and release nodes' timeouts) run on the
+behavior tree node's clock through `VehicleNow`: simulation time in SIM, so a
+simulation slower than real time keeps every window as long in simulated time
+(BT.CPP's `Delay` and `Sleep` run on the wall clock and cut them short), the
+steady clock on the aircraft as before.
+
 ### Leaving the cable
 
 `leave_cable_tree.xml` arms the vehicle only with a confirmed latch, while
@@ -455,7 +464,13 @@ before opening the gripper:
    opti_track baselines do not override. Samples older than 2.5 s (land
    detector, vehicle status) and 1 s (thrust) count as unknown.
 3. Only then does `GripperCommand` open the gripper (the charger/gripper node
-   gates OPEN again), and CableTakeoff starts. Until a take-off is accepted,
+   gates OPEN again). `WaitGripperReleaseConfirmed` then waits until the board
+   confirms the release as Core does before it accepts a take-off (two
+   consecutive fresh OPEN frames over at least 0.9 s), held 0.2 s so Core has
+   the same frames, within 6 s; only then is CableTakeoff requested (a short
+   retry covers a refusal racing the last frame). Not confirmed in time: no
+   take-off, the gripper is re-closed and Leave Cable fails into Hold. Until a
+   take-off is accepted,
    `GuardCableRelease` checks PX4 before every tick: disarmed, landed, maybe
    landed, ground contact, thrust below 0.8x hover or stale samples for 0.25 s
    halt the take-off attempts, re-close (arm) the gripper and fail Leave Cable
