@@ -53,7 +53,10 @@ never) is cut once the aircraft has been idle for 2 min: disarmed, not in the
 air, no mission or custom operation (end and start reason `idle_split`). III
 left booted for days thus never grows one record without bound (a SIM left
 booted from 12-04 to 12-09 recorded one 86 GB idle flight). The bags overlap
-at the split as at every cut; a flight is never split while armed or held.
+at the split as at every cut; a flight is never split while armed or held. On a
+devcontainer, set the variable (or any `III_FLIGHT_DATA_*` override) in the
+git-ignored `.config/iii-dev.env`, which `setup/setup_dev.bash` reads, then
+restart the system daemon; on the Pi it belongs in `/etc/iii/runtime.env`.
 
 The Pi has no real-time clock: after a power cycle its clock is stale (days
 or months behind) until chrony synchronizes it. A flight opened before that

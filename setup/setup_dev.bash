@@ -13,6 +13,17 @@ if [ -f "$WORKSPACE_DIR/install/setup.bash" ]; then
 fi
 
 source "$SCRIPT_DIR/cli_path.bash"
+
+# Optional, git-ignored developer overrides (the dev counterpart of the Pi's
+# /etc/iii/runtime.env), read before paths.bash applies its defaults, e.g.
+# III_FLIGHT_DATA_IDLE_SPLIT_S=300. The devcontainer units source this profile,
+# so a plain service restart picks a change up.
+if [ -r "$WORKSPACE_DIR/.config/iii-dev.env" ]; then
+    set -a
+    source "$WORKSPACE_DIR/.config/iii-dev.env"
+    set +a
+fi
+
 source "$SCRIPT_DIR/paths.bash"
 
 export SIMULATION="true"
