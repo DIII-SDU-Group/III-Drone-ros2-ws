@@ -14,7 +14,9 @@ stack:
 Governed forks (PX4-Autopilot, px4-ros2-interface-lib, BehaviorTree.*,
 iwr6843aop-ROS2-pkg) follow the same rule, and may also pin a commit on the
 fork's default branch (an unmodified upstream revision). A fork pin that lives
-only on a temporary branch would disappear when that branch is deleted.
+only on a temporary branch would disappear when that branch is deleted. The
+public charger/gripper repository (src/magnetic-charger-gripper-ros2) is
+checked the same way: its pin is on its default branch (main) or on the stack.
 
 This avoids relying on local branch names (submodules are often detached in CI)
 and is intended for pull-request validation, not day-to-day local branch
@@ -73,7 +75,9 @@ mapfile -t iii_submodules < <(
     | awk '{print $2}' \
     | grep -E '^(src/III-|tools/III-)'
 )
-governed_forks=(PX4-Autopilot src/px4-ros2-interface-lib src/BehaviorTree.CPP src/BehaviorTree.ROS2 src/iwr6843aop-ROS2-pkg)
+# The public charger/gripper repository is checked like a fork: main or the stack.
+governed_forks=(PX4-Autopilot src/px4-ros2-interface-lib src/BehaviorTree.CPP src/BehaviorTree.ROS2 src/iwr6843aop-ROS2-pkg
+  src/magnetic-charger-gripper-ros2)
 is_fork() {
   local candidate="$1" fork
   for fork in "${governed_forks[@]}"; do

@@ -25,6 +25,18 @@ from typing import Any, Dict, Iterable, List, Tuple
 from rosidl_runtime_py.utilities import get_message
 from rosidl_runtime_py import message_to_ordereddict
 from rclpy.serialization import deserialize_message
+
+# Recordings made before 2026-12-10 name the charger/gripper types
+# iii_drone_interfaces/...; they moved to magnetic_charger_gripper_interfaces
+# with identical wire layouts.
+LEGACY_TYPES = {
+    f"iii_drone_interfaces/{kind}/{name}": f"magnetic_charger_gripper_interfaces/{kind}/{name}"
+    for kind, names in (
+        ("msg", ("GripperStatus", "ChargerStatus", "ChargerOperatingMode", "GripperCommandState")),
+        ("srv", ("GripperCommand", "GripperBenchOpen")),
+    )
+    for name in names
+}
 from rosbag2_py import SequentialReader, StorageOptions, ConverterOptions
 
 
@@ -93,7 +105,7 @@ def iter_messages(bag_path: str) -> Iterable[Tuple[str, Any, int]]:
         if not type_str:
             continue
         try:
-            msg_type = get_message(type_str)
+            msg_type = get_message(LEGACY_TYPES.get(type_str, type_str))
             msg = deserialize_message(raw, msg_type)
         except Exception as e:
             print(f"[WARN] Failed to deserialize {topic} @ {t_ns}: {e}")

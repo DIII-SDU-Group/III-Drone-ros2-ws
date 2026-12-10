@@ -189,7 +189,10 @@ Configuration server services are used by:
 - supervision/GC tools for live parameter management and profile switching
 
 Only managed nodes may use III managed parameters (the node-side
-Configurator). The server serves and reconciles them only for the nodes the
+Configurator; the public charger/gripper driver instead declares plain ROS
+parameters with the managed names, which the server serves by name the same
+way, docs/charger-gripper-safety.md section 8). The server serves and
+reconciles them only for the nodes the
 system specification lists for the profile (`managed_parameter_nodes`, from
 the managed entities' `parameter_nodes`); any other node that declares them
 is refused with a logged reason and a message on
@@ -696,7 +699,7 @@ profile it checks:
   declaration). Every tracked default must hold the whole schema
   (reconciliation refuses a set whose inventory differs), so a parameter only
   one family's nodes use is inert in the other family's set; `FAMILY_INERT`
-  lists those with the reason (the Core charger/gripper parameters in `sim`,
+  lists those with the reason (the charger/gripper driver's parameters in `sim`,
   the other family's TF extrinsics);
 - (e) a `SCHEMA_ONLY` parameter is `constant: true`, and a parameter marked
   `iii-parameter-cache:` is not;

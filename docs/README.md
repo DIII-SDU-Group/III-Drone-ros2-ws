@@ -18,7 +18,9 @@ Core runtime documentation remains in the package and subsystem guides:
 - `charger-gripper-safety.md` for how the charger/gripper never releases a
   perched aircraft by itself: the node's OPEN gate, why restarts on the cable
   are safe, the GUI's operator override, the CLI-only bench override, the
-  aircraft bench test and the SIM prompt.
+  aircraft bench test and the SIM prompt; section 8 says what lives in the
+  public driver repository (`src/magnetic-charger-gripper-ros2`) and what
+  stays in III, and summarizes the board's serial protocol.
 - `flight-data.md` for the per-flight records (rosbag, III logs, PX4 logs), the
   system daemon's flight data module and `iii flight-data`.
 - `logging-conventions.md` for what III logs at which level and rate, the

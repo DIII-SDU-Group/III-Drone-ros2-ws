@@ -24,6 +24,16 @@ changed pin:
   unmodified upstream commit that is on the fork's default branch.
 - **Nested forks** such as `src/III-Drone-Simulation/Gazebo-simulation-assets`
   follow the same naming, although the check covers only top-level pins.
+- **The public charger/gripper repository** (`src/magnetic-charger-gripper-ros2`,
+  `git@github.com:DIII-SDU-Group/magnetic-charger-gripper-ros2.git`, MIT): the
+  driver, its interfaces and the simulated board, maintained by III but public
+  and free of III-specific code (`docs/charger-gripper-safety.md` section 8).
+  It is editable III code. Its pin must be on its `main` (the check treats it
+  like a governed fork) or on a same-named workspace branch. Nothing private
+  goes into it: no hostnames, addresses, keys, credentials, site data or
+  firmware internals; III's integration (the bench interlocks, the parameter
+  set, the udev name) stays in the III repositories. The board's firmware is a
+  separate private repository and is not a submodule.
 
 When a fork carries III changes, push them to a fork branch named after the
 workspace branch, for example `deployment-infrastructure-redesign`. Editing
