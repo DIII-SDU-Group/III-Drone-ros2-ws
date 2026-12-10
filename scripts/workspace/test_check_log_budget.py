@@ -1,0 +1,51 @@
+"""Tests of the flight log budget (scripts/workspace/check_log_budget.py)."""
+
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import check_log_budget as budget  # noqa: E402
+
+
+def _flight(tmp_path: Path, lines: dict[str, list[str]], minutes: float = 2.0) -> Path:
+    flight = tmp_path / "2026-12-10_00-00-00Z"
+    end = f"2026-12-10T00:{int(minutes):02d}:{int(round((minutes % 1) * 60)):02d}Z"
+    (flight / "logs").mkdir(parents=True)
+    (flight / "flight.yaml").write_text(f"started_at: '2026-12-10T00:00:00Z'\nended_at: '{end}'\n")
+    for entity, content in lines.items():
+        directory = flight / "logs" / entity
+        directory.mkdir()
+        (directory / "output.log").write_text("\n".join(content) + "\n")
+    return flight
+
+
+def test_lines_are_classified_and_templated():
+    level, logger, message, seconds = budget.classify("[WARN] [1791790692.683498779] [rcl]: lost 12 frames")
+    assert (level, logger, message) == ("WARN", "rcl", "lost 12 frames") and seconds > 0
+    level, logger, message, _ = budget.classify(
+        "2026-12-03T15:19:07.855394+00:00 iii bash[777]: <4>WARNING [iii.daemon] request start refused: x")
+    assert (level, logger, message) == ("WARN", "iii.daemon", "request start refused: x")
+    assert budget.template("pose 1.25 m after 3 s (pid 4411)") == "pose # m after # s (pid #)"
+
+
+def test_a_spamming_template_fails_and_a_quiet_flight_passes(tmp_path):
+    spam = [f"[WARN] [1791790692.{i:09d}] [maneuver_controller]: no gripper TF ({i})" for i in range(400)]
+    flight = _flight(tmp_path, {"maneuver_controller": spam})
+    report, failures = budget.check(flight, clean=False, max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert report["lines"] == 400 and report["minutes"] == 2.0
+    assert len(failures) == 1 and "no gripper TF (#)" in failures[0]
+
+    quiet = [f"[INFO] [1791790692.{i:09d}] [mission_executor]: step {i}" for i in range(10)]
+    _, failures = budget.check(_flight(tmp_path / "q", {"mission_executor": quiet}), clean=True,
+                               max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert failures == []
+
+
+def test_a_clean_run_budgets_warnings(tmp_path):
+    lines = [f"[WARN] [1791790692.{i:09d}] [x]: warning kind {chr(65 + i % 26)}" for i in range(12)]
+    flight = _flight(tmp_path, {"x": lines}, minutes=1.0)
+    _, failures = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert failures and "clean run" in failures[0]
+    _, failures = budget.check(flight, clean=False, max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert failures == []

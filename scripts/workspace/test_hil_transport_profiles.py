@@ -21,7 +21,6 @@ AIRCRAFT_PROFILES = ("hil", "real", "opti_track")
 # profile (contract C6); PX4's UXRCE_DDS_DOM_ID must equal ROS_DOMAIN_ID.
 STACK_DDS = {
     "ROS_DOMAIN_ID": "42",
-    "ROS_LOCALHOST_ONLY": "0",
     "ROS_AUTOMATIC_DISCOVERY_RANGE": "SUBNET",
     "RMW_IMPLEMENTATION": "rmw_fastrtps_cpp",
     "FASTDDS_BUILTIN_TRANSPORTS": "UDPv4",
@@ -103,6 +102,8 @@ class HilTransportProfilesTests(unittest.TestCase):
             with self.subTest(profile=profile):
                 env = runtime_environment(profile)
                 self.assertEqual({key: env.get(key) for key in SERVICE_DDS}, SERVICE_DDS)
+                # Deprecated in Jazzy: rcl warned twice at every process start.
+                self.assertNotIn("ROS_LOCALHOST_ONLY", env)
                 self.assertEqual(env["III_SYSTEM_PROFILE"], profile)
                 self.assertNotIn("CYCLONEDDS_URI", env)
 
@@ -139,6 +140,8 @@ class HilTransportProfilesTests(unittest.TestCase):
             )
             self.assertEqual(environment, {**SERVICE_DDS, "ROS_DOMAIN_ID": str(domain)})
             self.assertIn("UnsetEnvironment=CYCLONEDDS_URI", content)
+            # A runtime.env provisioned before the key was retired.
+            self.assertIn("UnsetEnvironment=ROS_LOCALHOST_ONLY", content)
 
     def test_onboard_aircraft_shells_adopt_the_provisioned_runtime_contract(self):
         for profile in SHELL_PROFILES:
@@ -172,6 +175,17 @@ class HilTransportProfilesTests(unittest.TestCase):
                 # never uses Cyclone DDS.
                 self.assertNotIn("III_RUNTIME_API_HOST", values)
                 self.assertNotIn("CYCLONEDDS_URI", values)
+
+    def test_aircraft_shells_drop_a_legacy_localhost_only_zero(self):
+        for profile in SHELL_PROFILES:
+            with self.subTest(profile=profile), tempfile.TemporaryDirectory() as directory:
+                runtime_env = Path(directory, "runtime.env")
+                runtime_env.write_text(
+                    render_runtime_environment(profile) + "ROS_LOCALHOST_ONLY=0\n", encoding="utf-8"
+                )
+                result = aircraft_shell(directory, profile, runtime_env=runtime_env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("ROS_LOCALHOST_ONLY", json.loads(result.stdout))
 
     def test_workstation_aircraft_shells_keep_the_editable_workspace_defaults(self):
         for profile in SHELL_PROFILES:

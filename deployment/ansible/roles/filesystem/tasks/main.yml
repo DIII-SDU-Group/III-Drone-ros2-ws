@@ -51,3 +51,15 @@
           compress
           copytruncate
       }
+      # ROS launch directories (the daemon's launch writes one per boot) and
+      # the Runtime API's own logs: kept two weeks. The Runtime API prunes its
+      # session JSONL itself (iii_drone_runtime/api/session_logs.py).
+      /home/iii/.ros/log/*/*.log {
+          weekly
+          rotate 2
+          maxage 14
+          missingok
+          notifempty
+          compress
+          copytruncate
+      }
