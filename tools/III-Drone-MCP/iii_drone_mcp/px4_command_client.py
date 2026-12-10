@@ -11,6 +11,20 @@ import time
 from typing import Any, Optional
 
 
+_NOTHING = object()
+
+
+async def _first_value(stream: Any) -> Any:
+    """The stream's first value (``_NOTHING`` if it ends first); the stream is
+    closed at once, which cancels its gRPC call now rather than at collection."""
+    try:
+        async for value in stream:
+            return value
+        return _NOTHING
+    finally:
+        await stream.aclose()
+
+
 @dataclass(frozen=True)
 class Px4CommandTelemetry:
     armed: Optional[bool]
@@ -50,17 +64,15 @@ class Px4CommandClient:
         if self.shared_link_listening(link_port):
             self._drone = System(mavsdk_server_address="127.0.0.1", port=link_port)
             await self._init_plugins("127.0.0.1", link_port)
-            async for state in self._drone.core.connection_state():
-                if state.is_connected:
-                    return
+            if await self._wait_for_px4_heartbeat():
+                return
 
         existing_port = self.find_existing_server_port(self._system_address)
         if existing_port is not None:
             self._drone = System(mavsdk_server_address="127.0.0.1", port=existing_port)
             await self._init_plugins("127.0.0.1", existing_port)
-            async for state in self._drone.core.connection_state():
-                if state.is_connected:
-                    return
+            if await self._wait_for_px4_heartbeat():
+                return
 
         self.cleanup_stale_servers(self._system_address)
         self._drone = System(
@@ -78,9 +90,20 @@ class Px4CommandClient:
         self._drone._server_process = self._server_process
         await asyncio.sleep(0.5)
         await self._init_plugins("127.0.0.1", self._drone._port)
-        async for state in self._drone.core.connection_state():
-            if state.is_connected:
-                return
+        await self._wait_for_px4_heartbeat()
+
+    async def _wait_for_px4_heartbeat(self) -> bool:
+        """Wait for PX4's next heartbeat (True), or the stream's end (False).
+
+        Never ``core.connection_state()``: mavsdk_server never drops a
+        connection-state subscription, not even after this short-lived client
+        is gone, and calls every one it ever had at each new subscription. One
+        per MCP step made the shared PX4 link's callback queue grow with every
+        step ("User callback queue slow", bursts one longer each time).
+        ``telemetry.armed()`` streams once per heartbeat, and the server drops
+        it at the first write after this client closed it.
+        """
+        return await _first_value(self._drone.telemetry.armed()) is not _NOTHING
 
     @staticmethod
     def _install_grpc_loop_close_filter() -> None:
@@ -528,17 +551,15 @@ class Px4CommandClient:
         flight_mode = None
         in_air = None
 
-        async for armed_state in drone.telemetry.armed():
-            armed = bool(armed_state)
-            break
-
-        async for mode in drone.telemetry.flight_mode():
-            flight_mode = str(mode)
-            break
-
-        async for air_state in drone.telemetry.in_air():
-            in_air = bool(air_state)
-            break
+        value = await _first_value(drone.telemetry.armed())
+        if value is not _NOTHING:
+            armed = bool(value)
+        value = await _first_value(drone.telemetry.flight_mode())
+        if value is not _NOTHING:
+            flight_mode = str(value)
+        value = await _first_value(drone.telemetry.in_air())
+        if value is not _NOTHING:
+            in_air = bool(value)
 
         return Px4CommandTelemetry(armed=armed, flight_mode=flight_mode, in_air=in_air)
 

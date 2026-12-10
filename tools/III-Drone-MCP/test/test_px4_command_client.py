@@ -1,4 +1,5 @@
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -117,3 +118,50 @@ def test_the_shared_px4_link_is_detected_by_its_listening_port():
         server.listen(1)
         assert Px4CommandClient.shared_link_listening(server.getsockname()[1])
     assert not Px4CommandClient.shared_link_listening(1)
+
+
+class _NoConnectionStateCore:
+    async def connection_state(self):
+        raise AssertionError("mavsdk_server never drops a connection-state subscription")
+        yield  # pragma: no cover
+
+
+class _HeartbeatTelemetry:
+    def __init__(self):
+        self.closed = []
+
+    def _stream(self, name, value):
+        async def stream():
+            try:
+                while True:
+                    yield value
+                    await asyncio.sleep(0)
+            finally:
+                self.closed.append(name)
+        return stream()
+
+    def armed(self):
+        return self._stream("armed", True)
+
+    def flight_mode(self):
+        return self._stream("flight_mode", "HOLD")
+
+    def in_air(self):
+        return self._stream("in_air", False)
+
+
+def test_a_step_waits_for_a_heartbeat_and_leaves_no_subscription_open():
+    """One connection-state subscription per MCP step grew the shared link's
+    callback queue for the server's lifetime: a step reads heartbeats instead
+    and closes every stream it opened."""
+    client = Px4CommandClient()
+    telemetry = _HeartbeatTelemetry()
+    client._drone = SimpleNamespace(core=_NoConnectionStateCore(), telemetry=telemetry)
+
+    async def step():
+        assert await client._wait_for_px4_heartbeat() is True
+        return await client.telemetry_snapshot()
+
+    snapshot = asyncio.run(step())
+    assert (snapshot.armed, snapshot.flight_mode, snapshot.in_air) == (True, "HOLD", False)
+    assert telemetry.closed == ["armed", "armed", "flight_mode", "in_air"]
