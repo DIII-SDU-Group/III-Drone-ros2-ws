@@ -12,7 +12,9 @@ SYNOPSIS
                                           [--report-dir DIR] [--no-build]
 
 DESCRIPTION
-  Runs the curated III-only test suite for this workspace:
+  Runs the curated III-only test suite for this workspace, after a build
+  (an interface package whose set of .msg/.srv/.action files changed is
+  cleaned first: scripts/build/clean_stale_interfaces.py):
   - ROS package tests for every III package via `colcon test` (C++ tests
     through ctest, Python packages through pytest). The III packages are found,
     not listed: every package `colcon list` finds under src/ except those of the
@@ -229,6 +231,11 @@ fi
 
 build_ok=1
 if (( do_build )); then
+  # An interface package whose set of .msg/.srv/.action files changed is
+  # rebuilt from scratch: an incremental build keeps the old set's generated
+  # type support (docs/build-and-environments.md).
+  run_stage interfaces_check python3 scripts/build/clean_stale_interfaces.py \
+    --workspace "${workspace_root}" --build-base build --install-base install || build_ok=0
   run_stage build env MAKEFLAGS="${MAKEFLAGS:--j${jobs}}" colcon build \
     --base-paths src \
     --parallel-workers "$(( jobs < 6 ? jobs : 6 ))" \

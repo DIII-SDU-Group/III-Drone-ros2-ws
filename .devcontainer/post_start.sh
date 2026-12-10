@@ -129,6 +129,11 @@ COLCON_CMAKE_ARGS=(
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 )
 
+# An interface package whose set of .msg/.srv/.action files changed is rebuilt
+# from scratch: an incremental build keeps the old set's generated type support
+# (docs/build-and-environments.md).
+python3 /home/iii/ws/scripts/build/clean_stale_interfaces.py --workspace /home/iii/ws
+
 # micro_ros_agent needs both the vendored Micro XRCE-DDS Agent and the generated
 # micro_ros_msgs package in the install prefix before its own build starts.
 COLCON_HOME=/home/iii/ws colcon build \

@@ -115,3 +115,12 @@ def _private_configuration_roots(tmp_path_factory, monkeypatch):
             + "; ".join(sorted(set(written))[:5]),
             pytrace=False,
         )
+
+
+# --- Test markers ---------------------------------------------------------------
+# scripts/workspace/run_iii_test_suite.sh --fast deselects `slow` (-m "not slow");
+# --full runs everything (docs/testing.md).
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "slow: takes a minute or more; the FAST suite skips it, the FULL suite runs it")
