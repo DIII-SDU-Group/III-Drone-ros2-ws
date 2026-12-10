@@ -416,14 +416,15 @@ reports the vehicle in flight with at least 0.8x the hover thrust
 (`GripperUnlatchedInFlight`); otherwise the gripper stays armed. The mode then
 fails into Hold.
 
-### Timing of the cable trees
+### Timing of the trees
 
-The cable trees' waits and bounded windows (`VehicleDelay` around a retried
+Every tree's waits and bounded windows (`VehicleDelay` around a retried
 check, `VehicleSleep`, and the gripper and release nodes' timeouts) run on the
 behavior tree node's clock through `VehicleNow`: simulation time in SIM, so a
 simulation slower than real time keeps every window as long in simulated time
 (BT.CPP's `Delay` and `Sleep` run on the wall clock and cut them short), the
-steady clock on the aircraft as before.
+steady clock on the aircraft as before. The tree lint refuses `Delay` and
+`Sleep` in any tree.
 
 ### Leaving the cable
 

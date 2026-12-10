@@ -62,6 +62,7 @@ from iii_drone_mcp import flight_layout
 from iii_drone_mcp import lifecycle_operation
 from iii_drone_mcp import runtime_api
 from iii_drone_mcp import vehicle_safety
+from iii_drone_mcp.vehicle_time import SimClock, SimNow, VehicleDeadline
 from iii_drone_mcp.px4_command_client import Px4CommandClient
 from iii_drone_mcp.simulation_observation import (
     compact_conductors,
@@ -194,6 +195,10 @@ class DroneAgentTools:
         self._topic_cache: dict[str, dict[str, Any]] = {}
         self._topic_cache_subscriptions: dict[str, Any] = {}
         self._workflow_runs: dict[str, dict[str, Any]] = {}
+        # /clock for the waits on the vehicle's progress (vehicle_time.py),
+        # only once the Runtime API proves a SIM or HIL runtime.
+        self._sim_clock: SimClock | None = None
+        self._sim_clock_next_check = 0.0
 
         self._mode_executor = ActionClient(self.node, ModeExecutorAction, "/mission/mode_executor/action")
         self._gripper = self.node.create_client(GripperCommand, "/payload/charger_gripper/gripper_command")
@@ -265,7 +270,38 @@ class DroneAgentTools:
             "/mission/mission_executor/get_mission_catalog",
         )
 
+    def _sim_clock_now(self) -> SimNow | None:
+        """/clock's reader in a SIM or HIL runtime, else None (wall time)."""
+        if getattr(self, "_sim_clock", None) is None:
+            self._sim_clock = None
+            now = time.monotonic()
+            if now < getattr(self, "_sim_clock_next_check", 0.0):
+                return None
+            self._sim_clock_next_check = now + 30.0
+            try:
+                simulated = self._profile_evidence().simulated
+            except Exception:
+                simulated = False
+            if not simulated:
+                return None
+            try:
+                self._sim_clock = SimClock()
+            except Exception as exc:
+                node = getattr(self, "node", None)
+                if node is not None:
+                    node.get_logger().warn(f"cannot read /clock, waits run on wall time: {exc}")
+                return None
+            self._sim_clock.wait_live(1.0)
+        return self._sim_clock.now
+
+    def _vehicle_deadline(self, timeout_sec: float) -> VehicleDeadline:
+        """A wait on PX4, the vehicle or the simulated world: simulation time in
+        a SIM or HIL runtime with a live /clock, else monotonic (vehicle_time.py)."""
+        return VehicleDeadline(timeout_sec, self._sim_clock_now())
+
     def close(self) -> None:
+        if getattr(self, "_sim_clock", None) is not None:
+            self._sim_clock.close()
         if rclpy.ok():
             try:
                 self.cancel_all_operation_goals(timeout_sec=2.0, reason="mcp process closing")
@@ -1541,7 +1577,7 @@ class DroneAgentTools:
         latest_status: dict[str, Any] | None = None
         latest_vehicle_status: Any = None
         stable_since: float | None = None
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
 
         status_messages: list[StringStamped] = []
         vehicle_messages: list[Any] = []
@@ -1558,8 +1594,8 @@ class DroneAgentTools:
             qos_profile_sensor_data,
         )
         try:
-            while time.monotonic() < deadline and rclpy.ok():
-                rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline - time.monotonic())))
+            while not deadline.expired() and rclpy.ok():
+                rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline.remaining())))
 
                 while status_messages:
                     message = status_messages.pop(0)
@@ -1571,7 +1607,7 @@ class DroneAgentTools:
                 while vehicle_messages:
                     latest_vehicle_status = vehicle_messages.pop(0)
 
-                now = time.monotonic()
+                now = deadline.now()
                 status_ok = bool(
                     latest_status
                     and int(latest_status.get("mode_id", -1)) == int(mode_id)
@@ -1618,7 +1654,7 @@ class DroneAgentTools:
         *,
         require_reference_idle: bool = True,
     ) -> bool:
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
         stable_since: float | None = None
         latest_queue_idle = False
         latest_reference_idle = False
@@ -1644,13 +1680,13 @@ class DroneAgentTools:
             10,
         )
         try:
-            while rclpy.ok() and time.monotonic() < deadline:
+            while rclpy.ok() and not deadline.expired():
                 rclpy.spin_once(self.node, timeout_sec=0.05)
                 reference_ok = latest_reference_idle or not require_reference_idle
                 if latest_queue_idle and reference_ok:
                     if stable_since is None:
-                        stable_since = time.monotonic()
-                    if time.monotonic() - stable_since >= stable_sec:
+                        stable_since = deadline.now()
+                    if deadline.now() - stable_since >= stable_sec:
                         return True
                 else:
                     stable_since = None
@@ -2393,12 +2429,12 @@ class DroneAgentTools:
         timeout_sec: float = 10.0,
         filename: str = "powerline_latest.json",
     ) -> ToolResult:
-        deadline = time.monotonic() + float(timeout_sec)
+        deadline = self._vehicle_deadline(float(timeout_sec))
         latest: Any = None
         latest_count = 0
         estimate = "unspecified"
-        while time.monotonic() < deadline and rclpy.ok():
-            latest = self._take_message(topic, Powerline, min(0.5, max(0.1, deadline - time.monotonic())), required=False)
+        while not deadline.expired() and rclpy.ok():
+            latest = self._take_message(topic, Powerline, min(0.5, max(0.1, deadline.remaining())), required=False)
             if latest is not None:
                 latest_count = len(latest.lines)
                 estimate = powerline_estimate_label(latest)
@@ -2983,14 +3019,15 @@ class DroneAgentTools:
                 break
             time.sleep(min(0.1, max(0.0, acknowledgement_deadline - time.monotonic())))
 
-        deadline = time.monotonic() + timeout_sec
+        # The simulated battery's progress: vehicle time (vehicle_time.py).
+        deadline = self._vehicle_deadline(timeout_sec)
         after = None
         observed_pct = None
-        while acknowledgement_token == next_token and time.monotonic() < deadline and rclpy.ok():
+        while acknowledgement_token == next_token and not deadline.expired() and rclpy.ok():
             after = self._take_message(
                 "/fmu/out/battery_status",
                 BatteryStatus,
-                min(0.5, max(0.1, deadline - time.monotonic())),
+                min(0.5, max(0.1, deadline.remaining())),
                 required=False,
             )
             if after is not None and math.isfinite(float(after.remaining)):
@@ -3070,10 +3107,10 @@ class DroneAgentTools:
         timeout_sec: float,
         health_stable_sec: float,
     ) -> None:
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
         last_error: Exception | None = None
-        while time.monotonic() < deadline:
-            remaining = max(0.1, deadline - time.monotonic())
+        while not deadline.expired():
+            remaining = max(0.1, deadline.remaining())
             health = self.px4_health(
                 timeout_sec=min(max(health_stable_sec + 1.0, 2.0), remaining),
                 stable_sec=health_stable_sec,
@@ -3095,7 +3132,7 @@ class DroneAgentTools:
         except ImportError as exc:
             raise RuntimeError("px4_msgs is required for PX4 health inspection") from exc
 
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
         data: dict[str, Any] = {}
         success = False
         stable_since: float | None = None
@@ -3133,8 +3170,8 @@ class DroneAgentTools:
             ),
         ]
         try:
-            while time.monotonic() < deadline and rclpy.ok():
-                rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline - time.monotonic())))
+            while not deadline.expired() and rclpy.ok():
+                rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline.remaining())))
                 status = latest["status"]
                 land_detected = latest["land_detected"]
                 failsafe_flags = latest["failsafe_flags"]
@@ -3155,7 +3192,7 @@ class DroneAgentTools:
                     "last_command_ack": self._message_to_plain_dict(command_ack),
                 }
                 sample_ok = bool(data["pre_flight_checks_pass"]) and not bool(data["failsafe"])
-                now = time.monotonic()
+                now = deadline.now()
                 if sample_ok:
                     if stable_since is None:
                         stable_since = now
@@ -3674,19 +3711,19 @@ class DroneAgentTools:
         except ImportError as exc:
             raise RuntimeError("px4_msgs is required for PX4 nav-state inspection") from exc
 
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
         stable_since: float | None = None
         last_status: Any = None
-        while time.monotonic() < deadline and rclpy.ok():
+        while not deadline.expired() and rclpy.ok():
             status = self._take_message(
                 "/fmu/out/vehicle_status_v1",
                 VehicleStatus,
-                min(0.5, max(0.1, deadline - time.monotonic())),
+                min(0.5, max(0.1, deadline.remaining())),
                 required=False,
             )
             if status is not None:
                 last_status = status
-                now = time.monotonic()
+                now = deadline.now()
                 if int(status.nav_state) == nav_state:
                     if stable_since is None:
                         stable_since = now
@@ -3750,13 +3787,13 @@ class DroneAgentTools:
             self.node.destroy_publisher(publisher)
 
         target_state = VehicleStatus.ARMING_STATE_ARMED if arm else VehicleStatus.ARMING_STATE_DISARMED
-        deadline = time.monotonic() + postcondition_timeout_sec
+        deadline = self._vehicle_deadline(postcondition_timeout_sec)
         last_status: Any = None
-        while time.monotonic() < deadline and rclpy.ok():
+        while not deadline.expired() and rclpy.ok():
             status = self._take_message(
                 "/fmu/out/vehicle_status_v1",
                 VehicleStatus,
-                min(0.5, max(0.1, deadline - time.monotonic())),
+                min(0.5, max(0.1, deadline.remaining())),
                 required=False,
             )
             if status is not None:
@@ -3883,13 +3920,13 @@ class DroneAgentTools:
             "takeoff_altitude_amsl_m": takeoff_altitude_amsl_m,
         }]
 
-        deadline = time.monotonic() + postcondition_timeout_sec
+        deadline = self._vehicle_deadline(postcondition_timeout_sec)
         last_landed: Any = None
-        while time.monotonic() < deadline and rclpy.ok():
+        while not deadline.expired() and rclpy.ok():
             landed = self._take_message(
                 "/fmu/out/vehicle_land_detected",
                 VehicleLandDetected,
-                min(0.5, max(0.1, deadline - time.monotonic())),
+                min(0.5, max(0.1, deadline.remaining())),
                 required=False,
             )
             if landed is not None:
@@ -3951,13 +3988,13 @@ class DroneAgentTools:
         except Exception as exc:
             raise RuntimeError(f"targeted MAVLink land request failed: {exc}") from exc
 
-        deadline = time.monotonic() + postcondition_timeout_sec
+        deadline = self._vehicle_deadline(postcondition_timeout_sec)
         last_landed: Any = None
-        while time.monotonic() < deadline and rclpy.ok():
+        while not deadline.expired() and rclpy.ok():
             landed = self._take_message(
                 "/fmu/out/vehicle_land_detected",
                 VehicleLandDetected,
-                min(0.5, max(0.1, deadline - time.monotonic())),
+                min(0.5, max(0.1, deadline.remaining())),
                 required=False,
             )
             if landed is not None:
@@ -4030,13 +4067,13 @@ class DroneAgentTools:
         except ImportError as exc:
             raise RuntimeError("px4_msgs is required for PX4 altitude inspection") from exc
 
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
         last_altitude: float | None = None
-        while time.monotonic() < deadline and rclpy.ok():
+        while not deadline.expired() and rclpy.ok():
             odometry = self._take_message(
                 "/fmu/out/vehicle_odometry",
                 VehicleOdometry,
-                min(0.5, max(0.1, deadline - time.monotonic())),
+                min(0.5, max(0.1, deadline.remaining())),
                 required=False,
             )
             if odometry is not None:
@@ -5369,10 +5406,10 @@ class DroneAgentTools:
         if capture_snapshots:
             start_snapshots = self._sim_render_snapshot_set(views=["topdown", "follow_drone"], filename=None).data["snapshots"]
 
-        deadline = time.monotonic() + max_duration_sec
+        deadline = self._vehicle_deadline(max_duration_sec)
         terminal_states = {"succeeded", "failed", "cancelled", "rejected"}
         final_goal: dict[str, Any] | None = None
-        while rclpy.ok() and time.monotonic() < deadline:
+        while rclpy.ok() and not deadline.expired():
             status = self.operation_goal_status(goal_id)
             goal_data = status.data if isinstance(status.data, dict) else {"state": "unknown", "error": status.message}
             goal_timeline.append(
@@ -5625,8 +5662,8 @@ class DroneAgentTools:
         warmup_sec = max(0.0, float(kwargs.get("warmup_sec", 0.25)))
         self._prime_observation_timeline_cache(warmup_sec)
         samples: list[dict[str, Any]] = []
-        deadline = time.monotonic() + duration_sec
-        while rclpy.ok() and time.monotonic() <= deadline:
+        deadline = self._vehicle_deadline(duration_sec)
+        while rclpy.ok() and not deadline.expired():
             sample: dict[str, Any] = {"t": time.time()}
             try:
                 sample["pose"] = self._lookup_world_drone_pose(timeout_sec=min(0.2, sample_period_sec))
@@ -5709,11 +5746,11 @@ class DroneAgentTools:
 
     def _sample_drone_path(self, *, sample_duration_sec: float, sample_period_sec: float) -> list[dict[str, Any]]:
         samples: list[dict[str, Any]] = []
-        deadline = time.monotonic() + max(0.0, sample_duration_sec)
+        deadline = self._vehicle_deadline(max(0.0, sample_duration_sec))
         period = max(0.02, sample_period_sec)
-        next_sample = time.monotonic()
-        while time.monotonic() <= deadline and rclpy.ok():
-            now = time.monotonic()
+        next_sample = deadline.now()
+        while not deadline.expired() and rclpy.ok():
+            now = deadline.now()
             if now < next_sample:
                 rclpy.spin_once(self.node, timeout_sec=min(0.05, next_sample - now))
                 continue
