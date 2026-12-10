@@ -1764,8 +1764,9 @@ class MissionDeployWorkflow:
         return result
 
     def _wait_fly_goal_resilient(self, tools: DroneAgentTools, goal_id: str, target: dict[str, Any]) -> ToolResult:
-        started = time.monotonic()
         max_wait_sec = self.args.fly_wait_timeout_sec if self.args.fly_wait_timeout_sec > 0.0 else None
+        # The vehicle's flight: vehicle time (simulation time in SIM/HIL).
+        wait_deadline = tools._vehicle_deadline(float(max_wait_sec) if max_wait_sec is not None else 0.0)
         last_feedback_at: float | None = None
         latest_pose: ToolResult | None = None
         latest_idle: ToolResult | None = None
@@ -1777,8 +1778,7 @@ class MissionDeployWorkflow:
             if state in {"succeeded", "failed", "cancelled", "rejected"}:
                 return ToolResult(state == "succeeded", data, state)
 
-            now = time.monotonic()
-            if max_wait_sec is not None and now - started >= float(max_wait_sec):
+            if max_wait_sec is not None and wait_deadline.expired():
                 return ToolResult(False, data, "goal still active after wait timeout")
 
             feedback_at = data.get("last_feedback_at")
@@ -2325,7 +2325,8 @@ class MissionDeployWorkflow:
         return normalize_fixture_id(value)
 
     def _wait_pose_at_target(self, tools: DroneAgentTools, target: dict[str, Any]) -> ToolResult:
-        deadline = time.monotonic() + self.args.position_timeout_sec
+        # The vehicle reaching and holding a pose: vehicle time.
+        deadline = tools._vehicle_deadline(self.args.position_timeout_sec)
         stable_since: float | None = None
         latest_pose: dict[str, float] | None = None
         latest_gazebo_pose: dict[str, float] | None = None
@@ -2334,7 +2335,7 @@ class MissionDeployWorkflow:
         latest_gazebo_error = float("inf")
         last_progress_log = 0.0
         gazebo_target = target.get("gazebo_ground_truth_pose") if isinstance(target.get("gazebo_ground_truth_pose"), dict) else None
-        while time.monotonic() < deadline:
+        while not deadline.expired():
             latest_pose = tools._lookup_world_drone_pose(timeout_sec=1.0)
             latest_error = (
                 (latest_pose["x"] - target["x"]) ** 2
@@ -2359,8 +2360,8 @@ class MissionDeployWorkflow:
                     gazebo_ok = False
             if latest_error <= self.args.position_tolerance_m and gazebo_ok:
                 if stable_since is None:
-                    stable_since = time.monotonic()
-                if time.monotonic() - stable_since >= self.args.position_settle_sec:
+                    stable_since = deadline.now()
+                if deadline.now() - stable_since >= self.args.position_settle_sec:
                     return ToolResult(
                         True,
                         {
@@ -2420,10 +2421,11 @@ class MissionDeployWorkflow:
         except ImportError as exc:
             return ToolResult(False, {"error": repr(exc)}, "px4_msgs is required for takeoff-mode inspection")
 
-        deadline = time.monotonic() + self.args.takeoff_mode_exit_timeout_sec
+        # PX4 leaving its takeoff mode: vehicle time.
+        deadline = tools._vehicle_deadline(self.args.takeoff_mode_exit_timeout_sec)
         latest: dict[str, Any] = {}
-        while time.monotonic() < deadline:
-            remaining = max(0.1, deadline - time.monotonic())
+        while not deadline.expired():
+            remaining = max(0.1, deadline.remaining())
             vehicle_status = tools._take_message(
                 "/fmu/out/vehicle_status_v1",
                 VehicleStatus,
