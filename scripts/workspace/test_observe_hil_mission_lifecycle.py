@@ -9,6 +9,8 @@ import sys
 import time
 from types import SimpleNamespace
 
+import pytest
+
 
 SCRIPT = Path(__file__).with_name("observe_hil_mission_lifecycle.py")
 SPEC = importlib.util.spec_from_file_location("observe_hil_mission_lifecycle", SCRIPT)
@@ -558,18 +560,33 @@ def _periodic_cycles(cycles: int, samples_per_phase: int) -> list[tuple[str, dic
 
 # HIL soak runs: the observer re-joined every phase sample on every status
 # sample, so its CPU (and the Pi load) grew through every long run.
+@pytest.mark.timing
 def test_long_periodic_replay_costs_linear_time(monkeypatch, tmp_path):
-    def replay_seconds(samples_per_phase: int, directory: Path) -> float:
-        directory.mkdir()
-        sequence = _periodic_cycles(2, samples_per_phase)
-        started = time.perf_counter()
-        _replay(monkeypatch, directory, sequence, duration_sec=3600)
-        return time.perf_counter() - started
+    # The cost is counted, not timed: each phase-join step is one unit of work.
+    # (Wall-clock seconds against a 0.07 s baseline failed under a parallel
+    # suite's load: 0.696 < 8 * 0.073, bundle2d.)
+    joins = {"count": 0}
+    join = observer._join_phase_observation
 
-    short = replay_seconds(500, tmp_path / "short")
-    long = replay_seconds(2000, tmp_path / "long")
-    # Four times the samples: linear cost is ~4x, the old quadratic cost ~16x.
-    assert long < 8 * max(short, 0.05)
+    def counted_join(*args, **kwargs):
+        joins["count"] += 1
+        return join(*args, **kwargs)
+
+    monkeypatch.setattr(observer, "_join_phase_observation", counted_join)
+
+    def replay_joins(samples_per_phase: int, directory: Path) -> int:
+        directory.mkdir()
+        joins["count"] = 0
+        _replay(monkeypatch, directory, _periodic_cycles(2, samples_per_phase), duration_sec=3600)
+        return joins["count"]
+
+    short = replay_joins(500, tmp_path / "short")
+    long = replay_joins(2000, tmp_path / "long")
+    # Four times the samples: a linear join does ~4x the work, the old
+    # quadratic re-join of every phase sample on every status sample ~16x.
+    assert short > 0
+    print(f"phase joins: {short} for 500 samples per phase, {long} for 2000")
+    assert long <= 8 * short, (short, long)
 
 
 def _without_wall_clock(value: object) -> object:

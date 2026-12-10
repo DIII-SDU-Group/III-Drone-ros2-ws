@@ -375,6 +375,7 @@ def test_start_reports_both_endpoint_failures_in_stable_order(tmp_path):
     assert len(log_commands) == 1
 
 
+@pytest.mark.timing
 def test_start_waits_for_both_endpoint_probes_concurrently(tmp_path):
     # The first health check fails, so start leaves the already-running fast
     # path (whose two checks are sequential by design), brings the project up

@@ -6,8 +6,10 @@
                                     (CLAUDE.md 5.2 and 5.3) and example_*, one per line
   suite_plan.py lanes --fast|--full the two test lanes, one line each:
                                     "<lane> <package>:<parallel|serial> ...", balanced by the
-                                    packages' measured durations (a new package counts 60 s), and a
-                                    line "cmake <package> ..." of the CMake packages (timing stage)
+                                    packages' measured durations (a new package counts 60 s), a
+                                    line "cmake <package> ..." of the CMake packages and a line
+                                    "timing-python <package> ..." of the Python packages with
+                                    tests marked timing (both for the timing stage)
   suite_plan.py isolate NAME -- CMD run CMD in a ROS domain and a Gazebo partition of its own: the
                                     domain is taken through domain_coordinator and held while CMD
                                     runs, so no coordinated test (they skip the domain they inherit
@@ -82,7 +84,15 @@ def lanes(rows: list[tuple[str, str, str]], full: bool) -> list[str]:
         mode = "parallel" if kind == "ros.ament_python" and xdist_ready(path) else "serial"
         members[lane].append(f"{name}:{mode}")
     cmake = [name for name, _p, kind in rows if kind == "ros.ament_cmake"]
-    return [f"cpp {' '.join(members['cpp'])}", f"python {' '.join(members['python'])}", f"cmake {' '.join(cmake)}"]
+    timing_python = [name for name, path, kind in rows if kind == "ros.ament_python" and has_timing_tests(path)]
+    return [f"cpp {' '.join(members['cpp'])}", f"python {' '.join(members['python'])}", f"cmake {' '.join(cmake)}",
+            f"timing-python {' '.join(timing_python)}".rstrip()]
+
+
+def has_timing_tests(path: str) -> bool:
+    """A Python package with pytest tests marked timing (they run in the timing stage)."""
+    test_dir = WORKSPACE / path / "test"
+    return test_dir.is_dir() and any("mark.timing" in f.read_text(errors="replace") for f in test_dir.rglob("*.py"))
 
 
 def isolate(name: str, command: list[str]) -> int:

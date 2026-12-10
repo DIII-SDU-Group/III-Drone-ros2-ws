@@ -52,7 +52,11 @@ test `slow` only on that ground, and only when FULL keeps it: CI runs FULL on
 - ctest tests labelled `timing` (real-time logic on wall-clock deadlines, e.g.
   Core's odometry ingress starvation and maneuver reference handoff tests) run
   last, in a stage of their own over every CMake package, after everything
-  else has finished.
+  else has finished; so do pytest tests marked `timing` (wall-clock
+  judgements, e.g. that two probes overlap), in the workspace pytest suites
+  and in any ROS Python package that has them. Prefer a judgement that load
+  cannot change (an overlap, an operation count, a ratio against a baseline
+  measured beside it) to an absolute time, and mark the test `timing` as well.
 - Isolation: every stage runs in a ROS domain taken through
   `domain_coordinator` and held for the stage, and a Gazebo partition of its
   own (`suite_plan.py isolate`); every pytest process (each xdist worker too)
