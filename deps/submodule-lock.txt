@@ -40,7 +40,7 @@ PX4-Autopilot/src/modules/zenoh/zenoh-pico f093aa7955bb24dfa3e626de084583711e3ba
 src/BehaviorTree.CPP 3ff6a32ba0497a08519c77a1436e3b81eff1bcd6
 src/BehaviorTree.ROS2 c72596242684ed6f03796665908d337269afb4b3
 src/III-Drone-Configuration 9dc84441d3376a8665de74e88efb2cc29652a1bb
-src/III-Drone-Contracts a001d75375032c33aff88ee2eea1a733cdd85906
+src/III-Drone-Contracts 058388aecd788b8f69c412e9b49a4c622359004b
 src/III-Drone-Core 5dfe76dee3ab76d627c5ae6b932d41de9a2cf8af
 src/III-Drone-GC 667d73e430a2d236ebc88b8ddd33ac604d4ebac7
 src/III-Drone-Interfaces 8563e4d00c9593be9fb97fdd8f648ebd309072ee

@@ -389,6 +389,11 @@ dirty components it left out, whether it built) and, per synchronized path,
 the deployment it last came from (a deployment may send only some paths).
 A cross-build writes `install/iii-build-stamp.json` with the tree it built,
 which travels with the install. A dirty tree is recorded, never refused.
+Dirty means a modified, staged or deleted tracked file, a submodule at
+another commit than its gitlink, or an untracked file Git does not ignore
+(the repository's and each submodule's `.gitignore`): local and generated
+trees (build outputs, `cc_ws/src`, `rosbags/`, `data_analysis/`, ...) are
+ignored, so they are never dirty paths.
 
 At every flight open the daemon copies the stamp, the build stamp and the
 installed packages' versions into flight.yaml (`software`, `source` is its
