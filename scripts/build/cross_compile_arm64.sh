@@ -118,6 +118,14 @@ if [[ -d "${output_dir}/build" ]]; then
   fi
 fi
 
+# An interface package whose set of .msg/.srv/.action files changed is
+# rebuilt from scratch: an incremental build keeps the old set's generated type
+# support, and the Pi's Python imports of the package fail (2026-12-10). The
+# install is merged, so the package's files go by its CMake install manifest
+# (docs/build-and-environments.md).
+python3 "${workspace}/scripts/build/clean_stale_interfaces.py" --workspace "${workspace}" \
+  --build-base "${output_dir}/build" --install-base "${output_dir}/install" --merge-install
+
 echo "Cross-building ARM64 runtime with ${image} (at most ${cross_cpus} CPUs, ${cross_memory} memory)" >&2
 docker run --rm --network none \
   --cpus "${cross_cpus}" --memory "${cross_memory}" --memory-swap "${cross_memory}" \

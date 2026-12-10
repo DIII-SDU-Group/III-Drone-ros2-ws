@@ -134,3 +134,45 @@ change cannot be omitted from the matching install tree. Use `--path` to limit
 the source synchronization, and `--dry-run` to preview the SSH/rsync and local
 cross-build commands. There is no release packaging, signing, receiver, or
 Pi-side build step in this developer workflow.
+
+## Interface packages after an added or removed message
+
+An incremental build of a ROS interface package after a `.msg`, `.srv` or
+`.action` file was removed or added keeps generated code of the old set: after
+the charger/gripper types left `iii_drone_interfaces` (2026-12-10) the rebuilt
+package still exported the removed types and its Python type support failed to
+load (`undefined symbol: iii_drone_interfaces__msg__gripper_command_state__convert_from_py`),
+so every Python import of the package failed until a clean rebuild.
+
+`scripts/build/clean_stale_interfaces.py` prevents it, and the workspace's
+build paths run it before they build:
+
+| Build path | Build and install bases |
+| --- | --- |
+| `iii deploy dev --build`, `iii deploy build` (`scripts/build/cross_compile_arm64.sh`) | `.cache/iii/arm64-cross/{build,install}`, merged install |
+| `scripts/workspace/run_iii_test_suite.sh` (also the [local CI](local-ci.md)) | `build/`, `install/` |
+| Devcontainer start (`.devcontainer/post_start.sh`) | `build/`, `install/` |
+
+For each interface package under `src/` (a `package.xml` in the
+`rosidl_interface_packages` group, third-party ones included; no package's
+sources are changed) it compares the sorted list of its interface files with
+the list recorded in `build/<pkg>/iii_interface_files.txt` at the last run, or,
+for a build from before that record, with the interfaces rosidl generated
+(`build/<pkg>/rosidl_adapter/<pkg>/`). When they differ it removes the
+package's build directory and its installed files (`install/<pkg>`, or with a
+merged install the files of its CMake install manifest) and says so; colcon then
+builds the package from scratch and its dependents against it. A package that
+was never built, or is up to date, is left alone.
+
+When building by hand in the devcontainer, run it first:
+
+```bash
+python3 scripts/build/clean_stale_interfaces.py            # --dry-run reports only
+colcon build --base-paths src --symlink-install ...
+```
+
+For other bases pass `--build-base`, `--install-base` and `--merge-install`
+as given to colcon. Tests: `scripts/workspace/test_clean_stale_interfaces.py`;
+its slow test builds a throwaway interface package, removes a message,
+reproduces the failed import after an incremental build and shows the check
+repairs it.
