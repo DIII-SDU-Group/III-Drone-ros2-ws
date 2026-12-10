@@ -19,6 +19,10 @@ DESCRIPTION
 
   This is the local equivalent of the dependency-governance CI gate.
 
+  A submodule that is not initialized here is checked by the commit its gitlink
+  pins in the index; the nested lines below it cannot be read without a checkout
+  and are reported as not verified (use --fresh, or initialize it).
+
   With --fresh, also creates a detached worktree at the current commit,
   initializes every recursive submodule from its configured remotes, and
   verifies the lock there. This catches gitlinks that resolve only from local
@@ -68,16 +72,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Verify the checked-out submodule commits rather than the superproject index.
-# This prevents a locally advanced but unstaged gitlink from making a stale lock
-# appear valid.
-git -C "$WORKSPACE_DIR" submodule foreach --recursive --quiet \
-  'printf "%s %s\n" "$displaypath" "$(git rev-parse HEAD)"' \
-  | sort > "$actual"
+# Verify the checked-out submodule commits rather than the superproject index
+# (a locally advanced but unstaged gitlink must not make a stale lock appear
+# valid); uninitialized submodules by their gitlink (submodule_lock_inventory.sh).
+# shellcheck source-path=SCRIPTDIR source=submodule_lock_inventory.sh
+source "$SCRIPT_DIR/submodule_lock_inventory.sh"
+submodule_lock_inventory "$WORKSPACE_DIR" "$LOCK_FILE" > "$expected"
+LC_ALL=C sort "$expected" > "$actual"
 
-grep -v '^#' "$LOCK_FILE" | sed '/^$/d' | sort > "$expected"
+grep -v '^#' "$LOCK_FILE" | sed '/^$/d' | LC_ALL=C sort > "$expected"
 
-if diff -u "$expected" "$actual" >/dev/null; then
+if (( ${#LOCK_UNINITIALIZED[@]} )); then
+  echo "Note: not initialized here, checked by their gitlink commit: ${LOCK_UNINITIALIZED[*]}" >&2
+fi
+if (( ${#LOCK_CARRIED[@]} )); then
+  echo "Note: ${#LOCK_CARRIED[@]} nested line(s) below them NOT verified (use --fresh, or initialize them)." >&2
+fi
+for problem in "${LOCK_PROBLEMS[@]}"; do
+  echo "Problem: $problem" >&2
+done
+
+if (( ${#LOCK_PROBLEMS[@]} == 0 )) && diff -u "$expected" "$actual" >/dev/null; then
   echo "Submodule lock check passed."
   exit 0
 fi
