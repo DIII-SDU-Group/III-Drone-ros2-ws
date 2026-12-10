@@ -6,9 +6,27 @@ from pathlib import Path
 import subprocess
 import time
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/workspace/iii_ground_control.sh"
+
+
+def _live_ground_runs() -> list[Path]:
+    return sorted((ROOT / "flight-data").glob("*/logs/ground/*/*"))
+
+
+@pytest.fixture(autouse=True)
+def _private_ground_logs(tmp_path, monkeypatch):
+    """Every launcher run logs under the test's own folder: a real start or
+    stop without III_GC_LOG_DIR made a run folder in the checkout's
+    flight-data and moved its `latest`. The tests of the default path drop the
+    variable and use --dry-run, which creates nothing."""
+    monkeypatch.setenv("III_GC_LOG_DIR", str(tmp_path / "logs"))
+    live = _live_ground_runs()
+    yield
+    assert _live_ground_runs() == live, "a test wrote into the checkout's ground-control logs"
 
 
 def _run(
