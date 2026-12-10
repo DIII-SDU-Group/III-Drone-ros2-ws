@@ -41,7 +41,7 @@ src/BehaviorTree.CPP 3ff6a32ba0497a08519c77a1436e3b81eff1bcd6
 src/BehaviorTree.ROS2 c72596242684ed6f03796665908d337269afb4b3
 src/III-Drone-Configuration 949162c4ac3cab13907006abc5c5830d3a850cf4
 src/III-Drone-Contracts e8d6e3cfa99ad8567dbb2f2e625fcdce9deadf93
-src/III-Drone-Core 42164a05bf659320629bbb4c9bf7f06507bca7e0
+src/III-Drone-Core 2f9b939d2d01c78d53bf6a86ed36894369f0761e
 src/III-Drone-GC 0b806ce21165961aaf63b4b9fc13873569f91503
 src/III-Drone-Interfaces 3167d5f1c0a0c1c735ac679ae720076cfd81f4ba
 src/III-Drone-Mission 4c731c4dce48f0f69de770c73509737cddca1c9e
