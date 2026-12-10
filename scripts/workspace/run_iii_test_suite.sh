@@ -13,8 +13,10 @@ SYNOPSIS
 
 DESCRIPTION
   Runs the curated III-only test suite for this workspace:
-  - ROS package tests for the selected III packages via `colcon test`
-    (C++ tests through ctest, Python packages through pytest)
+  - ROS package tests for every III package via `colcon test` (C++ tests
+    through ctest, Python packages through pytest). The III packages are found,
+    not listed: every package `colcon list` finds under src/ except those of the
+    forked and third-party submodules (scripts/workspace/suite_plan.py)
   - generated TypeScript contract freshness check
   - GUI v2 frontend lint, typecheck, unit tests, and production build
   - top-level integration pytest suite under `tests/`
@@ -27,10 +29,13 @@ DESCRIPTION
   - last, alone: the ctest tests labelled `timing` (real-time logic on
     wall-clock deadlines)
 
-  The ROS packages, the pytest suites and the GUI checks run concurrently, and
-  every pytest suite runs on pytest-xdist workers (`-n`, `--dist loadgroup`);
-  ctest runs with `-j`. Every pytest process and every ctest test takes a
-  coordinated ROS domain of its own, so parallel workers never share a graph.
+  The ROS packages (in two lanes balanced by their measured durations), the
+  pytest suites and the GUI checks run concurrently; a package whose test
+  conftest handles PYTEST_XDIST_WORKER runs on pytest-xdist workers (`-n`,
+  `--dist loadgroup`); ctest runs with `-j`. Every stage runs in a ROS domain
+  taken through domain_coordinator and a Gazebo partition of its own, and every
+  pytest process and ctest test takes a coordinated domain of its own on top,
+  so nothing running in parallel shares a graph.
   Without pytest-xdist (a devcontainer built before it was added to
   Dockerfile.dev) the pytest suites run serially, with a warning.
 
@@ -50,6 +55,8 @@ OPTIONS
   --report-dir D  Where per-stage logs, JUnit XML and summary.json/.txt go
                   (default: log/iii-test-suite/<UTC>-<mode>).
   --no-build      Skip the colcon build (the install space must be current).
+  --repeat P:N    Run package P's suite N times, in a lane of its own beside the
+                  others (hunting or disproving a flake under the parallel load).
 
 EXIT STATUS
   0 when every stage passed, 1 otherwise. Every stage runs even after an
@@ -62,6 +69,8 @@ mode=fast
 jobs="${III_TEST_JOBS:-}"
 report_dir=""
 do_build=1
+repeat_package=""
+repeat_count=0
 while (($#)); do
   case "$1" in
     --fast) mode=fast ;;
@@ -69,6 +78,10 @@ while (($#)); do
     --jobs) jobs="${2:?--jobs needs a value}"; shift ;;
     --report-dir) report_dir="${2:?--report-dir needs a value}"; shift ;;
     --no-build) do_build=0 ;;
+    --repeat)
+      repeat_package="${2%%:*}"; repeat_count="${2##*:}"; shift
+      [[ -n "$repeat_package" && "$repeat_count" =~ ^[0-9]+$ ]] || { echo "--repeat needs PACKAGE:N" >&2; exit 2; }
+      ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -110,21 +123,15 @@ elif [[ -f "/opt/ros/jazzy/setup.sh" ]]; then
   set -u
 fi
 
-packages=(
-  iii_drone_configuration
-  iii_drone_contracts
-  iii_drone_core
-  iii_drone_interfaces
-  iii_drone_mission
-  iii_drone_runtime
-  iii_drone_simulation
-  iii_drone_supervision
-  iii_drone_gc
-  # The public charger/gripper driver (src/magnetic-charger-gripper-ros2).
-  magnetic_charger_gripper_interfaces
-  magnetic_charger_gripper
-  magnetic_charger_gripper_sim
-)
+# The III-owned packages: every package colcon lists under src/ except those of
+# the forked and third-party submodules (CLAUDE.md 5.2, 5.3) and example_*
+# (scripts/workspace/suite_plan.py). A new III package or repository is built
+# and tested without editing this script.
+mapfile -t packages < <(python3 scripts/workspace/suite_plan.py packages </dev/null)
+if (( ${#packages[@]} == 0 )); then
+  echo "no III packages found by colcon list under src/" >&2
+  exit 2
+fi
 
 # Pytest selection and parallelism.
 # ctest tests labelled `timing` (real-time logic on wall-clock deadlines) run
@@ -246,6 +253,7 @@ ros_package_stage() { # <package> <parallel|serial>: colcon test of one package,
   # Results of tests a previous (e.g. full) run executed must not be reported.
   rm -rf "build/${pkg:?}/test_results" "build/${pkg:?}/pytest.xml"
   local rc=0
+  python3 scripts/workspace/suite_plan.py isolate "${pkg}" -- \
   colcon --log-base "${report_dir}/colcon-log/${pkg}" test \
     --base-paths src \
     --packages-select "$pkg" \
@@ -261,6 +269,7 @@ ros_package_stage() { # <package> <parallel|serial>: colcon test of one package,
 }
 
 timing_stage() { # <package...>: the timing-labelled ctest tests, alone
+  python3 scripts/workspace/suite_plan.py isolate timing -- \
   colcon --log-base "${report_dir}/colcon-log/timing" test \
     --base-paths src \
     --packages-select "$@" \
@@ -281,7 +290,7 @@ pytest_stage() { # <name> <parallel|serial> <pythonpath-or-empty> <paths...>
   mapfile -t xdist < <(parallel_args "$2")
   shift 3
   PYTHONPATH="${pythonpath}${pythonpath:+${PYTHONPATH:+:}}${PYTHONPATH:-}" \
-    python3 -m pytest "$@" "${xdist[@]}" "${marker_args[@]}" --durations=25 \
+    python3 scripts/workspace/suite_plan.py isolate "${name}" -- python3 -m pytest "$@" "${xdist[@]}" "${marker_args[@]}" --durations=25 \
     --junitxml="${report_dir}/junit/${name}.xml" -o junit_family=xunit2
 }
 
@@ -329,25 +338,43 @@ if (( build_ok )); then
   # workers when large enough to gain from them), and the light frontend
   # checks. The load stays near twice the jobs: timing tests (rates, stalls,
   # deadlines) keep their margins, which running every suite at once did not.
-  (
-    for pkg in iii_drone_core iii_drone_configuration iii_drone_mission; do
-      run_stage "ros_${pkg#iii_drone_}" ros_package_stage "$pkg" serial
+  # The packages' lanes (suite_plan.py: balanced by measured durations, a new
+  # package included): C++ and Python suites run at once, each package's suite
+  # in a ROS domain and Gazebo partition of its own.
+  mapfile -t lanes < <(python3 scripts/workspace/suite_plan.py lanes "--${mode}" </dev/null)
+  lane_stages() { # <package:mode ...>
+    local entry
+    for entry in "$@"; do
+      [[ "${entry%%:*}" == "$repeat_package" ]] && continue  # in its own lane (--repeat)
+      run_stage "ros_${entry%%:*}" ros_package_stage "${entry%%:*}" "${entry##*:}"
     done
-  ) &
+  }
+  read -r -a cpp_lane <<<"${lanes[0]#cpp }"
+  read -r -a python_lane <<<"${lanes[1]#python }"
+  read -r -a cmake_packages <<<"${lanes[2]#cmake }"
+
+  ( lane_stages "${cpp_lane[@]}" ) &
+
+  if [[ -n "$repeat_package" ]]; then
+    (
+      repeat_mode=serial
+      for entry in "${cpp_lane[@]}" "${python_lane[@]}"; do
+        [[ "${entry%%:*}" == "$repeat_package" ]] && repeat_mode="${entry##*:}"
+      done
+      for ((i = 1; i <= repeat_count; i++)); do
+        run_stage "ros_${repeat_package}_run${i}" ros_package_stage "$repeat_package" "$repeat_mode"
+      done
+    ) &
+  fi
 
   (
-    run_stage ros_supervision ros_package_stage iii_drone_supervision parallel
-    run_stage ros_runtime ros_package_stage iii_drone_runtime parallel
-    run_stage ros_contracts ros_package_stage iii_drone_contracts serial
-    run_stage ros_gc ros_package_stage iii_drone_gc serial
+    lane_stages "${python_lane[@]}"
     run_stage pytest_tests pytest_stage pytest_tests parallel "" tests
     # Workspace tooling tests. The powerline final-test manifest contract skips
     # itself when the sibling disturbance_nmpc dataset checkout is absent.
     run_stage pytest_scripts_workspace pytest_stage pytest_scripts_workspace parallel "" scripts/workspace
     run_stage pytest_cli pytest_stage pytest_cli parallel "${workspace_root}/tools/III-Drone-CLI" \
       tools/III-Drone-CLI/test
-    run_stage ros_simulation ros_package_stage iii_drone_simulation serial
-    run_stage ros_interfaces ros_package_stage iii_drone_interfaces serial
     run_stage pytest_scripts_ci pytest_stage pytest_scripts_ci serial "" scripts/ci
     run_stage pytest_mcp pytest_stage pytest_mcp serial "${workspace_root}/tools/III-Drone-MCP" \
       tools/III-Drone-MCP/test
@@ -359,8 +386,7 @@ if (( build_ok )); then
     frontend_stages
   ) &
   wait
-  run_stage ros_timing timing_stage iii_drone_core iii_drone_configuration iii_drone_mission \
-    iii_drone_simulation
+  run_stage ros_timing timing_stage "${cmake_packages[@]}"
 else
   skip_stage tests "the build failed"
 fi
