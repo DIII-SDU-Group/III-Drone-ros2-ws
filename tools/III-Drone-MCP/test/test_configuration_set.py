@@ -18,7 +18,10 @@ def test_values_take_the_type_in_force() -> None:
     assert _typed_like(1.5, 2.5) == 2.5
 
 
-def test_set_is_a_batch_apply_named_iii_mcp() -> None:
+def test_set_is_a_batch_apply_named_iii_mcp(monkeypatch) -> None:
+    # The simulated-only gate reads the live Runtime API's identity; the test
+    # never depends on a runtime being up.
+    monkeypatch.setattr(agent_tools.vehicle_safety, "simulated_only_refusal", lambda *args: None)
     tools = DroneAgentTools.__new__(DroneAgentTools)
     sent = {}
 
