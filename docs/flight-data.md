@@ -487,6 +487,15 @@ stops the daemon writes `rosbag_definitions.json`: every recorded type's
 complete `ros2msg` definition (with its nested types, as MCAP's schema
 encoding has them), built from the installed interfaces that ran.
 
+The charger/gripper types moved on 2026-12-10 from `iii_drone_interfaces` to
+`magnetic_charger_gripper_interfaces` (the public driver repository,
+`docs/charger-gripper-safety.md` section 8) with identical fields. Flights
+recorded before name the old types (`iii_drone_interfaces/msg/GripperStatus`,
+`ChargerStatus`, `ChargerOperatingMode`, `GripperCommandState`): their data
+deserializes with the new types (the wire layout is the same), so map the
+type name when reading such a bag by type name (`testing/ros2_bag_export.py`
+does); `ros2 bag play` skips those topics with a warning.
+
 ### Recording health
 
 `iii_drone_contracts.flight_record.recording_health` judges the recording

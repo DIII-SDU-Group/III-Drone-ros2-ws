@@ -48,7 +48,6 @@ from iii_drone_interfaces.srv import (
     GetParameterYaml,
     GetPowerlineOverview,
     GetPylonOverview,
-    GripperCommand,
     GetMissionCatalog,
     LoadParameters,
     PLMapperCommand,
@@ -57,6 +56,8 @@ from iii_drone_interfaces.srv import (
     UpdatePowerlineOverview,
 )
 from iii_drone_mission.operations_client import OperationsClient, OperationResult
+# The charger/gripper driver's interfaces (src/magnetic-charger-gripper-ros2).
+from magnetic_charger_gripper_interfaces.srv import GripperCommand
 from iii_drone_mcp import flight_layout
 from iii_drone_mcp import lifecycle_operation
 from iii_drone_mcp import runtime_api
@@ -1813,7 +1814,7 @@ class DroneAgentTools:
     def _gripper_commanded_state(self, *, timeout_sec: float) -> dict[str, Any] | None:
         """The node's /payload/charger_gripper/gripper_commanded, if published."""
         try:
-            from iii_drone_interfaces.msg import GripperCommandState
+            from magnetic_charger_gripper_interfaces.msg import GripperCommandState
         except ImportError:
             return None
         try:

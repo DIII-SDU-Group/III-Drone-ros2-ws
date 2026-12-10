@@ -130,7 +130,10 @@ def window_signals(bag_dirs: list[pathlib.Path], t0: float, t1: float, cache: pa
     from rosgraph_msgs.msg import Clock
     from geometry_msgs.msg import Vector3Stamped
     from px4_msgs.msg import VehicleOdometry
-    from iii_drone_interfaces.msg import GripperStatus, Reference, SimulatorDroneState
+    from iii_drone_interfaces.msg import Reference, SimulatorDroneState
+    # Bags before 2026-12-10 name it iii_drone_interfaces/msg/GripperStatus: the
+    # same wire layout, so either deserializes with the moved type.
+    from magnetic_charger_gripper_interfaces.msg import GripperStatus
 
     types = {"wind": Vector3Stamped, "clock": Clock, "reference": Reference, "odometry": VehicleOdometry,
              "truth": SimulatorDroneState, "gripper": GripperStatus}

@@ -28,6 +28,9 @@ The stack is organized into the following domains:
 ## Repository Layout
 
 - `src/`: ROS2 packages and submodules
+  (`src/magnetic-charger-gripper-ros2` is the public charger/gripper driver,
+  interfaces and simulated board; see
+  [`docs/charger-gripper-safety.md`](docs/charger-gripper-safety.md) section 8)
 - `setup/`: environment profiles (`dev`, `real`, `remote`) and runtime vars
 - `scripts/`: categorized workspace tooling (`ci/`, `git/`, `remote/`, `workspace/`)
 - `tools/`: CLI and operator tooling
