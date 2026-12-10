@@ -946,7 +946,10 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "configuration",
-                "Get, save, load, or update configuration server parameter state.",
+                "Get, save, load, or update configuration server parameter state. Commands: get "
+                "(parameter_name: one managed parameter's value in force), get_yaml, get_declared, files, "
+                "current_file, save (file, set_as_default, overwrite), load (file; sim and hil only), set "
+                "(parameter_name, value; sim and hil only).",
                 _object_schema({"command": {"type": "string"}}),
                 lambda args: self.tools.configuration(**args),
             ),

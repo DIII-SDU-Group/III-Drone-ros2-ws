@@ -2674,6 +2674,21 @@ class DroneAgentTools:
                     "default_parameter_file": response.default_parameter_file,
                 },
             )
+        if command == "get":
+            # One managed parameter's value in force, read from the server's
+            # schema tree (the same payload configuration set reads).
+            current_yaml = self._call_service(
+                self._get_parameter_yaml, GetParameterYaml.Request(), kwargs.get("timeout_sec", 2.0)
+            ).yaml
+            entries = _managed_parameter_entries(yaml.safe_load(current_yaml or ""))
+            name = str(kwargs["parameter_name"])
+            if name not in entries:
+                return ToolResult(False, {"message": f"not a managed parameter: {name}"})
+            entry = entries[name]
+            return ToolResult(
+                True,
+                {"parameter_name": name, "value": entry.get("value"), "type": entry.get("type")},
+            )
         if command == "save":
             request = SaveParameters.Request()
             request.file = kwargs.get("file", "")
@@ -2709,10 +2724,10 @@ class DroneAgentTools:
         saved for its node's start or is boot-only and pending a restart.
         """
         current_yaml = self._call_service(self._get_parameter_yaml, GetParameterYaml.Request(), timeout_sec).yaml
-        current = ((yaml.safe_load(current_yaml or "") or {}).get("/**") or {}).get("ros__parameters") or {}
+        current = _managed_parameter_entries(yaml.safe_load(current_yaml or ""))
         if name not in current:
             return ToolResult(False, {"message": f"not a managed parameter: {name}"})
-        typed = _typed_like(current[name], value)
+        typed = _typed_like(current[name].get("value"), value)
         session = json.loads(
             self._call_service(
                 self._get_configuration_session, GetConfigurationSession.Request(), timeout_sec
@@ -7192,6 +7207,34 @@ def result_to_json(result: ToolResult) -> dict[str, Any]:
 
 def result_to_text(result: ToolResult) -> str:
     return json.dumps(result_to_json(result), indent=2, sort_keys=True)
+
+
+def _managed_parameter_entries(document: Any) -> dict[str, dict[str, Any]]:
+    """The managed parameters of a GetParameterYaml payload, by full name.
+
+    The configuration server serves its schema tree with the values in force:
+    nested mappings whose leaves carry ``type`` and ``value`` (and ``min``,
+    ``max``, ``constant``, ...). The MCP read it as a flat parameter file
+    (``/**: ros__parameters``) and so refused every ``configuration set`` as
+    "not a managed parameter". A flat parameter file is still accepted.
+    """
+    if not isinstance(document, dict):
+        return {}
+    wildcard = document.get("/**")
+    if isinstance(wildcard, dict) and isinstance(wildcard.get("ros__parameters"), dict):
+        return {str(name): {"value": value} for name, value in wildcard["ros__parameters"].items()}
+    entries: dict[str, dict[str, Any]] = {}
+
+    def walk(node: dict, prefix: str) -> None:
+        for key, child in node.items():
+            name = f"{prefix}/{key}"
+            if isinstance(child, dict) and "type" in child and "value" in child:
+                entries[name] = child
+            elif isinstance(child, dict):
+                walk(child, name)
+
+    walk(document, "")
+    return entries
 
 
 def _typed_like(current: Any, value: Any) -> Any:

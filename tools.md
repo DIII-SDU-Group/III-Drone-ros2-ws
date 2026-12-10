@@ -50,6 +50,7 @@ Use these MCP tools instead of shelling into the container:
   - set external camera pose, save rendered snapshots, inspect observation timelines
 - Configuration state: `mcp__iii_drone__.configuration`
   - inspect/update runtime configuration instead of raw `ros2 param` when the configuration server owns the setting
+  - `get` (`parameter_name`) reads one managed value in force; `set` (`parameter_name`, `value`) applies one through the server's batch Apply as `iii-mcp` (sim and hil only); both read the server's schema tree (`get_yaml`), not a flat parameter file
 
 ## Docker Exec Audit
 

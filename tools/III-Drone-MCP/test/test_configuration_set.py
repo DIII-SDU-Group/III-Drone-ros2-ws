@@ -43,3 +43,71 @@ def test_set_is_a_batch_apply_named_iii_mcp() -> None:
     assert sent["edits"] == [{"node_id": "configuration", "name": "/control/gain", "value": 2.0}]
     refused = tools.configuration("set", parameter_name="/nope", value="1")
     assert not refused.success
+
+
+# What the configuration server's GetParameterYaml serves: its schema tree
+# with the values in force (configuration_server_node._serialize_current_yaml).
+SCHEMA_TREE_YAML = """
+control:
+  trajectory_interpolator:
+    interpolation_max_velocity_m_s:
+      type: float
+      value: 0.45
+      min: 0.05
+      max: 5.0
+    use_feedforward:
+      type: bool
+      value: true
+perception:
+  begin_running:
+    type: bool
+    value: false
+    constant: true
+"""
+
+
+def _schema_tree_tools(sent: dict) -> DroneAgentTools:
+    tools = DroneAgentTools.__new__(DroneAgentTools)
+
+    def call(client, request, timeout):
+        if client == "yaml":
+            return SimpleNamespace(yaml=SCHEMA_TREE_YAML)
+        if client == "session":
+            return SimpleNamespace(session_json=json.dumps({"revision": 3}))
+        sent.update(json.loads(request.request_json))
+        return SimpleNamespace(success=True, message="", result_json=json.dumps({"status": "committed"}))
+
+    tools._call_service = call
+    tools._get_parameter_yaml = "yaml"
+    tools._get_configuration_session = "session"
+    tools._apply_configuration = "apply"
+    tools._profile_evidence = lambda: "sim"
+    return tools
+
+
+def test_managed_parameters_are_read_from_the_servers_schema_tree() -> None:
+    import yaml
+
+    entries = agent_tools._managed_parameter_entries(yaml.safe_load(SCHEMA_TREE_YAML))
+    assert entries["/control/trajectory_interpolator/interpolation_max_velocity_m_s"]["value"] == 0.45
+    assert entries["/control/trajectory_interpolator/use_feedforward"]["type"] == "bool"
+    assert entries["/perception/begin_running"]["constant"] is True
+    assert "/control/trajectory_interpolator" not in entries
+    flat = agent_tools._managed_parameter_entries({"/**": {"ros__parameters": {"/control/gain": 1.5}}})
+    assert flat == {"/control/gain": {"value": 1.5}}
+    assert agent_tools._managed_parameter_entries(None) == {}
+
+
+def test_set_and_get_work_against_the_schema_tree(monkeypatch) -> None:
+    monkeypatch.setattr(agent_tools.vehicle_safety, "simulated_only_refusal", lambda *args: None)
+    sent: dict = {}
+    tools = _schema_tree_tools(sent)
+    name = "/control/trajectory_interpolator/interpolation_max_velocity_m_s"
+    got = tools.configuration("get", parameter_name=name)
+    assert got.success and got.data["value"] == 0.45 and got.data["type"] == "float"
+    result = tools.configuration("set", parameter_name=name, value="2")
+    assert result.success
+    assert sent["edits"] == [{"node_id": "configuration", "name": name, "value": 2.0}]
+    assert sent["expected_revision"] == 3
+    assert not tools.configuration("set", parameter_name="/control/trajectory_interpolator", value="1").success
+    assert not tools.configuration("get", parameter_name="/nope").success
