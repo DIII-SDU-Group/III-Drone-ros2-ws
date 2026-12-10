@@ -587,9 +587,13 @@ command `recover`, title `Automatic recovery (<entity>, attempt n of 5)`,
 source `auto-recovery`. The CLI (`iii system status`, `--follow`), the GUI
 (the operation banner) and the MCP show it like any other operation (section
 9). An attempt waits for the entity's process (respawned by launch) and its
-lifecycle services, brings it up with its dependencies without bringing down
-the nodes that depend on it (they kept running), and verifies it is ACTIVE
-with a live process. The attempt holds no arming and is never refused in
+lifecycle services, reads the node's state again (an ACTIVE node with a live
+process and no failing health report is recovered without a transition: the
+observation that scheduled the attempt may be stale or wrong), brings it up
+with its dependencies without bringing down the nodes that depend on it (they
+kept running), and verifies it is ACTIVE with a live process. A managed-node
+wrapper refuses a transition that is not valid in its current state (a WARN
+and a failed transition) instead of exiting on rclpy's exception. The attempt holds no arming and is never refused in
 flight (it restores what the operator started, like a selected-node start,
 section 7.1; see the table below); a PX4 reboot waits for it like for any
 lifecycle command.
