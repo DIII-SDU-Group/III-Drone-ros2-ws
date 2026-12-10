@@ -1424,7 +1424,9 @@ except (ValueError, AttributeError, TypeError):
 }
 
 lock_stack_mutation() {
-    local lock_dir="${III_DEV_WORKSPACE_ROOT}/runtime"
+    # III_DEV_LOCK_DIR moves the lock (tests use a private one, so parallel
+    # test workers neither contend for nor hold the workspace's real lock).
+    local lock_dir="${III_DEV_LOCK_DIR:-${III_DEV_WORKSPACE_ROOT}/runtime}"
     mkdir -p "${lock_dir}"
     exec 9>"${lock_dir}/iii-dev.lock"
     flock -n 9 || iii_dev_die "Another iii-dev stack mutation is already running."

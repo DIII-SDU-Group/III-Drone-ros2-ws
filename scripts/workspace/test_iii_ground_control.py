@@ -376,17 +376,36 @@ def test_start_reports_both_endpoint_failures_in_stable_order(tmp_path):
 
 
 def test_start_waits_for_both_endpoint_probes_concurrently(tmp_path):
-    started = time.monotonic()
+    # The first health check fails, so start leaves the already-running fast
+    # path (whose two checks are sequential by design), brings the project up
+    # and then waits for the proxy and the operator interface at the same
+    # time. Each of those probes records when it starts and ends; concurrent
+    # probes overlap. (The old version timed the fast path against a 0.7 s
+    # bound that two 0.25 s probes met either way, so it never saw whether the
+    # waits were concurrent; the bound also failed on a loaded host.)
+    probes = tmp_path / "probes.log"
+    first = tmp_path / "first-probe-done"
     result = _run(
         tmp_path,
         compose_ids="gc-1\n",
         running_services="proxy\nfrontend\n",
-        curl_body="#!/bin/bash\n/usr/bin/sleep 0.25\nexit 0\n",
+        curl_body=(
+            "#!/bin/bash\n"
+            f"if [[ ! -e {first} ]]; then touch {first}; exit 7; fi\n"
+            f"echo \"start $(date +%s.%N)\" >> {probes}\n"
+            "/usr/bin/sleep 0.5\n"
+            f"echo \"end $(date +%s.%N)\" >> {probes}\n"
+            "exit 0\n"
+        ),
         sleep_body='#!/bin/bash\n/usr/bin/sleep "$@"\n',
     )
-    elapsed = time.monotonic() - started
     assert result.returncode == 0, result.stderr
-    assert elapsed < 0.7
+    assert any(" up -d --build" in f" {command} " for command in result.docker_commands)
+    events = [line.split() for line in probes.read_text(encoding="utf-8").splitlines()]
+    starts = sorted(float(t) for kind, t in events if kind == "start")
+    ends = [float(t) for kind, t in events if kind == "end"]
+    assert len(starts) == 2 and len(ends) == 2, events
+    assert starts[1] < min(ends), "the endpoint waits ran one after the other"
 
 
 def test_start_requires_every_configured_service_before_fast_path(tmp_path):

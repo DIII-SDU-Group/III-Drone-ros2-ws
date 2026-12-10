@@ -1,0 +1,14 @@
+# One poll of the workstation's local CI (docs/local-ci.md): git fetch, queue
+# new branch heads, start checks as transient units iii-local-ci-slot<N>-*.
+# Started every two minutes by iii-local-ci.timer. Installed by
+# scripts/ci/local_ci/install.sh into ~/.config/systemd/user/.
+[Unit]
+Description=III-Drone local CI poll (git fetch, queue and start checks)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=III_LOCAL_CI_HOME=@CI_HOME@
+ExecStart=/usr/bin/python3 @CI_HOME@/bin/iii-local-ci poll
+TimeoutStartSec=15min
+Nice=10

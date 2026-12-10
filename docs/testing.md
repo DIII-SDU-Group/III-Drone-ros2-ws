@@ -4,30 +4,92 @@ Use the devcontainer for ROS package tests. All commands below are limited to
 III-owned packages and tooling; do not run tests for third-party submodules such
 as PX4, BehaviorTree, Micro XRCE-DDS, or generated dependency workspaces.
 
-## Full III Test Suite
+## III Test Suite (FAST and FULL)
 
 From the workspace root inside the devcontainer:
 
 ```bash
-scripts/workspace/run_iii_test_suite.sh
+scripts/workspace/run_iii_test_suite.sh          # FAST, the default: inner loops
+scripts/workspace/run_iii_test_suite.sh --full   # FULL: acceptance and CI
 ```
 
-This script runs:
+Both modes build the III packages (`colcon build --base-paths src
+--packages-up-to ...`), then run, for III packages and tooling only:
 
-- `colcon build --base-paths src --packages-up-to ...` for III packages only.
-- `colcon test --base-paths src --packages-select ...` for III packages only.
-- `colcon test-result --verbose`.
-- TypeScript contract freshness check:
-  `python3 src/III-Drone-Contracts/scripts/generate_typescript.py --output src/III-Drone-GC/frontend/src/generated/contracts.ts --check`.
-- GUI v2 frontend `npm ci`, `contracts:check`, `lint`, `typecheck`, `test`,
-  and `build`.
-- Top-level integration tests under `tests/`.
-- CLI tests under `tools/III-Drone-CLI/test`.
+- `colcon test` and `colcon test-result` for each III ROS package (C++ tests
+  through ctest, the Python packages through pytest);
+- the TypeScript contract freshness check
+  (`src/III-Drone-Contracts/scripts/generate_typescript.py --check`);
+- GUI v2 frontend `npm ci`, `contracts:check`, `lint`, `typecheck`, `test` and
+  `build`;
+- pytest for `tests/`, `scripts/workspace`, `scripts/ci`,
+  `tools/III-Drone-CLI/test` and `tools/III-Drone-MCP/test`.
 
-If `npm` is unavailable, the script uses Docker's `node:22-alpine` image when
-Docker is available. If neither is available, it downloads a pinned Node 22
-toolchain into `.cache/` and runs the same frontend commands from there. Set
-`III_NODE_VERSION` to override the fallback Node version.
+| Mode | Skips | Adds | Use |
+| --- | --- | --- | --- |
+| `--fast` (default) | pytest tests marked `slow`, ctest tests labelled `slow` | | every inner loop |
+| `--full` | nothing | the submodule lock check | acceptance, CI, before a merge |
+
+`slow` marks a single test that takes over a minute: today the Supervision
+`dry_configure` tests (each profile's managed nodes configured with real ROS,
+about 2 minutes per profile) and Core's
+`iii_drone_core_charger_gripper_node_integration_test` (about 95 s). Mark a new
+test `slow` only on that ground, and only when FULL keeps it: CI runs FULL on
+`deployment-infrastructure-redesign` and `int-*` ([local CI](local-ci.md)).
+
+### Parallelism
+
+- Three lanes run at once: the C++ packages one after another (each
+  `ctest -j`), the Python suites one after another (each on pytest-xdist
+  workers, `-n <jobs> --dist loadgroup`, when large enough to gain from them),
+  and the frontend checks. The load stays near twice the job count, so tests
+  with timing margins keep them.
+- ctest tests labelled `timing` (real-time logic on wall-clock deadlines, e.g.
+  Core's odometry ingress starvation and maneuver reference handoff tests) run
+  last, in a stage of their own, after everything else has finished.
+- Every pytest process (each xdist worker too) and every isolated ctest test
+  takes a coordinated ROS domain of its own (`domain_coordinator`, the test
+  conftests and `test/ros_domain_isolated_runner.py`), with discovery on
+  localhost, so parallel workers never share a graph. Tests keep their files
+  under pytest's per-worker temporary directories; a test must not use a fixed
+  path, port or lock shared with another test or with the live workspace (see
+  `III_DEV_LOCK_DIR`, `III_SIM_TOOLS_PX4_RUN_DIR` and `III_GC_LOCK_DIR` in the
+  tooling tests).
+- Tests that must share one process's state under xdist carry the same
+  `pytest.mark.xdist_group` (the four `dry_configure` profiles each have one,
+  so they run on four workers at once).
+- `--jobs N` (or `III_TEST_JOBS`) sets the workers per suite; the default is
+  the container's CPU quota, else `nproc`. Without pytest-xdist
+  (`python3-pytest-xdist`, installed by `Dockerfile.dev`; a devcontainer built
+  before it needs a rebuild) the pytest suites run serially, with a warning.
+
+### Results
+
+Every stage's log, the JUnit XML and `summary.txt`/`summary.json` go to
+`log/iii-test-suite/<UTC>-<mode>/` (or `--report-dir DIR`). Every stage runs
+even after an earlier one failed (tests do not run after a failed build); the
+exit status is 0 only when every stage passed. `--no-build` skips the build.
+
+Measured on the workstation in a 12-CPU container (2026-12-10, deployment
+head 20d197d, warm build):
+
+| | Before (one serial run) | FAST | FULL |
+| --- | --- | --- | --- |
+| Tests (without the build) | 22.6 min | @FAST_TESTS@ | @FULL_TESTS@ |
+| Supervision suite | 9.4 min | @SUP_FAST@ | @SUP_FULL@ |
+
+If `npm` is unavailable, the script downloads a pinned Node 22 toolchain into
+`.cache/` and runs the frontend commands from there. Set `III_NODE_VERSION` to
+override the Node version.
+
+### Selecting tests by hand
+
+```bash
+python3 -m pytest -m "not slow" -n auto --dist loadgroup <path>    # pytest, FAST selection
+colcon test --base-paths src --packages-select iii_drone_core \
+  --ctest-args -j 8 -LE "slow|timing"                               # ctest, FAST selection
+colcon test --base-paths src --packages-select iii_drone_core --ctest-args -L timing
+```
 
 ## Targeted ROS Package Tests
 
