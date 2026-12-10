@@ -252,7 +252,10 @@ fi
 
 # ----------------------------------------------------------------- tests
 parallel_args() { # <parallel|serial>: pytest-xdist arguments for a suite
-  if [[ "$1" == parallel ]]; then
+  # Without pytest-xdist there are none: printf with no arguments would still
+  # print one empty line, an empty path argument, and pytest would collect the
+  # whole workspace (PX4-Autopilot included) instead of the suite's paths.
+  if [[ "$1" == parallel ]] && (( ${#xdist_args[@]} )); then
     printf '%s\n' "${xdist_args[@]}"
   fi
 }
