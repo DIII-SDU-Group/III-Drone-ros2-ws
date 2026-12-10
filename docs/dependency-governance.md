@@ -8,6 +8,17 @@ Use ordinary Git review and tests when sharing changes.  Field deployment does
 not require protected branches, release tags, signatures, or qualification
 evidence.
 
+## The lock file
+
+`scripts/git/update_submodule_lock.sh` records every submodule recursively:
+an initialized one at its checked-out commit, one that is not initialized (for
+example in a worktree that initialized only some submodules) at the commit its
+gitlink pins. The lines nested below an uninitialized submodule are kept from
+the current lock while its pin is unchanged; if the pin moved, the script
+refuses until that submodule is initialized. `verify_submodule_lock.sh` checks
+the same way and names the nested lines it could not verify; `--fresh`
+initializes everything in a temporary worktree.
+
 ## Submodule branches
 
 A pinned submodule commit must stay reachable after temporary branches are
