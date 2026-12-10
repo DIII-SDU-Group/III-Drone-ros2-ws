@@ -114,3 +114,21 @@ def test_set_and_get_work_against_the_schema_tree(monkeypatch) -> None:
     assert sent["expected_revision"] == 3
     assert not tools.configuration("set", parameter_name="/control/trajectory_interpolator", value="1").success
     assert not tools.configuration("get", parameter_name="/nope").success
+
+
+def test_reads_wait_as_long_as_writes() -> None:
+    # W7 runner item 3.5: a fresh iii-drone-mcp-call process on a loaded host
+    # needed more than the 2 s that get allowed (set allowed 5 s).
+    timeouts: list[float] = []
+    tools = _schema_tree_tools({})
+    inner = tools._call_service
+
+    def call(client, request, timeout):
+        timeouts.append(timeout)
+        return inner(client, request, timeout)
+
+    tools._call_service = call
+    assert tools.configuration("get", parameter_name="/perception/begin_running").success
+    assert tools.configuration("get_yaml").success
+    assert timeouts == [agent_tools.CONFIGURATION_TIMEOUT_S] * 2
+    assert agent_tools.CONFIGURATION_TIMEOUT_S >= 5.0
