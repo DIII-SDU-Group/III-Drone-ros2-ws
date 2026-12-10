@@ -41,7 +41,8 @@ HIL_ENVIRONMENT = ROOT / "tools" / "simulation" / "opti_track_hil_rehearsal.sh"
 # The profile's flights (docs/flight-data.md): <root>/<UTC date>/<flight id>/
 # with logs/<node>/output.log and logs/journal/<unit>.log.
 FLIGHT_DATA_ROOT = "/home/iii/ws/flight-data/opti_track"
-# Designed warnings: selecting a mission that is not field-qualified yet, and
+# Designed warnings: selecting a mission that is not field-qualified yet, the
+# refused selection of the canonical mission (profile restrictions), and
 # the relay reporting the pose outage this rehearsal injects. While the relay
 # is still discovering the gateway in the lab domain at boot, it may also say
 # once that no pose has arrived yet; a stream that never arrives fails the
@@ -50,6 +51,9 @@ FLIGHT_DATA_ROOT = "/home/iii/ws/flight-data/opti_track"
 # superseded by the discovery range the Pi sets as well.
 EXPECTED_WARNINGS = (
     re.compile(r"EXPERIMENTAL mission catalog entry selected"),
+    # The profile-restrictions scenario selects the canonical mission on purpose.
+    re.compile(r"selectMissionCatalogEntryService\(\): mission catalog ID inspection-production "
+               r"is not available in the opti_track profile"),
     re.compile(r"OptiTrackPoseRelayNode::onHealthTimer\(\): pose stale"),
     re.compile(r"OptiTrackPoseRelayNode::onHealthTimer\(\): no pose received yet"),
     re.compile(r"\[rcl\]: ROS_LOCALHOST_ONLY is deprecated"),
@@ -195,6 +199,10 @@ def land() -> None:
 
 
 def take_off_to_hold(altitude_m: float) -> None:
+    # As a pilot waits for QGC's "Ready to fly": PX4's arming checks include
+    # III's arming authority, whose holds (a mission selection being applied,
+    # a lifecycle operation) end a moment after the selection reports ready.
+    wait_for("PX4's arming checks", lambda: vehicle()["arming_checks_passed"] is True, 30)
     accepted("px4.arm")
     # Both PX4 links must agree that the aircraft is armed before the takeoff.
     wait_for("arming", lambda: vehicle()["armed"] is True and vehicle()["degraded_reason"] is None, 15)
