@@ -98,6 +98,20 @@ deadline. No transfer succeeds until the acknowledgement arrives. This does
 not extend deadlines or admit stale acknowledgements, invalid generations or
 degraded holds. Finite handoff seed commands use the producer's ROS clock.
 
+A degraded terminal is the maneuver's own failure, not a reference failure:
+Core finished the committed stop of a failed or cancelled terminal and holds
+its finite rest, and every maneuver server fails its action on it. The client
+holds that rest without the maneuver-failure callback; the action reports its
+failure and the behavior tree runs its failure branch (Core refuses successors
+until the degraded owner is retired, as above). The same holds when the
+degraded terminal ends an owned object stop (a failed `FlyToObject`). A
+terminal without a committed stop (`STATE_TERMINAL_UNRECOVERABLE`), a degraded
+command that is not at rest, and an object stop that Core never applies or
+completes remain reference failures: the emergency hold halts the tree.
+A reference fault that begins after the action's node reported its terminal
+(its stop is pending) settles the bounded stop and hovers, as when the action
+ends during the recovery; there is nothing to rebase.
+
 `FlyToObject` must satisfy its original arrival predicate and establish
 that the consumer has applied its own current command generation before the
 action succeeds. A current-generation initialization command establishes that
