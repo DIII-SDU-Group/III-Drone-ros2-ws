@@ -382,8 +382,12 @@ def test_hil_adapter_readiness_fanout_reaps_all_local_probes(
     )
     assert success.returncode == 0, success.stderr
     assert "confirmed=1" in success.stdout
-    # All five checks run concurrently inside one sourced shell.
-    assert elapsed < 2.0
+    # All five checks run concurrently inside one sourced shell: every probe has started before the
+    # first one (each takes 0.5 s) is done. Judged by the order in the probes' log, not by the wall
+    # clock, which a loaded host stretches (3.4 s against a 2.0 s bound in the final W7 run).
+    first_done = next(i for i, line in enumerate(lines) if line.startswith("done:"))
+    assert sorted(line.removeprefix("start:") for line in lines[:first_done] if line.startswith("start:")) \
+        == ALL_PROBES, lines
     assert _done_markers(lines) == ALL_PROBES
     assert lines.count("sourced") == 1
 
@@ -396,6 +400,7 @@ def test_hil_adapter_readiness_fanout_reaps_all_local_probes(
     assert _done_markers(failed_lines) == ALL_PROBES
 
 
+@pytest.mark.timing
 def test_hil_adapter_readiness_probe_is_bounded_as_a_whole(tmp_path: Path) -> None:
     # A hung workspace setup must not stall readiness or status polling.
     result, elapsed, lines = _run_adapter_probe(
@@ -1392,6 +1397,7 @@ def test_px4_mavlink_setup_waits_for_live_shell_and_verifies_every_endpoint(tmp_
     assert "-t 10.42.0.15" in keys and "-t 127.0.0.1" in keys
 
 
+@pytest.mark.timing
 def test_px4_stale_prompt_and_marker_do_not_count_as_ready(tmp_path: Path) -> None:
     stale = "pxh> \nInvalid command: iii_hil_sync_old_end\npxh> \n"
     result, elapsed, _ = _run_px4_pane(
@@ -1403,6 +1409,7 @@ def test_px4_stale_prompt_and_marker_do_not_count_as_ready(tmp_path: Path) -> No
     assert elapsed < 8
 
 
+@pytest.mark.timing
 def test_px4_shell_wait_fails_fast_when_px4_exits(tmp_path: Path) -> None:
     result, elapsed, _ = _run_px4_pane(
         tmp_path, "wait_for_px4_shell", MOCK_PX4_DEAD="1", MOCK_SHELL_TIMEOUT="30",
@@ -1412,6 +1419,7 @@ def test_px4_shell_wait_fails_fast_when_px4_exits(tmp_path: Path) -> None:
     assert elapsed < 5
 
 
+@pytest.mark.timing
 def test_px4_mavlink_verification_names_the_missing_endpoint(tmp_path: Path) -> None:
     result, elapsed, _ = _run_px4_pane(
         tmp_path, "configure_px4_mavlink", MOCK_FAIL_PORT="14583",
@@ -1444,6 +1452,7 @@ def test_px4_mavlink_setup_requires_confirmed_stop_all(tmp_path: Path) -> None:
     assert instances == ""
 
 
+@pytest.mark.timing
 def test_px4_shell_command_wait_is_bounded(tmp_path: Path) -> None:
     result, elapsed, _ = _run_px4_pane(
         tmp_path, "configure_px4_mavlink", MOCK_PX4_RESPONSIVE="0", MOCK_COMMAND_TIMEOUT="1",
