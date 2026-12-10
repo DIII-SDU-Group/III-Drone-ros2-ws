@@ -504,23 +504,68 @@ document for the on-site steps.
       vibration damping), then fly again until the logs are clean. The
       automated outdoor tests start only after this.
 
-### C8. Two-radar data acquisition
+### C8. SLAM sensor data acquisition (`slam_acquisition` profile)
 
-A separate data-acquisition test, not part of the mission tests in C5 and D.
+A separate data-acquisition campaign for the offline development of the next
+perception system (a proper SLAM). It is not part of the mission tests in C5 and
+D. Decided 2026-12-10:
+- a separate runtime profile, `slam_acquisition`, chosen with
+  `iii host provision --profile slam_acquisition` on the bench while the
+  sensors are fitted, with its own launch and node setup, parameter set, PX4
+  parameter baseline, recording list and flight-data folder;
+- one combined payload: the cable camera on a tilted mount, the existing
+  mmWave radar plus a second one tilted forwards, and the Livox MID-360 lidar
+  as the ground-truth sensor. All of them record in the same flights, so the
+  lidar sees the conductors in the same body frame and at the same time as the
+  radars and the camera;
+- a mix of manual flights (Position mode, RC pilot) and automated passes;
+- the RTK base keeps surveying itself in per session. Store the overviews
+  again in every session (see field inspection operations, operator procedure).
 
-- [ ] Prepare data acquisition for the two-radar system:
-  - both radars mounted, connected and running on the aircraft. The stack
-    drives one mmWave sensor today: one `/tf/drone_to_mmwave` transform and
-    one driver;
-  - the second radar's transform measured on the airframe;
-  - a recording of both radars' raw data with the pose, the transforms and
-    the time sync;
-  - the acquisition flights planned: profile, geometry, passes;
-  - a way to start and stop a recording, ideally from a transmitter switch
-    (C5);
-  - a check after each flight that both streams are complete.
-- [ ] Rehearse the acquisition on the bench, then in the OptiTrack lab where
-      the cage allows, before the outdoor session.
+- [ ] **Profile and node setup.**
+  - Same as `real` for the Pi network, the PX4 link, RTK, ground control and
+    the safety chain.
+  - Drivers: the camera, two mmWave radars (two instances, separate
+    namespaces, frames and stable device names by USB serial) and the MID-360
+    (`livox_ros_driver2` and Livox-SDK2 as new third-party submodules).
+  - The perception and inspection stack is off, which frees the Pi 5's CPU.
+    The automated passes (below) still run.
+- [ ] **Transforms.** The tilted camera, both radars and the lidar, first from
+      the mount drawings and a measurement on the airframe, later refined from
+      the data (lidar-to-radar and lidar-to-camera calibration). They are
+      stored in the profile's parameter set, so every flight record carries
+      them.
+- [ ] **Recording.**
+  - The profile's own topic list: the camera's own MJPEG (no encoding on the
+    Pi), both radars raw, the lidar point cloud and its IMU, `/tf_static`, GNSS
+    and the PX4 state at full rate.
+  - The lidar goes to its own uncompressed recording; zstd on its
+    ~5 MB/s (~18 GB/h) would cost about a core.
+  - A check after each flight that every stream is complete.
+- [ ] **Time sync.** The Pi is the lidar's PTP clock source (linuxptp). The
+      camera and radars are stamped on the Pi, and PX4 is synced through
+      uXRCE-DDS.
+- [ ] **Hardware.**
+  - The MID-360 on a USB 3 gigabit Ethernet adapter, keeping the built-in
+    port for deployment.
+  - Lidar power from the flight battery (9-27 V input).
+  - Storage: an SSD on the Pi 5 (open: is one fitted?).
+- [ ] **Automated passes.** A simple acquisition mission: passes along the
+      stored powerline overview at set lateral offsets, heights and speeds,
+      plus hovers near the pylons. It uses only the overview and PX4, not
+      perception.
+- [ ] **PX4.** A `slam_acquisition` parameter baseline, derived from `real`.
+      Re-tune the hover thrust on the bench and in the first hover with the
+      heavier payload (MID-360 265 g, mounts, second radar) before any
+      outdoor flight.
+- [ ] **Rehearsal.** Bench (all streams and time sync), then the OptiTrack lab
+      where the cage allows, then the outdoor session.
+- [ ] **Flights in the field.**
+  - Lidar mapping passes: slow, several offsets and heights along the span,
+    hovers near the pylons.
+  - Sensor passes: inspection-like approaches, passes under the line, and
+    different speeds and distances.
+  - All of it with the combined payload, in one base session.
 
 ## D. Outdoor acceptance stages
 
