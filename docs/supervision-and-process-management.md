@@ -673,7 +673,7 @@ undone or repeated.
 | `sim_assets` | sim | republishes the simulated cable world |
 | `hough_transformer`, `pl_dir_computer`, `pl_mapper` | sim, real, hil | restart the perception pipeline from its live inputs |
 | `powerline_overview_provider`, `pylon_overview_provider` | sim, real, hil | serve the stored overviews again |
-| `charger_gripper` | sim, real, hil | starts with `COMMAND_UNKNOWN` and writes nothing to the board until the board's first valid status frame sets the commanded state (`GripperCommandState.msg`, `gripper_safety.hpp`): it never opens or closes the gripper by starting |
+| `charger_gripper` | sim, real, hil | starts with `COMMAND_UNKNOWN` and writes nothing to the board until the board's first valid status frame sets the commanded state (`GripperCommandState.msg`, the driver's `gripper_safety.py`; in sim the same driver against the simulated board): it never opens or closes the gripper by starting |
 | `tf` (wrapper) | all | republishes the aircraft frames from PX4 odometry |
 | `trajectory_generator`, `maneuver_controller` | all | come back idle; they follow a mode only once a mission or the operator engages one |
 | `mission_executor` | all | registers its PX4 modes again and reloads the selected mission; it does not resume or start a mission |

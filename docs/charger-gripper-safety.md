@@ -7,10 +7,10 @@ onboard software on the cable is safe, the GUI's operator override, the
 CLI-only bench override, the bench test of the aircraft, and the SIM
 qualification.
 
-Profiles: `real` (the driver, `magnetic_charger_gripper`
-`charger_gripper_node.py`), and `sim`/`hil` (the simulated board,
-`magnetic_charger_gripper_sim` `sim_charger_gripper_node`, which follows the
-same rules). Both live in the public repository
+Profiles: `real`, `sim` and the HIL workstation run the same driver,
+`magnetic_charger_gripper` `charger_gripper_node.py`; in `sim`/`hil` it talks
+protocol v2 to the simulated board (`magnetic_charger_gripper_sim`
+`sim_charger_gripper_board`) over a pseudo-terminal. Both live in the public repository
 [`magnetic-charger-gripper-ros2`](https://github.com/DIII-SDU-Group/magnetic-charger-gripper-ros2)
 (`src/magnetic-charger-gripper-ros2`); section 8 says what lives where and
 summarizes the board's serial protocol. `opti_track` runs no charger/gripper.
@@ -187,11 +187,20 @@ wires it to the serial port, to PX4 and to ROS.
   override, or on the bench service. A restarted node has forgotten any
   override: it adopts the board's state (a latched gripper gives CLOSE).
 
-The SIM node uses the same rules, constants and operator override
-(`magnetic_charger_gripper_sim/gripper_safety.hpp`). The Gazebo latch
-state stands in for the board, and a status counts as a board frame only
-when the Gazebo latch state is fresh. Deactivating the SIM node no longer
-releases the latch.
+In SIM these rules are the same code: the driver runs against the simulated
+board, which sends status frames only while the Gazebo latch state is fresh.
+
+**Board parameter frames (protocol v2).** The driver writes the board's three
+runtime parameters (section 8) as 7-byte command frames, always as one
+`write()` through the same single writer as the command bytes. A frame whose
+start byte got lost would be read by the board as single command bytes, and a
+`0x00` among them is OPEN; so frames are written only while the board reports
+the gripper OPEN in a fresh frame. While it reports CLOSED (a perched
+aircraft) the writes wait (`link_status` `PARAMETERS_DEFERRED`), and the board
+keeps the values in force (after a power cycle on the cable: its defaults).
+Open and close never wait for a parameter write. A board that speaks another
+protocol version is never written to: gripper commands answer ERROR and name
+the version mismatch.
 
 ## 3. Bench override (CLI only)
 
@@ -500,7 +509,7 @@ Never run SIM on the field laptop. Hand this to the workstation:
 > 1. **Gated release with a node restart.** Run
 >    `reach-charge-leave-experimental`. While perched in Cable Charging:
 >    - kill the charger/gripper node's process
->      (`pkill -KILL -f sim_charger_gripper_node`) and let Supervision respawn
+>      (`pkill -KILL -f charger_gripper_node.py`) and let Supervision respawn
 >      it, then run `iii system restart --select-nodes charger_gripper`. After
 >      each, expect: the vehicle stays latched; the node log shows
 >      `adopted the board's state as the commanded state: close (board
@@ -547,7 +556,7 @@ Never run SIM on the field laptop. Hand this to the workstation:
 >    `reach-charge-leave-experimental` four times, each with the simulated
 >    board's fault set before the cable landing (inside the devcontainer, on
 >    the SIM's ROS domain):
->    `ros2 param set /payload/charger_gripper/charger_gripper fault_false_latch <value>`,
+>    `ros2 param set /payload/charger_gripper/sim_board fault_false_latch <value>`,
 >    and `""` afterwards.
 >    - `flicker:1010` (the 15:23 sequence) and `flicker:1110` (the 15:27
 >      sequence): at the first Gazebo latch the latch is dropped and the
@@ -605,29 +614,52 @@ MIT). It contains nothing III-specific; III plugs into it:
 
 | Package | What | III's use |
 |---------|------|-----------|
-| `magnetic_charger_gripper_interfaces` | `GripperStatus`, `ChargerStatus`, `ChargerOperatingMode`, `GripperCommandState`, `GripperCommand`, `GripperBenchOpen` | every consumer (Core, Mission, Runtime, GC, CLI, MCP, Supervision's flight data and visualization) |
-| `magnetic_charger_gripper` | the driver (`charger_gripper_node.py`), `protocol.py`, `gripper_safety.py`, `bench_interlock.py`, `testing.FakeBoard` | the `charger_gripper` entity in `real` |
-| `magnetic_charger_gripper_sim` | the simulated board (`sim_charger_gripper_node`), `gripper_safety.hpp`, `false_latch_fault.hpp` (`fault_false_latch`), `bench_interlock.hpp` | the `charger_gripper` entity in `sim`, and the HIL workstation |
+| `magnetic_charger_gripper_interfaces` | `GripperStatus`, `ChargerStatus`, `ChargerOperatingMode`, `GripperCommandState`, `BoardStatus`, `BoardLinkStatus`, `GripperCommand`, `GripperBenchOpen` | every consumer (Core, Mission, Runtime, GC, CLI, MCP, Supervision's flight data and visualization) |
+| `magnetic_charger_gripper` | the driver (`charger_gripper_node.py`), `protocol.py` (v2 framing and link counters), `board_parameters.py`, `gripper_safety.py`, `bench_interlock.py`, `testing.FakeBoard` | the `charger_gripper` entity in `real` and `sim`, and the HIL workstation |
+| `magnetic_charger_gripper_sim` | the simulated board (`sim_charger_gripper_board`, protocol v2 on a pseudo-terminal), `board_protocol.hpp`, `false_latch_fault.hpp` (`fault_false_latch`) | the `charger_gripper_board` boot service in `sim`, and the HIL workstation |
 
 What stays in III:
 
-- **The bench interlock.** The driver's bench override asks a plugin named by
-  its `bench_interlock` parameter. III's (Supervision passes it): Core's
-  `iii_drone_core.payload.bench_interlock:IIIBenchInterlock` for the driver
-  and Simulation's pluginlib plugin `iii_drone_simulation/IIIBenchInterlock`
-  for the simulated board, the same rule (Core's awareness, the mission
-  status; section 3). A plugin that cannot be loaded fails the configure
-  transition, so the entity is degraded rather than running without it.
+- **The bench interlock.** The driver's bench override asks a class named by
+  its `bench_interlock` parameter. III's (Supervision passes it, in `real` and
+  `sim`): Core's `iii_drone_core.payload.bench_interlock:IIIBenchInterlock`
+  (Core's awareness, the mission status; section 3). An interlock that cannot
+  be loaded fails the configure transition, so the entity is degraded rather
+  than running without it.
 - **The parameters.** The driver declares plain ROS parameters with the
-  absolute names `/payload/charger_gripper/*`; they stay in III's schema
-  (all `constant: true`), the profile's parameter file sets them at launch and
-  the configuration server serves the node by name as before
-  (`parameter_nodes`). The driver no longer uses III's Configurator, so it
-  neither announces itself (the server's 10 s graph scan finds it) nor offers
-  `~/parameter_read_report`. The driver's own defaults are the real board's
-  values except the port (`/dev/ttyACM0`; III's set gives
-  `/dev/iii/charger-gripper`, the udev rule in
-  `deployment/hardware/90-iii-hardware-roles.rules`).
+  absolute names `/payload/charger_gripper/*`; they are in III's schema, the
+  profile's parameter file sets them at launch and the configuration server
+  serves the node by name (`parameter_nodes`, in `real` and `sim`). The driver
+  does not use III's Configurator, so it neither announces itself (the
+  server's 10 s graph scan finds it) nor offers `~/parameter_read_report`.
+  The transport and filter parameters are boot-only: `status_feedback`,
+  `command_interface`, `serial_port` (real `/dev/iii/charger-gripper`, the
+  udev rule in `deployment/hardware/90-iii-hardware-roles.rules`; sim
+  `/tmp/magnetic_charger_gripper_sim/board`, the simulated board's link),
+  `serial_baudrate`, `serial_timeout`, `gpio_pin`,
+  `gripper_open_command`/`gripper_close_command`,
+  `gripper_command_serial_period_ms`, `status_timer_period_ms`,
+  `battery_voltage_average_frames` and `charging_power_average_frames` (real
+  5 and 3; sim 1 and 1, every frame as the simulated board sent it before).
+  The three board parameters are runtime-editable (below). Protocol v2
+  retired the ten `status_message_*` framing parameters, and renamed
+  `gripper_command_only` (now `status_feedback`, inverted),
+  `gripper_command_interface`, `charger_gripper_serial_port`,
+  `charger_gripper_serial_baudrate`, `charger_gripper_serial_timeout`,
+  `charger_gripper_rpi_gpio_pin` and the `*_avg_filter_size` pair: a living
+  set keeps the retired values in a reconciliation shadow and takes the
+  renamed parameters from the tracked default (which is how the sim sets get
+  the simulated board's values without an `iii config sync`).
+- **The board parameters** (`board_threshold_high_mode3_mode1`,
+  `board_threshold_low_mode3_mode1`, `board_charger_power_threshold`), the
+  firmware's ids 1-3 with its defaults and ranges; the schema bounds also
+  hold LOW <= HIGH (`max(1948, LOW)` and `min(2148, HIGH)`), so the
+  configuration server refuses an invalid change, and the driver refuses it
+  again. The driver writes them to the board at start, after a board restart
+  (frame counter restart) or "defaults in effect", and on every change, each
+  frame checked by its ack, retried, and in an order that keeps LOW <= HIGH;
+  `link_status` and `/diagnostics` show the desired and in-force values and a
+  degraded state with the reason when a write fails.
 - **The latch confirmation** (section 1.1: Core's `GripperEvidence`, Mission's
   `gripper_safety::GripperBoardHistory`, `VerifyGripperClosed`), the Runtime
   API's gates and cable hold, the GUI, the MCP and the CLI.
@@ -645,15 +677,23 @@ name the old types) deserialize with the new types; `ros2 bag play` of such a
 recording skips the charger/gripper topics with a warning (the old type names
 no longer exist).
 
-**The board's serial protocol** (the repository's `PROTOCOL.md`): 115200 8N1.
-About once per second the board sends a 9-byte status frame without a
-checksum: `0xFA`, battery voltage (uint16 big-endian, V x 100), charging power
-(uint16 big-endian, W x 10, instantaneous), charger status (0 disabled, 1
-charging, 2 fully charged), operating mode (1 mode 1, 2 mode 2 charging, 3
-mode 3 harvesting, 4 mode 2 to mode 3, 5-7 open-core from mode 1-3, 8
-open-core done), gripper status (0 open, 1 closed), `0xFC`. Commands are one
-byte: `0x00` (or `'o'`) opens in any mode, `0x01` closes (arms), accepted in
-modes 5-8 only. The battery voltage and charging power averages (III's real
-set: 5 and 3 frames) are the driver's; the board sends instantaneous values.
-The board derives its closed flag from sensed current, not from a mechanical
-latch sensor: consumers must debounce and verify it (section 1.1).
+**The board's serial protocol v2** (the repository's `PROTOCOL.md`; the driver
+speaks no other version): 115200 8N1. About once per second a 15-byte status
+frame: `0xFA`, version 2, frame counter (0 at power-on), battery voltage
+(uint16 big-endian, V x 100), charging power (uint16 big-endian, W x 10,
+instantaneous), charger status (0 disabled, 1 charging, 2 fully charged),
+operating mode (1 mode 1, 2 mode 2 charging, 3 mode 3 harvesting, 4 mode 2 to
+mode 3, 5-7 open-core from mode 1-3, 8 open-core done), gripper status (0
+open, 1 closed), sensed core current (uint16, raw ADC), flags (bit 0 P&O phase
+high, bit 1 defaults in effect), XOR checksum, `0xFC`. Commands: the single
+bytes `0x00` (or `'o'`) open in any mode and `0x01` closes (arms), accepted in
+modes 5-8; and 7-byte parameter frames (`0xFB`, op set/get, id, int16 value,
+XOR, `0xFD`), each answered by an 8-byte ack (`0xF8`, op, id, the value in
+force, status, XOR, `0xFC`; also unsolicited "malformed" acks about 100 ms
+after a partial frame). The driver drops and counts frames with a bad
+checksum, end byte or version, truncated frames and counter gaps
+(`link_status`, `board_status`, `/diagnostics`; all recorded in the flight
+bags, which record every topic in `real` and `sim`). The battery voltage and
+charging power averages are the driver's. The board derives its closed flag
+from sensed current, not from a mechanical latch sensor: consumers must
+debounce and verify it (section 1.1).

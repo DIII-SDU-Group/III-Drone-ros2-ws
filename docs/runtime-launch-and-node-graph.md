@@ -232,7 +232,7 @@ provides a mission capability (`capability` in `system_spec.py`):
 
 | Capability | `sim` | `real` | `hil` |
 | --- | --- | --- | --- |
-| `payload` | `charger_gripper` (simulated) | `charger_gripper` | none onboard (the workstation simulates it) |
+| `payload` | `charger_gripper` (the driver, against the simulated board of the `charger_gripper_board` boot service) | `charger_gripper` | none onboard (the workstation runs the driver and the simulated board) |
 | `perception` | `sim_assets`, `hough_transformer`, `pl_dir_computer`, `pl_mapper` | `cable_camera`, `mmwave`, `hough_transformer`, `pl_dir_computer`, `pl_mapper` | `hough_transformer`, `pl_dir_computer`, `pl_mapper` |
 | `overview` | `powerline_overview_provider`, `pylon_overview_provider` | same | same |
 
@@ -548,7 +548,7 @@ per managed entity, the nodes it runs that use them (`parameter_nodes`):
 
 | Entity | Parameter node |
 | --- | --- |
-| `charger_gripper` (`real`) | `/payload/charger_gripper/charger_gripper` |
+| `charger_gripper` (`real`, `sim`) | `/payload/charger_gripper/charger_gripper` |
 | `hough_transformer`, `pl_dir_computer`, `pl_mapper` | `/perception/<name>/<name>` |
 | `trajectory_generator`, `maneuver_controller` | `/control/<name>/<name>` |
 | `mission_executor` | `/mission/mission_executor/mission_executor` |

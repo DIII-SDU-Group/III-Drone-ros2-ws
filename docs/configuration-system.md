@@ -453,6 +453,11 @@ checkout deployments overwrite.
 - declared type/value consistency
 - range checks and options checks
 - cross-parameter expression references (e.g., min/max based on other values)
+  : a bound is a number or an expression of numbers, parameter references,
+  `+ - * /`, parentheses and `min(...)`/`max(...)`; for example the
+  charger/gripper board thresholds take `min: max(1948, /payload/charger_gripper/board_threshold_low_mode3_mode1)`
+  and `max: min(2148, /payload/charger_gripper/board_threshold_high_mode3_mode1)`
+  (their own range and LOW <= HIGH)
 
 Implication:
 - Parameter files encode both values and constraints, not only flat config values.
@@ -630,7 +635,8 @@ generator.
 - Declared `constant: true` (boot-only; the tracked defaults are unchanged):
   `/payload/charger_gripper/status_timer_period_ms`,
   `gripper_command_serial_period_ms`, `battery_voltage_avg_filter_size` and
-  `charging_power_avg_filter_size`.
+  `charging_power_avg_filter_size` (since protocol v2
+  `battery_voltage_average_frames` and `charging_power_average_frames`).
 - Read at each use:
   - the terminal tracking hold (cable-aware fly-to, cable takeoff, waypoint
     path, and the Hover that adopts it) reads
