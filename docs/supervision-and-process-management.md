@@ -459,8 +459,8 @@ steps in phases:
 
 | Phase | Steps |
 | --- | --- |
-| Shut down | every node's lifecycle shutdown (`finalized`), the node processes ending, each boot-level entity stopping, closing the flight record |
-| Boot | opening the flight record, preparing the launch graph and the supervisor, the node processes starting (`12 of 14 started`), each boot-level entity (configuration server, DDS agent, arming authority) starting and becoming ready |
+| Shut down | every node's lifecycle shutdown (`finalized`), the node processes ending, each boot-level entity stopping, **Verify nothing III launched is left** (every leftover ended and named; a survivor of SIGKILL fails the shutdown), closing the flight record |
+| Boot | opening the flight record, another III runtime in the ROS graph (`isolation`, failed and reported, the boot goes on), ending leftovers of an earlier run, preparing the launch graph and the supervisor, the node processes starting (`12 of 14 started`), each boot-level entity (configuration server, DDS agent, arming authority) starting and becoming ready |
 | Stop | every node deactivating and cleaning up, each stack service stopping |
 | Restart processes | each selected node's process replaced (`process 812 replaced by 1290`; `--cold --select-nodes`) |
 | Start | each stack service starting and becoming ready, the boot-level entities' readiness, the node lifecycle services answering, every node configuring and activating, then **Verify the nodes** |
@@ -483,6 +483,15 @@ fails for a late one. A cold full restart whose start attempt finds a service
 or a lifecycle service still coming up tries again until
 `III_SYSTEM_FULL_RESTART_START_TIMEOUT_SEC` (240 s): each attempt is a phase of
 its own (`Start (attempt 2)`) and the operation warns, not fails, on the first.
+
+Every process the system manager launches, and every child of it, carries
+`III_SUPERVISED_RUNTIME` (the runtime directory) and `III_SUPERVISED_ENTITY`
+in its environment; the sweep finds them in `/proc` whether anything still
+tracks them or not (a wrapped launch runs in a session of its own and outlived
+a crashed wrapper, SIM 2026-12-10). A wrapper that exits has what it started
+ended before its respawn. Each runtime needs its own `ROS_DOMAIN_ID` (and a
+SIM its own `GZ_PARTITION`): on a shared domain one supervisor's lifecycle
+requests reach the other's identically named nodes.
 
 ### Following it
 
