@@ -124,3 +124,6 @@ def _private_configuration_roots(tmp_path_factory, monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "slow: takes a minute or more; the FAST suite skips it, the FULL suite runs it")
+    config.addinivalue_line(
+        "markers", "timing: judges wall-clock behaviour; the suite runs it last, alone, after the parallel stages"
+    )
