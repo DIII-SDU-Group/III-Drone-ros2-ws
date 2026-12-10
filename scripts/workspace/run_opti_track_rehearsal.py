@@ -52,8 +52,11 @@ FLIGHT_DATA_ROOT = "/home/iii/ws/flight-data/opti_track"
 EXPECTED_WARNINGS = (
     re.compile(r"EXPERIMENTAL mission catalog entry selected"),
     # The profile-restrictions scenario selects the canonical mission on purpose.
-    re.compile(r"selectMissionCatalogEntryService\(\): mission catalog ID inspection-production "
-               r"is not available in the opti_track profile"),
+    re.compile(r"mission catalog ID inspection-production is not available in the opti_track profile"),
+    # The rehearsal switches a SIM workspace to opti_track: the selection stored
+    # in the sim profile is not used there (the profile default runs).
+    re.compile(r"Mission selection: the stored mission selection \S+ was made in the \w+ profile, "
+               r"not in opti_track; the profile default runs"),
     re.compile(r"OptiTrackPoseRelayNode::onHealthTimer\(\): pose stale"),
     re.compile(r"OptiTrackPoseRelayNode::onHealthTimer\(\): no pose received yet"),
     re.compile(r"\[rcl\]: ROS_LOCALHOST_ONLY is deprecated"),
@@ -202,10 +205,26 @@ def take_off_to_hold(altitude_m: float) -> None:
     # As a pilot waits for QGC's "Ready to fly": PX4's arming checks include
     # III's arming authority, whose holds (a mission selection being applied,
     # a lifecycle operation) end a moment after the selection reports ready.
-    wait_for("PX4's arming checks", lambda: vehicle()["arming_checks_passed"] is True, 30)
-    accepted("px4.arm")
-    # Both PX4 links must agree that the aircraft is armed before the takeoff.
-    wait_for("arming", lambda: vehicle()["armed"] is True and vehicle()["degraded_reason"] is None, 15)
+    arm_attempts = []
+    for attempt in range(2):
+        wait_for("PX4's arming checks", lambda: vehicle()["arming_checks_passed"] is True, 30)
+        accepted("px4.arm")
+        # Both PX4 links must agree that the aircraft is armed before the takeoff.
+        try:
+            wait_for("arming", lambda: vehicle()["armed"] is True and vehicle()["degraded_reason"] is None, 15)
+            break
+        except RehearsalError:
+            state = vehicle()
+            seen = {key: state.get(key) for key in ("armed", "arming_checks_passed", "failsafe", "degraded_reason",
+                                                    "battery_remaining", "battery_warning", "nav_state")}
+            arm_attempts.append(seen)
+            # PX4 SITL can disarm right after arming on its own failsafe (W7 subset:
+            # "Failsafe activated", "Disarmed by failsafe", "Battery unhealthy": its
+            # battery simulator stopped publishing for 5 s). Report what PX4 said and
+            # arm once more after its checks pass again; a second failure is the result.
+            print(f"[rehearsal] arming did not hold (attempt {attempt + 1}): {json.dumps(seen)}", flush=True)
+            if attempt == 1 or state.get("armed") is True:
+                raise RehearsalError(f"timed out after 15 s waiting for arming; vehicle: {json.dumps(arm_attempts)}")
     time.sleep(1.0)
     accepted("px4.takeoff", {"altitude_m": altitude_m})
     wait_for("the pilot hover (PX4 Hold) after takeoff", lambda: airborne_in("hold"), 60)
