@@ -473,57 +473,73 @@ hil_clear_child_identity() {
     esac
 }
 
+hil_render_progress_record() {
+    local line="$1" marker stage state detail extra
+    case "${line}" in
+        III_HIL_PROGRESS\|*)
+            IFS='|' read -r marker stage state detail extra <<<"${line}"
+            [[ "${marker}" == "III_HIL_PROGRESS" &&
+                "${stage}" =~ ^[a-z_]+$ &&
+                "${state}" =~ ^(start|done|waiting|update|failed)$ &&
+                -n "${detail}" && -z "${extra}" ]] || return 1
+            case "${state}" in
+                waiting|update) state=wait ;;
+                failed) state=fail ;;
+            esac
+            printf '[%s] %s\n' "${state}" "${detail}"
+            hil_progress_last_detail="${detail}"
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 hil_show_coordinator_progress() {
-    local pid="$1" output="$2" line marker stage state detail extra
-    local last_detail="Pi/workstation lifecycle" last_update=${SECONDS} progress_fd
+    local pid="$1" output="$2" line pending="" progress_fd
+    local last_update=${SECONDS}
     local heartbeat_seconds="${III_HIL_PROGRESS_HEARTBEAT_SEC:-20}"
     [[ "${heartbeat_seconds}" =~ ^[1-9][0-9]*$ ]] || heartbeat_seconds=20
+    hil_progress_last_detail="Pi/workstation lifecycle"
     exec {progress_fd}<"${output}"
     while :; do
         # The coordinator writes flushed, single-line progress records to its
-        # captured log. Keep all other output in that log for diagnostics.
-        while IFS= read -r -t 0.01 line <&"${progress_fd}"; do
-            case "${line}" in
-                III_HIL_PROGRESS\|*)
-                    IFS='|' read -r marker stage state detail extra <<<"${line}"
-                    [[ "${marker}" == "III_HIL_PROGRESS" &&
-                        "${stage}" =~ ^[a-z_]+$ &&
-                        "${state}" =~ ^(start|done|waiting|update|failed)$ &&
-                        -n "${detail}" && -z "${extra}" ]] || continue
-                    case "${state}" in
-                        waiting|update) state=wait ;;
-                        failed) state=fail ;;
-                    esac
-                    printf '[%s] %s\n' "${state}" "${detail}"
-                    last_detail="${detail}"
-                    last_update=${SECONDS}
-                    ;;
-            esac
+        # captured log; all other output stays in that log for diagnostics.
+        # The log is a regular file: a read never blocks, it stops at the end
+        # of what was written. No read timeout: under load a 10 ms timeout
+        # fired in the middle of a complete record, the part it had read was
+        # lost and the rest no longer looked like a record (a dropped
+        # "[wait] runtime=ready vehicle=waiting ..." line, 2026-12-10). A
+        # record the coordinator is still writing (no newline yet) is kept
+        # and completed by the next read.
+        while :; do
+            line=""
+            if IFS= read -r line <&"${progress_fd}"; then
+                hil_render_progress_record "${pending}${line}" && last_update=${SECONDS}
+                pending=""
+            else
+                pending+="${line}"
+                break
+            fi
         done
         kill -0 "${pid}" 2>/dev/null || break
         if ((SECONDS - last_update >= heartbeat_seconds)); then
-            printf '  … %s still running\n' "${last_detail}"
+            printf '  … %s still running\n' "${hil_progress_last_detail}"
             last_update=${SECONDS}
         fi
         sleep 0.2
     done
     # Drain records written just before the child exited. The following wait
     # still owns its exit status and the existing failure/rollback path.
-    while IFS= read -r line <&"${progress_fd}"; do
-        case "${line}" in
-            III_HIL_PROGRESS\|*)
-                IFS='|' read -r marker stage state detail extra <<<"${line}"
-                [[ "${marker}" == "III_HIL_PROGRESS" &&
-                    "${stage}" =~ ^[a-z_]+$ &&
-                    "${state}" =~ ^(start|done|waiting|update|failed)$ &&
-                    -n "${detail}" && -z "${extra}" ]] || continue
-                case "${state}" in
-                    waiting|update) state=wait ;;
-                    failed) state=fail ;;
-                esac
-                printf '[%s] %s\n' "${state}" "${detail}"
-                ;;
-        esac
+    while :; do
+        line=""
+        if IFS= read -r line <&"${progress_fd}"; then
+            hil_render_progress_record "${pending}${line}" || true
+            pending=""
+        else
+            # The last record without a newline.
+            [[ -z "${pending}${line}" ]] || hil_render_progress_record "${pending}${line}" || true
+            break
+        fi
     done
     exec {progress_fd}<&-
 }
@@ -830,7 +846,10 @@ hil_capture_status_json() {
             return 1
         fi
         hil_now_ns now_ns
-        if [[ "${state}" == "ready" ]] && ((now_ns <= deadline_ns)); then
+        # A probe started (and bounded) within the deadline that answered
+        # ready is ready, even if parsing its answer ran past the deadline:
+        # under load that read "expected state=ready, got state=ready".
+        if [[ "${state}" == "ready" ]]; then
             printf -v "${output_var}" '%s' "${output}"
             return 0
         fi

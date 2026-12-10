@@ -821,6 +821,32 @@ class IiiDevTests(unittest.TestCase):
         self.assertNotIn("raw child diagnostic", output)
         self.assertIn("raw child diagnostic", (self.root / "hil-logs" / "latest.log").read_text())
 
+    def test_hil_start_renders_a_progress_record_written_in_parts(self):
+        # The progress reader polls the coordinator's log while it is written:
+        # a record caught half written (no newline yet) is completed by the
+        # next read, never dropped (2026-12-10: under load a "[wait]" record
+        # was lost).
+        env = self.hil_environment()
+        coordinator = Path(env["III_DEV_HIL_COORDINATOR"])
+        coordinator.write_text(
+            "import json,sys,time\n"
+            "if sys.argv[1:] == ['status','--json']:\n"
+            " print(json.dumps({'state':'ready','components':{'pi_runtime':'ready','workstation':'ready','gazebo_viewer':'running','ground_control':'ready'},'viewer_state':'running','render_mode':'rendered','gc_url':'http://127.0.0.1:5174','log_path':'test.log'}))\n"
+            "else:\n"
+            " sys.stdout.write('III_HIL_PROGRESS|readiness|update|runtime=ready vehi'); sys.stdout.flush()\n"
+            " time.sleep(0.7)\n"
+            " sys.stdout.write('cle=waiting checks=waiting workstation=ready\\n'); sys.stdout.flush()\n"
+            " time.sleep(0.5)\n"
+            " sys.stdout.write('III_HIL_PROGRESS|workstation_start|done|Workstation PX4 and Gazebo started'); sys.stdout.flush()\n",
+            encoding="utf-8",
+        )
+        result = self.run_cli("hil", "start", env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("[wait] runtime=ready vehicle=waiting checks=waiting workstation=ready", result.stdout)
+        self.assertEqual(result.stdout.count("[wait] "), 1, result.stdout)
+        # The last record, without a newline, is drained at the end.
+        self.assertIn("[done] Workstation PX4 and Gazebo started", result.stdout)
+
     def test_hil_start_heartbeat_and_failure_do_not_report_false_completion(self):
         env = {**self.hil_environment(), "III_HIL_PROGRESS_HEARTBEAT_SEC": "1"}
         coordinator = Path(env["III_DEV_HIL_COORDINATOR"])
