@@ -80,7 +80,7 @@ Package names and roles:
 - PX4 ROS2 interface library package.
 
 14. `magnetic_charger_gripper_interfaces`, `magnetic_charger_gripper`, `magnetic_charger_gripper_sim` (`src/magnetic-charger-gripper-ros2`)
-- The charger/gripper's messages and services, the driver (`charger_gripper_node.py`) and the simulated board (`sim_charger_gripper_node`).
+- The charger/gripper's messages and services, the driver (`charger_gripper_node.py`, protocol v2) and the simulated board (`sim_charger_gripper_board`, protocol v2 on a pseudo-terminal).
 
 ## 3. Dependency Edges (High Value)
 
