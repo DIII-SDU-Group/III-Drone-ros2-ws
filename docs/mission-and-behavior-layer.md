@@ -369,7 +369,7 @@ in the Mission package), in Core and in the mode executor:
 | Rule | Where |
 | --- | --- |
 | R1 the close (arm) command is sent and verified before every cable landing | Reach Cable sends `GripperCommand` close, then `VerifyGripperCommanded` (the node commands CLOSE, fresh) before `CableLanding`; Core refuses a cable landing without a fresh commanded CLOSE and a fresh board frame (the goal rejection names the reason); the custom-operation `cable_landing` is refused for the same reason |
-| R2 no disarm until the gripper for sure reports CLOSED, only through a normal PX4 landing | Core's CableLanding succeeds only after a confirmed latch and a cable hold check; Reach Cable sends PX4 Land only straight after that success, and the executor's Land gate refuses a Land on the cable without the board's held latch and Core's agreement; Reach Cable sends no disarm (only PX4's land detector disarms on the cable); Leave Cable's Land and disarm follow a `VerifyGripperClosed` (confirmed and held latch); no forced disarm anywhere (the tree node and the executor refuse `force_disarm`); the executor sends a disarm only while PX4 reports landed or maybe landed and Core reports the gripper latched (or the vehicle on the ground), and PX4 itself accepts it only when landed |
+| R2 no disarm until the gripper for sure reports CLOSED, only through a normal PX4 landing | Core's CableLanding succeeds only after a confirmed latch and a cable hold check; Reach Cable sends PX4 Land only straight after that success, and the executor's Land gate refuses a Land on the cable without the board's held latch and Core's agreement; no tree sends a disarm: the vehicle is disarmed only through a PX4 landing, by PX4's land detector, which the trees wait for without a deadline (lint: `test_no_tree_sends_a_disarm`); Leave Cable's Land on the cable follows a `VerifyGripperClosed` (confirmed and held latch); no forced disarm anywhere (the tree node and the executor refuse `force_disarm`); a disarm requested outside the trees (the executor's action) is sent only while PX4 reports landed or maybe landed and Core reports the gripper latched (or the vehicle on the ground), and PX4 itself accepts it only when landed |
 | R3 the gripper never opens before the aircraft flies with upward thrust | `CableReleaseGate` before the open on the cable; `CableLandingReleaseDecision` before the open after a failed cable landing (the board reports OPEN, or PX4 confirms own-thrust hover); the charger/gripper node's own OPEN gate |
 | R4 after the gripper opens the aircraft descends slowly | CableTakeoff: one jerk-bounded quintic 1.5 m down (`/behavior/target_cable_distance`) at most 0.45 m/s, 0.5 m/s^2, 1 m/s^3 (the trajectory interpolator limits) |
 | R5 never disarmed with the gripper open | the disarm rule above; after the open, `GuardCableRelease` re-closes and holds, never disarms |
@@ -548,9 +548,9 @@ before opening the gripper:
 If step 1 or 2 fails, or the open is refused, the gripper stays closed (CLOSE
 is re-sent); with the latch confirmed and held since Leave Cable started (the
 conductor has carried the disarmed aircraft while it charged) the vehicle lands on the conductor
-under PX4 Land and is disarmed by PX4's land detector (or a disarm PX4 accepts
-only when landed), and Leave Cable fails. Not latched: no Land and no disarm;
-Leave Cable fails into Hold.
+under PX4 Land and is disarmed only by PX4's land detector (the tree sends no
+disarm and waits for PX4's without a deadline), and Leave Cable fails. Not
+latched: no Land; Leave Cable fails into Hold.
 
 PX4 cannot declare the vehicle landed during the push: from takeoff it needs
 thrust near idle plus a commanded descent, and the push commands neither.
