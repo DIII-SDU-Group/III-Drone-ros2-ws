@@ -288,7 +288,29 @@ trees are the production assets themselves. `FaultInjector` makes the nodes
 whose inputs a fallback reads act as if that input had failed (a low or
 missing charger voltage, a missing charger status, a line not detected, an
 unsettled cable yaw, a landing reported aborted, a gripper not CLOSED, a
-rejected cable take-off, a missing vehicle state, an operator intent).
+rejected cable take-off, a missing vehicle state, an operator intent, a close
+command not sent, a failed release push, a thrust drop after the open, a
+release decision or an OPEN confirmation that never comes).
+
+Every branch of Reach Cable's cable landing (spec 2026-12-11, section
+"Landing on the cable") has an exercise. The board-level latch faults cannot
+be injected on the aircraft (the board itself reports the latch), so the
+simulated board fakes them in SIM (`fault_false_latch` on
+`/payload/charger_gripper/sim_board`: `flicker:<pattern>` reports a CLOSED
+pattern without holding, `held` reports CLOSED without holding until the next
+OPEN), driven by the SIM regression's W9 items with
+`reach-charge-leave-experimental`:
+
+| Failure branch | Exercise | Expected end |
+| --- | --- | --- |
+| A false CLOSED flicker (latch on the first CLOSED, then an OPEN) | SIM: `fault_false_latch` `flicker:1010` and `flicker:1110` | Every attempt fails (any OPEN aborts the push), each releases the gripper (board OPEN) and the next flies back to the staging position; after the last, Hold at the staging position; no PX4 Land |
+| A held latch that does not carry the aircraft (failed hold check, the pre-failure re-check) | SIM: `fault_false_latch` `held` | Latch confirmed, the hold check sinks and fails, the CLOSED re-check restarts it at most `cable_hold_check_max_reentries` times, the release decision waits for own-thrust hover, opens, the board confirms; as above to the staging position |
+| Retries exhausted | `fault-cable-landing-abort` (also every SIM latch fault above) | All attempts, then back to the staging position and Hold there, gripper open |
+| Release deadline (the board reports CLOSED, no own-thrust hover in time) | `fault-release-confirm-timeout` | The gripper is not opened, no further attempt, Hold here |
+| OPEN not confirmed by the board | `fault-open-confirm-timeout` | No return to the staging position, no further attempt, Hold here |
+| A failure before the landing (line detection, cable yaw, close not sent) | `fault-powerline-not-detected`, `fault-cable-yaw-unsettled`, `fault-gripper-close-not-sent` | No (further) attempt; the release decision secures the gripper; Hold here |
+| A latch loss during PX4 Land, and the operator's OPEN in Land | SIM: the GUI's Open on the Payload page during the landing (`reach-charge-leave-experimental`) | The executor switches PX4 to Hold (Mission Exit "cable latch lost"); the operator override opens at once |
+| A successful landing (no fault) | `reach-charge-leave-experimental`, `inspection-production` | Straight to PX4 Land, PX4 disarms on its land detector (no mission disarm), the outcome check sees CLOSED, Cable Charging |
 
 Only `fault-*` missions may inject: the catalog build refuses `InjectFault`
 elsewhere and keeps `fault-*` missions experimental or test, never a default
