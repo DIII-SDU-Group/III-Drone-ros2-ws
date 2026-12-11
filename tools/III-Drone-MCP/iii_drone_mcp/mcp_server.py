@@ -314,9 +314,10 @@ class DroneMcpServer:
             ToolSpec(
                 "operation.fly_to_object",
                 "Start the CustomOperation fly_to_object action with an exact III Target message shape: "
-                "target_id, target_type (default 1, cable), reference_frame_id (default 'drone'; 'drone', a frame "
-                "attached to it, or 'world'; any other frame is refused) and target_transform (the object's place "
-                "relative to the drone at the target, e.g. {'translation': {'z': 1.5}} for 1.5 m below a cable).",
+                "target_id, target_type (default 1, cable), reference_frame_id (default 'drone'; only 'drone' or a "
+                "frame fixed to it such as 'cable_gripper', 'world' is refused) and target_transform (the object's "
+                "place relative to the drone at the target, e.g. {'translation': {'z': 1.5}} for 1.5 m below a "
+                "cable; Core refuses a stand-off under /control/maneuver_controller/object_min_standoff_m).",
                 _object_schema(
                     {
                         "target": {"type": "object"},

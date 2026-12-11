@@ -7225,11 +7225,19 @@ class DroneAgentTools:
         target = Target()
         target.target_type = int(data.get("target_type", Target.TARGET_TYPE_CABLE))
         target.target_id = int(data["target_id"])
-        # The drone frame by default, as the missions' TargetProvider: the
-        # transform is the object relative to the drone at the target. Until
-        # 2026-12-11 the default was "world", which Core composed with the
-        # drone's moving pose (a SIM fly-to-object climbed in a spiral).
-        target.reference_frame_id = data.get("reference_frame_id") or "drone"
+        # Only the drone frame or a frame fixed to it (user decision
+        # 2026-12-11), the drone frame by default as the missions'
+        # TargetProvider: the transform is the object relative to the drone at
+        # the target. "world" was composed with the drone's moving pose (a SIM
+        # fly-to-object climbed in a spiral); the Mission node and Core refuse
+        # it too.
+        frame = data.get("reference_frame_id") or "drone"
+        if frame in {"world", "map", "ground"}:
+            raise ValueError(
+                f"reference_frame_id {frame!r} is refused: object targets take only the drone frame 'drone' "
+                "or a frame fixed to it (e.g. cable_gripper)"
+            )
+        target.reference_frame_id = frame
         transform = data.get("target_transform")
         if transform is not None:
             target.target_transform = self._transform_from_dict(transform)
