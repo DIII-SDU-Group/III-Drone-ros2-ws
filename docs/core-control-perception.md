@@ -17,19 +17,21 @@
 
 2. `pl_dir_computer`
 - Consumes hough output and powerline estimates.
-- Validates every camera direction against the corridor axis of the stored
-  overview (pylon span, else the overview's direction, from the overview
-  providers' `overview_status`): a direction more than
-  `/perception/pl_dir_computer/corridor_axis_tolerance_rad` off is rejected,
-  and a fused direction off the corridor is dropped, not published. Without a
-  stored overview nothing is validated.
+- Fuses every finite camera line direction (a Kalman filter on the line
+  direction). It does not read the stored overview and does not compare
+  directions with a corridor axis: the corridor check of 2026-12-09 is removed
+  (user decision 2026-12-11). Mission still checks the alignment yaw against
+  the corridor (`GetGripperAlignmentYaw`, see
+  [the mission layer](mission-and-behavior-layer.md)). A non-finite fused
+  direction is dropped, not published.
 - Publishes orientation/quaternion and status, and
   `camera_direction_status` once a second while running: `available`, or
-  `unavailable: <reason>` when fewer than 3 camera directions in 3 s, or fewer
-  than half of them, agree with the corridor (low light, no cable in view).
+  `unavailable: <reason>` when fewer than 3 camera line directions arrived in
+  the last 3 s (`no camera line detected in the last 3.0 s (low light, or no
+  cable in view)`, or `only N camera line detection(s) ... (3 needed)`).
   While it is unavailable the mission takes no cable yaw
   (`GetGripperAlignmentYaw` holds and the mission status reports it as a
-  degraded reason) and fly-to-object and hover-by-object hold the heading.
+  degraded reason).
 - Exposes `SystemCommand` service.
 
 3. `pl_mapper`
@@ -268,7 +270,9 @@ taken as they come.
 
 On 2026-12-08 the Runtime froze the mapper after storing the overview, and the
 four overview lines stayed fixed in front of the aircraft for 23 minutes while
-it flew 30 m. A stored overview now stops the mapper.
+it flew 30 m. Storing an overview now only stores it (user decision
+2026-12-11): neither the Runtime nor the overview provider sends the mapper a
+command, and the mapper keeps running (or stays as it was).
 
 ### 6.4 When perception runs
 
@@ -281,7 +285,9 @@ runs only while a mission or the operator needs it:
   (`MissionStartStopsPlMapper`; F6 `field-maneuvers` on 2026-12-08 flew 4 min
   with a mapper started from the GUI 9 min earlier, 94 % of its lines
   phantoms);
-- the overview capture starts it and stops it once the overview is stored;
+- the overview capture does not start, stop or freeze it: the operator (or
+  the MCP deploy workflow) starts it before storing, and it keeps running
+  after the overview is stored;
 - an operator starts and stops it from the GUI, CLI or MCP (refused during a
   mission).
 
@@ -305,17 +311,21 @@ RTK base-session procedure:
 
 ## Object maneuver heading under the conductor
 
-Fly-to-object and hover-by-object freeze the heading they start with (the
-mission aligned it with the cable just before, folded to the nearest
-cable-axis direction, at most 90 degrees). The perceived cable axis may then
-correct it by at most `/control/maneuver_controller/object_yaw_max_correction_rad`
-at `object_yaw_max_correction_rate_rad_s`; an axis more than
-`object_yaw_consistency_tolerance_rad` from the frozen heading is not followed,
-and a persistent inconsistency, or an unavailable camera direction, holds the
-heading with a throttled WARN. Hover-by-object continues the heading and
-correction of the fly-to-object it follows. The three limits are read at every
-update (they are runtime-editable); a reduced correction limit applies at once.
-Before 2026-12-09 both re-aligned
-with the perceived direction every cycle; with a camera direction that turns
-with the aircraft that loop has no fixed point (12-08 15-30-16Z: about 270
-degrees in 23 s under the conductor).
+Fly-to-object and hover-by-object command the perceived cable axis as their
+yaw at every update, at its direction nearest the current heading (a cable
+has no direction: at most a quarter turn). The cable direction changes as the
+drone gets closer to the line, and the maneuvers keep adjusting to it (user
+decision 2026-12-11).
+
+From 2026-12-09 to 2026-12-11 both froze the heading they started with and let
+the perceived axis correct it only within bounds (`object_yaw_*` parameters,
+now retired), after the 12-08 15-30-16Z flight turned about 270 degrees in
+23 s under the conductor. That runaway came from the Hough line selection,
+which read image-vertical lines with a NaN distance and published 0.0 rad
+(fixed: the normal-form distance, see `hough_transformer` above). Mission
+still guards the alignment it hands to these maneuvers: `GetGripperAlignmentYaw`
+takes no live cable axis further than
+`/behavior/gripper_alignment_corridor_tolerance_rad` from the stored corridor
+axis and none while the camera direction is unavailable. The sensing-position
+turn folds to the cable axis (at most 90 degrees), and CableLanding keeps its
+own line-PID heading control and its maximum initial yaw error check.
