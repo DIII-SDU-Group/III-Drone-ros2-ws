@@ -176,3 +176,16 @@ as given to colcon. Tests: `scripts/workspace/test_clean_stale_interfaces.py`;
 its slow test builds a throwaway interface package, removes a message,
 reproduces the failed import after an incremental build and shows the check
 repairs it.
+
+## Python debugger attach (SIM devcontainer)
+
+`setup/setup_dev.bash` exports the debugger ports of
+`setup/python_debug_ports.bash` (`CHARGER_GRIPPER_DEBUG_PORT`,
+`<NAME>_DEBUG_PORT` for the managed-node wrappers) only when
+`III_PYTHON_DEBUG=1`, for example in the git-ignored `.config/iii-dev.env`.
+A process that finds its port starts a `debugpy` listener for the VS Code
+attach configurations in `.vscode/launch.json`. The listener's tracing made
+the charger/gripper driver use about three times its CPU in every SIM run, so
+it is off unless asked for. Restart the daemon and the Runtime API after you
+change it, because the services read the profile when they start. The Pi
+profiles never export the ports.
