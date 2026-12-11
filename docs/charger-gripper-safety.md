@@ -619,7 +619,9 @@ Never run SIM on the field laptop. Hand this to the workstation:
 >      push for 1010, in the hold check for 1110) fails the attempt after
 >      Core's pre-failure CLOSED re-check, and Core holds position; the
 >      executor logs the release decision `the board reports OPEN` and the
->      gripper is opened (`OPEN sent` in the node log); the next attempt
+>      gripper is opened (`OPEN sent` in the node log; a first refusal by
+>      the OPEN gate is retried), the board confirms the release
+>      (`the board confirms the release`); the next attempt
 >      flies back to the staging position (FlyToObject, no CableTakeoff),
 >      closes the gripper and lands again. After the third attempt
 >      (`cable landing attempt 3 of at most 3`): the release decision, the
@@ -634,8 +636,9 @@ Never run SIM on the field laptop. Hand this to the workstation:
 >      position; the release decision waits for PX4 to confirm own-thrust
 >      hover (`hovering on its own thrust`, within
 >      `cable_landing_release_confirm_timeout_s`, 5 s), the gripper is opened
->      (which ends the fault), then the same retries and the hand-over at the
->      staging position as above. No PX4 Land.
+>      (which ends the fault) and the board confirms the release, then the
+>      same retries and the hand-over at the staging position as above. No
+>      PX4 Land.
 >    - No fault (normal latch): `latch confirmed` at the first CLOSED, at
 >      least `cable_latch_min_push_s` (2 s) of push, the hold check passes
 >      (`succeeded`), then straight to PX4 Land on the cable (no
