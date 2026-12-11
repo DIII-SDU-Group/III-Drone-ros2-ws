@@ -313,7 +313,10 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "operation.fly_to_object",
-                "Start the CustomOperation fly_to_object action with an exact III Target message shape.",
+                "Start the CustomOperation fly_to_object action with an exact III Target message shape: "
+                "target_id, target_type (default 1, cable), reference_frame_id (default 'drone'; 'drone', a frame "
+                "attached to it, or 'world'; any other frame is refused) and target_transform (the object's place "
+                "relative to the drone at the target, e.g. {'translation': {'z': 1.5}} for 1.5 m below a cable).",
                 _object_schema(
                     {
                         "target": {"type": "object"},
@@ -380,7 +383,8 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "operation.hover_by_object",
-                "Start the CustomOperation hover_by_object action.",
+                "Start the CustomOperation hover_by_object action. The target is as for operation.fly_to_object "
+                "(reference_frame_id defaults to 'drone').",
                 _object_schema(
                     {
                         "target": {"type": "object"},
