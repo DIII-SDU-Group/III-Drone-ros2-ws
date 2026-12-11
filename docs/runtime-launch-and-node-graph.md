@@ -433,6 +433,26 @@ lifecycle services and timers, from its wait set
 executor requests the rebuild that restores the group directly after every
 mutually exclusive callback. Use it for new multi-threaded III executables.
 
+III Python processes spin their nodes on one thread (`SingleThreadedExecutor`
+or `rclpy.spin`) unless a callback must wait for another callback's result.
+rclpy's `MultiThreadedExecutor` defaults to one thread per CPU (4 on the Pi 5,
+14 in a workstation container), and in a test harness it held the process's
+GIL for up to 2.8 s at a time. The system daemon, the Runtime API, the
+configuration TUI client and the test harnesses use one thread: their service
+and lifecycle calls wait on their own threads (daemon and HTTP threads), and the
+executor only completes the responses. The configuration server is the
+exception. Its public services and its graph reconciliation each block on
+managed nodes' parameter responses, so it spins on exactly
+`EXECUTOR_THREADS = 4` threads (`configuration_server_node.create_executor()`).
+Measured in SIM on 2026-12-11 (N63, an inspection mission each):
+
+- **Configuration server:** the 20 ms sleep after every callback is gone, and
+  the callback lateness dropped from about 90 ms (p99) to about 3 ms.
+- **System daemon:** about 20 fewer threads (25 instead of 45), at the same
+  CPU (about 10 %).
+- **Runtime API:** unchanged. Its remaining 0.1-0.2 s stalls come from other
+  work, not from its executor.
+
 `mission_executor` is gated by `micro_ros_agent: ready` and depends only on the control entities (section 2.6). The agent runs from boot and may be alive while PX4 is absent; readiness follows configured FMU topic heartbeats. This supports booting III before PX4 SITL or the physical flight controller is available, then bringing PX4 online later and running `iii system start`.
 
 ## 6. Runtime Topology Summary
