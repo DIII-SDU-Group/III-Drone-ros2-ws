@@ -329,3 +329,36 @@ takes no live cable axis further than
 axis and none while the camera direction is unavailable. The sensing-position
 turn folds to the cable axis (at most 90 degrees), and CableLanding keeps its
 own line-PID heading control and its maximum initial yaw error check.
+
+## Object targets and their reference frame
+
+A fly-to-object, hover-by-object or cable-landing goal carries a `Target`:
+the object (`target_type` 1 is a cable, `target_id` its line id), a
+`reference_frame_id` and a `target_transform`, which is the object's pose
+relative to the drone at the target. `CombinedDroneAwarenessHandler::
+ComposeObjectTargetTransform` turns it into the drone's target pose
+(`object_target_frame.hpp`):
+
+- **The drone frame, or a frame attached to it** (its TF parent chain reaches
+  the drone frame, e.g. `cable_gripper`): the transform is along that frame's
+  axes, and the frame's fixed offset from the drone is applied. The mission
+  trees use the drone frame (`TargetProvider`: the cable 1.5 m above, the
+  gripper's yaw). An empty frame is the drone frame.
+- **The world frame**: the translation is the object's offset from the
+  target position along the world axes, the rotation the object's orientation
+  relative to the drone's. With `{translation: {z: 1.5}}` the target is 1.5 m
+  below the cable.
+- **Any other frame is refused** ("neither the world frame nor attached to the
+  drone"): the goal is rejected with that reason, and hover-by-object falls
+  back to a plain hover.
+
+Either way the target is a fixed point relative to the object; it never
+depends on where the drone is. Until 2026-12-11 the drone-frame composition
+was used for every frame, so a world-frame target took the drone's own world
+pose as its offset and moved away as the drone followed it: in SIM a custom
+fly-to-object in the world frame (then the default of the GUI, the MCP tool
+and the Custom Operation node) climbed in a spiral to about 40 m before it was
+cancelled. The defaults are now the drone frame. Position goals
+(fly-to-position, cable-aware fly-to-position, waypoint paths) were checked
+for the same fault: they transform a drone-frame target into the world once,
+when the maneuver starts, and fly that fixed point.

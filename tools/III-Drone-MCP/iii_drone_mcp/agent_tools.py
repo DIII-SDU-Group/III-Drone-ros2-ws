@@ -7225,7 +7225,11 @@ class DroneAgentTools:
         target = Target()
         target.target_type = int(data.get("target_type", Target.TARGET_TYPE_CABLE))
         target.target_id = int(data["target_id"])
-        target.reference_frame_id = data.get("reference_frame_id", "world")
+        # The drone frame by default, as the missions' TargetProvider: the
+        # transform is the object relative to the drone at the target. Until
+        # 2026-12-11 the default was "world", which Core composed with the
+        # drone's moving pose (a SIM fly-to-object climbed in a spiral).
+        target.reference_frame_id = data.get("reference_frame_id") or "drone"
         transform = data.get("target_transform")
         if transform is not None:
             target.target_transform = self._transform_from_dict(transform)

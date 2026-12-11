@@ -166,6 +166,16 @@ feedback, result, wait, cancel, and list tools. Important fields are:
 `last_feedback_at`, `result`, `error`, `target_summary`, `reference_frame`,
 and `suggested_next_tools`.
 
+Object targets (`operation.fly_to_object`, `operation.hover_by_object`):
+`target` is `{target_id, target_type, reference_frame_id, target_transform}`.
+`target_type` defaults to 1 (a cable) and `reference_frame_id` to `drone`, as
+the mission trees use it; `target_transform` is the object relative to the
+drone at the target, e.g. `{"translation": {"z": 1.5}}` for 1.5 m below the
+cable (a missing transform is zero: the aircraft on the object). `world` is
+accepted (the offset along the world axes); any other frame is refused by
+Core. Until 2026-12-11 the default was `world`, which Core composed with the
+drone's moving pose ([object targets](../../docs/core-control-perception.md#object-targets-and-their-reference-frame)).
+
 Valid `state` values are `active`, `succeeded`, `failed`,
 `cancel_requested`, `cancelled`, `rejected`, and `unknown`. Rejected and unknown
 responses still include the schema fields with null or empty values where no

@@ -41,10 +41,10 @@ src/BehaviorTree.CPP 3ff6a32ba0497a08519c77a1436e3b81eff1bcd6
 src/BehaviorTree.ROS2 c72596242684ed6f03796665908d337269afb4b3
 src/III-Drone-Configuration 48f64dd922299fe428a8423373341edcd225d2da
 src/III-Drone-Contracts e8d6e3cfa99ad8567dbb2f2e625fcdce9deadf93
-src/III-Drone-Core e6ac3690c1ef627b6fd0b169e6b557ed6126f9d6
-src/III-Drone-GC 0b806ce21165961aaf63b4b9fc13873569f91503
+src/III-Drone-Core e1c276c2277f6db959935a1f6be8d816f00699d0
+src/III-Drone-GC 98f11b6870145e76b506aa82719e9159040b129b
 src/III-Drone-Interfaces 3167d5f1c0a0c1c735ac679ae720076cfd81f4ba
-src/III-Drone-Mission 0253cb7ba7a94ec28489f8652899a40668d36807
+src/III-Drone-Mission 865f9cd73806d983cf9fd615ceebf6e61e4523e8
 src/III-Drone-Runtime 5265b21b819b1545f36117d09b6e66ed03d9b02e
 src/III-Drone-Simulation ab69e2c102b2e01feb563280a5d7f45b5579a324
 src/III-Drone-Simulation/Gazebo-simulation-assets 3062502dcad059c7cd7e7e8fd8dd62b6c270d5db
