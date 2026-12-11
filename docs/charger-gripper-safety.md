@@ -9,7 +9,7 @@ qualification.
 
 Profiles: `real`, `sim` and the HIL workstation run the same driver,
 `magnetic_charger_gripper` `charger_gripper_node.py`; in `sim`/`hil` it talks
-protocol v2 to the simulated board (`magnetic_charger_gripper_sim`
+protocol 2.1 to the simulated board (`magnetic_charger_gripper_sim`
 `sim_charger_gripper_board`) over a pseudo-terminal. Both live in the public repository
 [`magnetic-charger-gripper-ros2`](https://github.com/DIII-SDU-Group/magnetic-charger-gripper-ros2)
 (`src/magnetic-charger-gripper-ros2`); section 8 says what lives where and
@@ -698,7 +698,7 @@ MIT). It contains nothing III-specific; III plugs into it:
 |---------|------|-----------|
 | `magnetic_charger_gripper_interfaces` | `GripperStatus`, `ChargerStatus`, `ChargerOperatingMode`, `GripperCommandState`, `BoardStatus`, `BoardLinkStatus`, `GripperCommand`, `GripperBenchOpen` | every consumer (Core, Mission, Runtime, GC, CLI, MCP, Supervision's flight data and visualization) |
 | `magnetic_charger_gripper` | the driver (`charger_gripper_node.py`), `protocol.py` (v2 framing and link counters), `board_parameters.py`, `gripper_safety.py`, `bench_interlock.py`, `testing.FakeBoard` | the `charger_gripper` entity in `real` and `sim`, and the HIL workstation |
-| `magnetic_charger_gripper_sim` | the simulated board (`sim_charger_gripper_board`, protocol v2 on a pseudo-terminal), `board_protocol.hpp`, `false_latch_fault.hpp` (`fault_false_latch`) | the `charger_gripper_board` boot service in `sim`, and the HIL workstation |
+| `magnetic_charger_gripper_sim` | the simulated board (`sim_charger_gripper_board`, protocol 2.1 on a pseudo-terminal), `board_protocol.hpp`, `false_latch_fault.hpp` (`fault_false_latch`) | the `charger_gripper_board` boot service in `sim`, and the HIL workstation |
 
 What stays in III:
 
