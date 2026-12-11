@@ -2164,6 +2164,63 @@ class DroneAgentTools:
             f"cable-aware target clearance ok: nearest line distance {nearest_distance:.2f} m",
         )
 
+    # Samples of the straight path, and how much nearer to a conductor than its nearer end
+    # the path may come (the estimate's noise).
+    DIRECT_PATH_SAMPLE_M = 0.1
+    DIRECT_PATH_DEPTH_TOLERANCE_M = 0.05
+
+    def validate_direct_path_clearance(
+        self,
+        *,
+        start: dict[str, float],
+        target: dict[str, float],
+        timeout_sec: float = 2.0,
+    ) -> ToolResult:
+        """Whether a straight FlyToPosition from start to target never comes nearer to a stored
+        conductor than the nearer of its two ends (the target may lie inside the cable-aware
+        clearance on purpose, e.g. a sensing position under the conductors).
+
+        A straight climb past the conductors fails: in its middle it comes far nearer to them
+        than either end (W7 n48-tf 2026-12-11: from 0.5 m under the span to 2.0 m above it).
+        """
+        overview_result = self.get_powerline_overview(
+            min_lines=1,
+            timeout_sec=timeout_sec,
+            filename="stored_powerline_overview_for_direct_path.json",
+        )
+        if not overview_result.success:
+            return overview_result
+        stored_powerline = (overview_result.data or {}).get("stored_powerline", {})
+        lines = list(stored_powerline.get("lines", []))
+        direction = self._powerline_direction_from_overview(stored_powerline)
+        start = {k: float(start[k]) for k in ("x", "y", "z")}
+        target = {k: float(target[k]) for k in ("x", "y", "z")}
+        length = math.sqrt(sum((target[k] - start[k]) ** 2 for k in ("x", "y", "z")))
+        samples = max(2, int(math.ceil(length / self.DIRECT_PATH_SAMPLE_M)))
+        worst: dict[str, Any] | None = None
+        for line in lines:
+            point = point_from_any(line.get("pose", {}).get("position", {"x": 0.0, "y": 0.0, "z": 0.0}))
+            ends = [self._point_to_infinite_line_distance(p, point, direction)["distance_m"] for p in (start, target)]
+            allowed = min(ends) - self.DIRECT_PATH_DEPTH_TOLERANCE_M
+            for i in range(samples + 1):
+                alpha = i / samples
+                sample = {k: start[k] + alpha * (target[k] - start[k]) for k in ("x", "y", "z")}
+                distance = self._point_to_infinite_line_distance(sample, point, direction)["distance_m"]
+                if worst is None or distance - allowed < worst["margin_m"]:
+                    worst = {"line_id": line.get("id"), "distance_m": distance, "allowed_m": allowed,
+                             "margin_m": distance - allowed, "at": sample, "end_distances_m": ends}
+        payload = {"start": start, "target": target, "line_count": len(lines), "worst": worst}
+        if worst is not None and worst["margin_m"] < 0.0:
+            return ToolResult(
+                False,
+                payload,
+                (
+                    f"a straight flight would pass {worst['distance_m']:.2f} m from line {worst['line_id']}, "
+                    f"nearer than its ends ({min(worst['end_distances_m']):.2f} m)"
+                ),
+            )
+        return ToolResult(True, payload, "the straight path never comes nearer to a conductor than its ends")
+
     @staticmethod
     def _segment_projection_for_validation(point: dict[str, float], start: dict[str, float], end: dict[str, float]) -> dict[str, Any]:
         segment = {"x": end["x"] - start["x"], "y": end["y"] - start["y"], "z": end["z"] - start["z"]}

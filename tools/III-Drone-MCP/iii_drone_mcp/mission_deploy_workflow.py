@@ -1344,9 +1344,12 @@ class MissionDeployWorkflow:
         verify_pose: bool = True,
     ) -> None:
         # A cable-aware flight that its precheck refuses, or that fails, fails this step with
-        # its reason. It never falls back to a plain FlyToPosition: that ignores the
-        # conductors and climbed through the corridor (W7 n48-tf 2026-12-11: a staging target
-        # on the 2.0 m clearance was refused; the fallback ended 2.27 m off target).
+        # its reason. It never falls back to a plain FlyToPosition that ignores the conductors:
+        # one climbed through the corridor (W7 n48-tf 2026-12-11: a staging target on the
+        # 2.0 m clearance was refused; the fallback ended 2.27 m off target). The one
+        # validated alternative: a target the clearance precheck refuses because it lies
+        # inside the clearance on purpose (a sensing position under the conductors) is flown
+        # straight only when that path never comes nearer to a conductor than its ends.
         if operation_name == "cable_aware_fly_to_position":
             if self._try_cable_aware_fly_to_target_with_retries(
                 tools,
@@ -1360,6 +1363,29 @@ class MissionDeployWorkflow:
             failure = self._last_cable_aware_failure_reason or {
                 "reason": "cable-aware fly-to-position failed before goal acceptance/completion"
             }
+            if failure.get("kind") == "cable_aware_target_clearance_refused":
+                path = self._step(
+                    f"{start_step_name}_validate_direct_path",
+                    lambda: tools.validate_direct_path_clearance(
+                        start=tools._lookup_world_drone_pose(timeout_sec=2.0),
+                        target=target,
+                        timeout_sec=self.args.overview_query_timeout_sec,
+                    ),
+                    required=False,
+                )
+                if path.success:
+                    self._fly_to_target(
+                        tools,
+                        target,
+                        operation_name="fly_to_position",
+                        start_step_name=f"{start_step_name}_direct_path",
+                        wait_step_name=f"{wait_step_name}_direct_path",
+                        pose_step_name=pose_step_name,
+                        ignore_altitude=ignore_altitude,
+                        verify_pose=verify_pose,
+                    )
+                    return
+                raise RuntimeError(f"{start_step_name} failed: {failure['reason']}; {path.message}")
             raise RuntimeError(f"{start_step_name} failed: {failure['reason']}")
 
         fly = self._step(
@@ -1562,7 +1588,8 @@ class MissionDeployWorkflow:
                 break
 
         failure_reason = self._cable_aware_failure_reason(attempts)
-        self._last_cable_aware_failure_reason = {"reason": failure_reason["message"]}
+        self._last_cable_aware_failure_reason = {
+            "reason": failure_reason["message"], "kind": failure_reason["step_suffix"]}
         self._append_step(
             f"{wait_step_name}_{failure_reason['step_suffix']}",
             "failed",

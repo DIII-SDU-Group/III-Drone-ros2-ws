@@ -822,3 +822,41 @@ def test_the_workflow_has_no_plain_flight_fallback():
     source = inspect.getsource(mission_deploy_workflow)
     assert "fallback_operation_name" not in source
     assert not hasattr(MissionDeployWorkflow, "_run_fly_to_target_fallback")
+
+
+class _InCorridorTargetTools(_RefusingTools):
+    """A sensing target inside the clearance on purpose; the straight path is validated."""
+
+    def __init__(self, path_ok):
+        super().__init__()
+        self.path_ok = path_ok
+
+    def _lookup_world_drone_pose(self, **_kwargs):
+        return {"x": 0.0, "y": -3.0, "z": 1.0, "yaw": 0.0}
+
+    def validate_direct_path_clearance(self, **_kwargs):
+        if self.path_ok:
+            return ToolResult(True, {}, "the straight path never comes nearer to a conductor than its ends")
+        return ToolResult(False, {}, "a straight flight would pass 0.10 m from line 4, nearer than its ends (1.90 m)")
+
+
+def test_an_in_corridor_target_flies_straight_only_on_a_validated_path(tmp_path):
+    workflow = _workflow(tmp_path)
+    workflow._wait_fly_goal_resilient = lambda *_args, **_kwargs: ToolResult(True, {}, "arrived")
+    workflow._verify_or_skip_pose = lambda *_args, **_kwargs: None
+    target = {"frame_id": "world", "x": 0.0, "y": -1.0, "z": 1.0, "yaw": 0.0}
+
+    tools = _InCorridorTargetTools(path_ok=True)
+    workflow._fly_to_target(tools, target, operation_name="cable_aware_fly_to_position",
+                            start_step_name="start_staging", wait_step_name="wait_staging",
+                            pose_step_name="pose", ignore_altitude=True)
+    assert tools.started == ["fly_to_position"]
+
+    tools = _InCorridorTargetTools(path_ok=False)
+    with pytest.raises(RuntimeError) as failure:
+        workflow._fly_to_target(tools, target, operation_name="cable_aware_fly_to_position",
+                                start_step_name="start_staging", wait_step_name="wait_staging",
+                                pose_step_name="pose", ignore_altitude=True)
+    assert "refused by the target clearance precheck" in str(failure.value)
+    assert "nearer than its ends" in str(failure.value)
+    assert tools.started == []
