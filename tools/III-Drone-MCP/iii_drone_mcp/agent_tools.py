@@ -6768,13 +6768,34 @@ class DroneAgentTools:
         except ImportError as exc:
             raise RuntimeError("tf2_ros is required for relative operation commands") from exc
 
-        buffer = Buffer()
-        TransformListener(buffer, self.node, spin_thread=False)
+        # One listener for the process's life, emptied per lookup. A listener made per
+        # lookup was never destroyed (the node keeps its /tf and /tf_static subscriptions):
+        # a mission-deploy workflow's pose waits made one every iteration, thousands per
+        # workflow, until spin_once could no longer feed a new one within its 1 s (W7 final4,
+        # 2026-12-11: "timed out waiting for world->drone transform: "world" ... does not
+        # exist" late in the workflow while the broadcaster published at 50 Hz throughout).
+        # Emptied per lookup, as a new one was. In a SIM, a transform more than 1 s from
+        # the simulation's time is also dropped: one queued from an earlier SIM session
+        # (sim time restarts lower, and the buffer would then refuse the new, older ones).
+        listener = getattr(self, "_world_drone_tf", None)
+        if listener is None:
+            buffer = Buffer()
+            listener = (buffer, TransformListener(buffer, self.node, spin_thread=False))
+            self._world_drone_tf = listener
+        buffer = listener[0]
+        buffer.clear()
+        sim_now = self._sim_clock_now()
         deadline = time.monotonic() + timeout_sec
         last_error: Exception | None = None
         while time.monotonic() < deadline and rclpy.ok():
             try:
                 transform = buffer.lookup_transform("world", "drone", Time())
+                stamp_sec = transform.header.stamp.sec + transform.header.stamp.nanosec * 1e-9
+                now = sim_now() if sim_now is not None else None
+                if now is not None and abs(stamp_sec - now) > 1.0:
+                    buffer.clear()
+                    raise TransformException(
+                        f"world->drone transform at {stamp_sec:.1f} s is not current (simulation time {now:.1f} s)")
                 translation = transform.transform.translation
                 rotation = transform.transform.rotation
                 yaw = math.atan2(
