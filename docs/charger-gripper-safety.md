@@ -612,19 +612,35 @@ Never run SIM on the field laptop. Hand this to the workstation:
 >    and `""` afterwards.
 >    - `flicker:1010` (the 15:23 sequence) and `flicker:1110` (the 15:27
 >      sequence): at the first Gazebo latch the latch is dropped and the
->      board reports the pattern with the charger DISABLED. Expect: Core logs
->      the contact push, no `latch confirmed`, then `no confirmed latch within`
->      the push timeout and `holding position`; the landing aborts, the
->      CableTakeoff retry runs; no PX4 Land (nav_state 18) anywhere, no
->      disarm; the next attempt (a new CLOSE) latches normally or the mode
->      fails into Hold.
->    - `held`: the latch is dropped but the board reports CLOSED with the
->      charger CHARGING. Expect: `latch confirmed`, then the cable hold check
->      stages and `cable hold check failed: the aircraft sank` (or sinks) within
->      about 1 s, `holding position`, the landing aborts; no PX4 Land.
->    - No fault (normal latch): `latch confirmed` about 3-4 s after the first
->      CLOSED, the hold check passes (`succeeded`, largest sink under 5 cm),
->      then PX4 Land on the cable and the disarm as before.
+>      board reports the pattern, then OPEN. Every new CLOSE re-arms the
+>      fault, so every attempt fails the same way. Expect, per attempt (the
+>      cable landing rework 2026-12-11): the first CLOSED frame starts the
+>      push and is the latch (no window); the OPEN frame (within the minimum
+>      push for 1010, in the hold check for 1110) fails the attempt after
+>      Core's pre-failure CLOSED re-check, and Core holds position; the
+>      executor logs the release decision `the board reports OPEN` and the
+>      gripper is opened (`OPEN sent` in the node log); the next attempt
+>      flies back to the staging position (FlyToObject, no CableTakeoff),
+>      closes the gripper and lands again. After the third attempt
+>      (`cable landing attempt 3 of at most 3`): the release decision, the
+>      flight back to the staging position, `handing over to the operator in
+>      Hold` and the mode fails into Hold there. No PX4 Land (nav_state 18)
+>      anywhere, no disarm.
+>    - `held`: the latch is dropped but the board reports CLOSED until an
+>      OPEN. Expect per attempt: the push, `latch confirmed`, the cable hold
+>      check failing on the sink (`cable hold check failed`), the re-entries
+>      of the hold check while CLOSED (at most
+>      `cable_hold_check_max_reentries`), the attempt fails and Core holds
+>      position; the release decision waits for PX4 to confirm own-thrust
+>      hover (`hovering on its own thrust`, within
+>      `cable_landing_release_confirm_timeout_s`, 5 s), the gripper is opened
+>      (which ends the fault), then the same retries and the hand-over at the
+>      staging position as above. No PX4 Land.
+>    - No fault (normal latch): `latch confirmed` at the first CLOSED, at
+>      least `cable_latch_min_push_s` (2 s) of push, the hold check passes
+>      (`succeeded`), then straight to PX4 Land on the cable (no
+>      `HoverOnCable`, no waits), PX4's own disarm (the mission sends none),
+>      the latched check and Cable Charging; one attempt.
 >    - During one normal run, after the executor logs `Landing on the cable`
 >      and before PX4 reports landed, click the GUI's Open (operator
 >      override) while PX4 Land runs: expect `LATCH LOST during the landing on the
