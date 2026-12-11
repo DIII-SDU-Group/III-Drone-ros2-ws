@@ -9,7 +9,9 @@ hex values masked) and fails when
 - one template exceeds ``--max-per-min`` (60) lines per minute (and
   ``--min-count`` lines in all, so a short flight's start lines do not count),
 - or, with ``--clean`` (a nominal run), WARN and ERROR lines exceed
-  ``--max-warn-per-min`` (5) per minute in all.
+  ``--max-warn-per-min`` (5) per minute in all (and ``--min-warn-count`` (3)
+  lines, so one degraded-perception or transport-loss WARN in a short flight
+  does not count: 1 line in 10 s is 6/min).
 
 The minutes are the flight's (``flight.yaml`` ``started_at`` to ``ended_at``,
 else the span of the console timestamps). ``--json`` prints the counts for a
@@ -125,7 +127,7 @@ def flight_minutes(flight: Path, budget: Budget) -> float:
 
 
 def check(flight: Path, *, clean: bool, max_per_min: float, min_count: int, max_warn_per_min: float,
-          exclude: tuple[str, ...] = ()) -> tuple[dict, list[str]]:
+          exclude: tuple[str, ...] = (), min_warn_count: int = 3) -> tuple[dict, list[str]]:
     budget = scan(flight, exclude=exclude)
     minutes = max(flight_minutes(flight, budget), 1.0 / 60.0)
     failures = []
@@ -134,7 +136,7 @@ def check(flight: Path, *, clean: bool, max_per_min: float, min_count: int, max_
         if count >= min_count and rate > max_per_min:
             failures.append(f"template over budget: {rate:.0f}/min ({count} lines): {key}")
     warn_count = sum(budget.warnings.values())
-    if clean and warn_count / minutes > max_warn_per_min:
+    if clean and warn_count >= min_warn_count and warn_count / minutes > max_warn_per_min:
         failures.append(
             f"WARN/ERROR over budget in a clean run: {warn_count / minutes:.1f}/min ({warn_count} lines)"
         )
@@ -158,12 +160,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-per-min", type=float, default=60.0)
     parser.add_argument("--min-count", type=int, default=20)
     parser.add_argument("--max-warn-per-min", type=float, default=5.0)
+    parser.add_argument("--min-warn-count", type=int, default=3,
+                        help="with --clean, fewer WARN/ERROR lines in all never fail the rate")
     parser.add_argument("--exclude", action="append", default=[], help="an entity (logs/<entity>) to leave out")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     report, failures = check(
         args.flight, clean=args.clean, max_per_min=args.max_per_min, min_count=args.min_count,
         max_warn_per_min=args.max_warn_per_min, exclude=tuple(args.exclude),
+        min_warn_count=args.min_warn_count,
     )
     if args.json:
         print(json.dumps({**report, "failures": failures}, indent=2))

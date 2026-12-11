@@ -49,3 +49,17 @@ def test_a_clean_run_budgets_warnings(tmp_path):
     assert failures and "clean run" in failures[0]
     _, failures = budget.check(flight, clean=False, max_per_min=60, min_count=20, max_warn_per_min=5)
     assert failures == []
+
+
+def test_a_clean_run_tolerates_a_single_warning_in_a_short_flight(tmp_path):
+    # W7 final3 2026-12-11: one rosbag2 "messages lost" WARN in a 10 s flight
+    # (6/min) failed the clean budget; the per-template rule already ignores
+    # a short flight's few lines.
+    one = ["[WARN] [1791790692.000000000] [rosbag2_recorder]: Number of messages lost on the transport layer: 1"]
+    flight = _flight(tmp_path / "one", {"ros2_bag": one}, minutes=10.0 / 60.0)
+    _, failures = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert failures == []
+    three = [f"[WARN] [1791790692.{i:09d}] [x]: warning kind {chr(65 + i)}" for i in range(3)]
+    flight = _flight(tmp_path / "three", {"x": three}, minutes=10.0 / 60.0)
+    _, failures = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert failures and "clean run" in failures[0]

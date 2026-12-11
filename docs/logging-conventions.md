@@ -96,5 +96,7 @@ python3 scripts/workspace/check_log_budget.py --clean <flight-data>/<profile>/<d
 ```
 
 It fails when one line template exceeds 60 lines per minute, or (with
-`--clean`, a nominal run) when WARN and ERROR lines exceed 5 per minute;
+`--clean`, a nominal run) when WARN and ERROR lines exceed 5 per minute
+(a flight with fewer than 3 such lines in all passes: one edge-triggered
+degraded-perception or transport-loss WARN in a short flight is no flood);
 `--json` prints the counts for a before/after comparison.
