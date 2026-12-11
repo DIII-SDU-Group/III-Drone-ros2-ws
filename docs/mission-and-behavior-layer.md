@@ -228,6 +228,15 @@ Mission README has the per-mission geometry. In `real`, select the mission on
 the ground (selection needs a disarmed, landed vehicle); III Mission on the RC
 switch starts it only while armed.
 
+In the SIM powerline world the vehicle spawns under the lowest conductor,
+about 4 m below it. The field missions take their origin from where they
+start, so started there `field-mode-loop`'s 4 m corners come within Core's
+cable clearance and Core fails the FlyToPosition ("terminal cable clearance
+shrank"); start it (and any field mission with corners above 3 m) airborne
+away from the corridor, e.g. 12 m out on the entry side. `field-hover`,
+`field-maneuvers`, `field-cycle` and `field-endurance-hover` fly from the
+spawn.
+
 `field-endurance-hover` (F9 of the field test) takes off unless airborne,
 hovers 3 m above the take-off point until PX4 reports its low-battery warning
 (`PX4BatteryWarning`, at most 30 min) and lands there.
