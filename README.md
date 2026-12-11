@@ -142,3 +142,8 @@ That means ongoing priorities are:
 - rapid test iteration
 - transparent runtime operation
 - preserving physical flight safety during testing
+
+## License
+
+MIT, see [LICENSE](LICENSE). The III-owned submodules carry the same licence; the
+third-party and forked submodules keep their own.
