@@ -139,6 +139,13 @@ wires it to the serial port, to PX4 and to ROS.
        thrust / (1 + a/g). This is `MPC_THR_HOVER`, or the hover thrust
        estimate when PX4 uses it.
 
+     Unless the board has confirmed OPEN, the request takes a fresh sample
+     of each input older than 0.2 s (setpoint) or 1 s (status, land
+     detector), in vehicle time, waiting at most 2 s in total, so it never
+     judges a sample left over from an earlier decision (a 2026-12-11 SIM
+     refusal judged a 119 s old setpoint). A bench OPEN does the same for
+     the status and land samples.
+
      Leave Cable's push followed by `WaitForPX4Airborne` meets this
      condition. The setpoint arrives every PX4 control cycle, so the node
      subscribes to it only while an OPEN is being decided (one sample, at
