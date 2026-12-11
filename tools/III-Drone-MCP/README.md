@@ -171,7 +171,9 @@ Object targets (`operation.fly_to_object`, `operation.hover_by_object`):
 `target_type` defaults to 1 (a cable) and `reference_frame_id` to `drone`, as
 the mission trees use it; `target_transform` is the object relative to the
 drone at the target, e.g. `{"translation": {"z": 1.5}}` for 1.5 m below the
-cable (a missing transform is zero: the aircraft on the object). `world` is
+cable (a missing transform is zero: the aircraft on the object; these tools
+send the Custom Operation goal to the Mission node directly, so the Runtime
+API's 0.5 m stand-off check does not apply). `world` is
 accepted (the offset along the world axes); any other frame is refused by
 Core. Until 2026-12-11 the default was `world`, which Core composed with the
 drone's moving pose ([object targets](../../docs/core-control-perception.md#object-targets-and-their-reference-frame)).

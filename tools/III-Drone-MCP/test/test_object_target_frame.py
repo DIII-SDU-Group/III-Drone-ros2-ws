@@ -23,3 +23,16 @@ def test_an_empty_frame_is_the_drone_frame_and_a_named_frame_is_kept():
     tools = _tools()
     assert tools._target_from_dict({"target_id": 1, "reference_frame_id": ""}).reference_frame_id == "drone"
     assert tools._target_from_dict({"target_id": 1, "reference_frame_id": "world"}).reference_frame_id == "world"
+
+
+def test_the_custom_operation_arguments_carry_the_drone_frame_and_the_stand_off():
+    from iii_drone_mission.operations_client import OperationsClient
+
+    arguments = OperationsClient._target_arguments({"target_id": 3, "target_transform": {"translation": {"z": 1.5}}})
+    assert arguments["reference_frame_id"] == "drone"
+    assert arguments["target_transform_translation_z"] == 1.5
+    assert arguments["target_transform_rotation_w"] == 1.0
+    target = _tools()._target_from_dict({"target_id": 3, "target_transform": {"translation": {"z": 1.5}}})
+    from_message = OperationsClient._target_arguments(target)
+    assert from_message["reference_frame_id"] == "drone"
+    assert from_message["target_transform_translation_z"] == 1.5
