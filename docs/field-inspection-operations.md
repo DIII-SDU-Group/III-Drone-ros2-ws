@@ -185,6 +185,16 @@ powerline's stability window, or the pylon's dwell). On `real`, typed pylon
 coordinates (`store_pylon_overview`, an engineering and SIM staging path) are
 refused.
 
+**The PL mapper.** Storing the powerline overview only stores it: it writes
+the WGS84 snapshot of the mapper's current measured lines and nothing else.
+The mapper keeps its state (no freeze, no stop, no start; user decision
+2026-12-11), so start it before storing (step 7) and stop it from the GUI when
+it is no longer needed; a mission without perception stops it when it starts.
+The capture takes only measured lines: while the mapper holds its lines
+(`held (frozen)` or `held (predicted)` on the Perception page) the Runtime
+refuses the capture, and the provider waits for measured samples until its
+timeout.
+
 **What is recorded.** The profile, the UTC capture time, the open flight-data
 flight, the source, the PX4 origin at capture, the receiver fix type and
 eph/epv, the fused eph/epv and dead-reckoning flag, and the line count.
