@@ -294,8 +294,16 @@ runs only while a mission or the operator needs it:
   the vehicle is perched with a confirmed latch (Core's awareness: on the cable
   and latched): it is kept for the on-cable manoeuvres and stopped as soon as
   the vehicle is no longer perched. The mission executor checks this every
-  0.5 s while no mission is active (`SettlePlMapperAtMissionEnd`); until
-  2026-12-11 only Mission Exit stopped it;
+  0.5 s (`SettlePlMapperAtMissionEnd`), but only while nothing else owns
+  control (`pl_mapper_end_gate.hpp`): no mission is active, no Custom
+  Operation owns control (its mode active, or an operation running), and no
+  maneuver that uses the line (fly-to-object, hover-by-object, cable landing,
+  cable takeoff, hover on cable) is running or queued. While one does, the
+  mapper is theirs: a cable takeoff from a Custom Operation after
+  reach-cable-simple-test keeps the held line until it finishes, and the
+  mapper is stopped once the operator leaves the Custom Operation. An unknown
+  (missing or over 3 s old) Custom Operation or maneuver status leaves the
+  mapper alone. Until 2026-12-11 only Mission Exit stopped it;
 - a mission without it stops a mapper left running when it starts
   (`MissionStartStopsPlMapper`; F6 `field-maneuvers` on 2026-12-08 flew 4 min
   with a mapper started from the GUI 9 min earlier, 94 % of its lines
