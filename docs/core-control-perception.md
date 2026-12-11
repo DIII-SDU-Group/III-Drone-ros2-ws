@@ -358,7 +358,18 @@ was used for every frame, so a world-frame target took the drone's own world
 pose as its offset and moved away as the drone followed it: in SIM a custom
 fly-to-object in the world frame (then the default of the GUI, the MCP tool
 and the Custom Operation node) climbed in a spiral to about 40 m before it was
-cancelled. The defaults are now the drone frame. Position goals
+cancelled. The defaults are now the drone frame.
+
+The stand-off is the `target_transform` translation (the trees use 1.5 m
+below the cable). Two more faults sent Custom Operation object targets onto the
+object itself: the Mission Custom Operation node lost every nested argument
+(its YAML lookup replaced the parsed arguments with the first nested value, so
+`target_transform` and the GUI's flat `target_transform_translation_z` read as
+zero), and the GUI sent no offset at all. The parser is fixed
+(`operation_args.hpp`), the GUI sends "Object above the target" (default
+1.5 m), and the Runtime API refuses a Custom Operation fly-to-object or
+hover-by-object with a stand-off under 0.5 m ("a zero offset puts the aircraft
+on the object"). Position goals
 (fly-to-position, cable-aware fly-to-position, waypoint paths) were checked
 for the same fault: they transform a drone-frame target into the world once,
 when the maneuver starts, and fly that fixed point.
