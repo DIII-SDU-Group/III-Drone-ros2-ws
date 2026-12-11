@@ -63,38 +63,80 @@ to the ground. What the recorded topics show:
   `MPC_Z_VEL_P_ACC` 4 x 0.2 m/s error = 0.8 m/s^2), and the stack stopped
   pushing at the first CLOSED frame.
 
-Hence (Core `GripperEvidence`, Mission `gripper_safety::GripperBoardHistory`,
-the same rule):
+Firmware v2 derives CLOSED from the sensed current against field-tuned HIGH
+and LOW thresholds. The board never reports a false OPEN, but it can report a
+false CLOSED (a flicker while the gripper only touches the conductor). A
+descending aircraft can never close the gripper: the conductor is caught from
+below. The cable landing rework agreed on 2026-12-11 therefore takes the
+board's CLOSED as the latch and proves the latch by pushing on and then
+checking that the conductor carries the aircraft. The charger's status and
+power are no longer latch evidence.
 
-- **A latch** is `cable_latch_confirm_min_frames` (4) consecutive CLOSED
-  frames over `cable_latch_confirm_min_duration_s` (2.5 s), never fewer than
-  2 over 1.5 s, with no OPEN frame and no gap over 2.5 s between them and the
-  last one fresh; with `cable_latch_require_charging` (true) the charger also
-  reports CHARGING with the last two power samples of the run at least
-  `cable_latch_min_charging_power_w` (5 W) and within
-  `cable_latch_charging_plateau_tolerance` (20 %) of each other (a rising
-  power is not yet a latch), or FULLY_CHARGED. A run is confirmed once; any
-  OPEN frame or a stale status afterwards is a **latch loss**.
+The latch rule is the same in Core (`GripperEvidence`) and in Mission
+(`gripper_safety::GripperBoardHistory`, which the trees and the mode
+executor's Land gate use):
+
+- **A latch** is the board's CLOSED flag. With
+  `cable_latch_use_closed_window` false (the default) the first fresh CLOSED
+  frame is a latch. With it true a latch needs `cable_latch_confirm_min_frames`
+  (4) consecutive CLOSED frames over `cable_latch_confirm_min_duration_s`
+  (2.5 s), never fewer than 2 over 1.5 s, with no OPEN frame and no gap over
+  2.5 s between them. Either way, any OPEN frame or a stale status (no fresh
+  frame for 2.5 s) after the latch is a **latch loss**. The rule is read when a
+  CLOSED run begins, so a run keeps the rule it started with.
 - **A release** (for CableTakeoff from the cable and for the node's OPEN gate)
   is two consecutive fresh OPEN frames over a board period.
-- **Cable landing**: at contact Core pushes up with a bounded force
-  (`cable_push_thrust_over_hover` x the measured hover thrust) until the latch
-  is confirmed (`cable_landing_latch_push_timeout_s`, 6 s, without a CLOSED
-  frame), then verifies that the conductor carries the aircraft: a staged
-  thrust reduction to `cable_hold_check_min_thrust_fraction` (0.8) x hover
-  thrust (`cable_hold_check_stages` 4 x `cable_hold_check_stage_duration_s`
-  0.5 s, the last held `cable_hold_check_final_hold_s` 1 s); a sink over
-  `cable_hold_check_max_sink_m` (5 cm) or faster than
-  `cable_hold_check_max_sink_velocity_m_s` (0.15 m/s) fails it. Only then does
-  the landing succeed. Any failure, and any latch loss, holds position and
-  aborts the landing; it never leads to a Land.
-- **Land on the cable** (the mode executor): refused without a confirmed latch
-  from the board and Core's agreement; while it runs a latch loss switches PX4
-  to Hold and ends the mission. `VerifyGripperClosed` in the trees needs a
-  confirmed latch and no latch loss since its tree started.
+- **Cable landing** (Core's CableLanding, one bundled maneuver):
+  1. *Approach.* The line PID climbs to the conductor, never slower than
+     `cable_landing_stall_min_commanded_ascent` (0.05 m/s), also while it
+     centres on the conductor. It switches to the push on the first of: any
+     fresh CLOSED frame (anywhere, no distance check); the gripper at
+     `cable_landing_gripper_capture_z`; or a stall near the conductor (the
+     measured climb below `cable_landing_stall_velocity_fraction` (0.5) x the
+     commanded one for `cable_landing_stall_hold_s` (0.3 s)).
+  2. *Push.* An open-loop upward acceleration of
+     `cable_push_thrust_over_hover` (1.3) x the hover thrust measured before
+     the landing, capped by `cable_push_max_thrust`, ramped by
+     `cable_push_jerk`. On a latch it keeps pushing for at least
+     `cable_latch_min_push_s` (2 s) from the first CLOSED frame; then the
+     latest frame must still be CLOSED. Any OPEN during that time aborts the
+     push. The rise guard (`cable_push_rise_guard_contact_allowance_m` 0.15 m,
+     `cable_push_rise_guard_max_rise_velocity_m_s` 0.3 m/s held 0.1 s,
+     `cable_push_rise_guard_max_rise_m` 0.3 m) only ends the push (ramp down to
+     hover); it never fails the landing by itself. A rise-guard trip during the
+     minimum push while CLOSED goes straight to the hold check.
+  3. *Hold check.* Ramped down to hover, a staged thrust reduction to
+     `cable_hold_check_min_thrust_fraction` (0.8) x hover thrust
+     (`cable_hold_check_stages` 4 x `cable_hold_check_stage_duration_s` 0.5 s,
+     the last held `cable_hold_check_final_hold_s` 1 s). It passes when the
+     aircraft sinks no more than `cable_hold_check_max_sink_m` (0.15 m) and no
+     faster than `cable_hold_check_max_sink_velocity_m_s` (0.3 m/s, unfiltered,
+     for 0.1 s), and the gripper still reports CLOSED. Any OPEN fails it.
+  4. *Pre-failure re-check.* Before the landing fails (no CLOSED within
+     `cable_landing_latch_push_timeout_s` (6 s), a rise-guard stop without a
+     latch, an OPEN during the minimum push, PX4 no longer applying the push,
+     a failed hold check), Core looks at the gripper. If it still reports
+     CLOSED, the landing restarts from the hold check, at most
+     `cable_hold_check_max_reentries` (2) times. Otherwise, or once the cap is
+     reached, the landing fails.
 
-All these parameters are boot-only (`constant: true`) and the same in the
-real and sim tracked sets.
+  The landing **succeeds** when the hold check has passed with the gripper
+  still CLOSED. It **fails** when the gripper is not CLOSED at the re-check,
+  or the re-entries are used up. A failed landing ramps a push down to hover
+  and holds position on the aircraft's own thrust; it never leads to a Land.
+  Core accepts a FlyToObject (back to the staging position under the cable)
+  right after any failed landing, also while it still places the aircraft on
+  a cable (the board CLOSED, or the gripper at a conductor), as long as PX4
+  reports the aircraft airborne and commanding thrust; the object hover that
+  continues its arrival follows the same rule.
+- **Land on the cable** (the mode executor): refused without a latch from the
+  board and Core's agreement; while it runs a latch loss switches PX4 to Hold
+  and ends the mission.
+
+All these parameters are runtime-editable and the same in the real and sim
+tracked sets. Core reads the landing, push, rise-guard, stall and hold-check
+parameters at the start of each landing; Core and Mission read the latch rule
+when a CLOSED run begins.
 
 R1, R2, R4 and R5 also depend on the mission trees, the executor and Core's
 cable maneuvers. This document covers the gripper node, which every command
@@ -440,8 +482,8 @@ really is.
 
 ### 5.1 Bench test: what CLOSED means (before any P3 cable landing)
 
-- Purpose: establish on the real board what its CLOSED and its charging
-  power mean (section 1.1, to-do C6), and set the latch thresholds from it.
+- Purpose: establish on the real board what its CLOSED means (section 1.1,
+  to-do C6), and set the board's CLOSED thresholds and the latch rule from it.
 - Profile: `real`. Authority: test conductor and operator.
 - Physical safety state: props **off**, aircraft **disarmed** on a stand,
   flight controller powered, a test conductor carrying current through the
@@ -463,21 +505,19 @@ Record for every step the frame times of `/payload/charger_gripper/gripper_statu
 1. **Armed, nothing in the jaws.** GUI Close. Expect OPEN, charger DISABLED,
    0 W, `gripper_latched` false, for 30 s.
 2. **Jaws closed on air.** Close the jaws by hand (or trip the trigger)
-   without a conductor. Record what the board reports. Expect: CLOSED, if at
-   all, with the charger DISABLED at 0 W, and `gripper_latched` false
-   throughout (the charger criterion). If `gripper_latched` turns true: stop,
-   no P3.
+   without a conductor. Record what the board reports. Expect OPEN (no
+   current flows without a conductor). If the board reports CLOSED: retune
+   the thresholds below before going on.
 3. **Touch without capture.** Touch the trigger with the conductor for about
    1 s without seating it, withdraw, repeat 5 times. Expect at most transient
-   CLOSED frames; `gripper_latched` false throughout.
+   CLOSED frames; record the longest CLOSED run.
 4. **Partial insertion.** Hold the conductor half seated for 10 s. Record
-   CLOSED and the charging power. Expect `gripper_latched` false unless the
-   power reaches a plateau; note the power if it does (this is the case the
-   reduced current must prevent).
+   CLOSED and the charging power. Record the longest CLOSED run (this is the
+   case the reduced current must prevent).
 5. **Full capture.** Seat the conductor until the gripper latches. Expect
-   CLOSED in every frame, CHARGING from the next frame, the power on a plateau
-   within about four frames, and `gripper_latched` true about 3-4 s after the
-   first CLOSED. Note the plateau power at the reduced current.
+   CLOSED in every frame from the first and `gripper_latched` true from the
+   first CLOSED frame (with the window: after the window). Note the charging
+   power at the reduced current (for charging, not for the latch).
 6. **Retention.** With the conductor latched, pull the aircraft down with a
    spring scale to its flight weight (about 3.5 kg): the gripper must retain
    the conductor, CLOSED and `gripper_latched` stay true. Then pull to 1.5 x
@@ -491,12 +531,21 @@ Record for every step the frame times of `/payload/charger_gripper/gripper_statu
 8. **Release.** GUI Open: expect OPEN within about 1 s, then a second OPEN
    frame; `gripper_latched` false from the first OPEN frame.
 
-Thresholds: set `cable_latch_min_charging_power_w` to at most half the
-plateau power of step 5 (5 W by default). Keep
-`cable_latch_require_charging` true only if step 5 charged within one frame
-of CLOSED at the reduced current. Pass: steps 1-4 never latched, steps 5-6
-latched and retained. Stop and do not fly P3 if any of steps 2-4 shows
-`gripper_latched` true, or step 6 lets go.
+Thresholds: tune the board's CLOSED HIGH and LOW current thresholds (firmware
+v2 board parameters) until step 1 never reports CLOSED, step 5 reports CLOSED
+in every frame from the first, and step 8 reports OPEN within one frame of
+the Open. With the default rule (`cable_latch_use_closed_window` false)
+`gripper_latched` follows the first CLOSED frame, so steps 2-4 may show it
+true for as long as the board reports CLOSED: the cable landing's minimum
+push (`cable_latch_min_push_s`) and hold check reject a touch without a
+latch. Record how many consecutive CLOSED frames steps 3 and 4 produce. If a
+touch gives a CLOSED run longer than `cable_latch_min_push_s`, set
+`cable_latch_use_closed_window` true with `cable_latch_confirm_min_frames` /
+`cable_latch_confirm_min_duration_s` above that run, or raise
+`cable_latch_min_push_s`. Pass: step 1 never CLOSED, steps 5-6 latched and
+retained, step 8 released. Stop and do not fly P3 if step 1 shows CLOSED, a
+touch (steps 3-4) holds CLOSED longer than the minimum push without the
+window enabled, or step 6 lets go.
 
 ## 6. SIM qualification prompt (workstation)
 

@@ -354,34 +354,40 @@ HoverByObject 1.5 m below the conductor), `GripperCommand` close,
 the false cable landings of 2026-12-08 (flight review S1, section "Cable latch
 confirmation" of [Charger/Gripper Safety](charger-gripper-safety.md)):
 
-1. **Latch push.** At contact (a CLOSED frame, the gripper at capture height,
-   or the ascent stalled below half the commanded speed for 0.3 s within the
-   0.5 m near-conductor zone) Core switches from the velocity setpoint to a
-   bounded upward acceleration push: `cable_push_thrust_over_hover` (1.3) x
-   the hover thrust measured in free flight before the landing, capped at
-   `cable_push_max_thrust`, ramped at `cable_push_jerk`. The line PID's
-   velocity setpoint pushed only about 1.1 x hover in the field (PX4's
-   `MPC_Z_VEL_P_ACC` 4 x a 0.2 m/s error), too little to latch. The push
-   lasts until the latch is confirmed, at most
-   `cable_landing_latch_push_timeout_s` (6 s) without a CLOSED frame; a rise
-   (nothing holds the vehicle) or PX4 stopping the push fails it.
-2. **Latch confirmation.** A latch is `cable_latch_confirm_min_frames` (4)
-   consecutive fresh CLOSED frames over `cable_latch_confirm_min_duration_s`
-   (2.5 s), never fewer than 2 over 1.5 s, and with
-   `cable_latch_require_charging` the charger reporting CHARGING with its last
-   two power samples of the run at least `cable_latch_min_charging_power_w`
-   (5 W) and within `cable_latch_charging_plateau_tolerance` (20 %) of each
-   other, or FULLY_CHARGED. Any OPEN frame or a stale status ends it.
-3. **Cable hold check.** The thrust is reduced in
+1. **Approach.** The line PID climbs to the conductor, never slower than
+   `cable_landing_stall_min_commanded_ascent` (0.05 m/s), also while it
+   centres. Contact, and with it the push, is the first of: any fresh CLOSED
+   frame (anywhere), the gripper at `cable_landing_gripper_capture_z`, or a
+   stall near the conductor (the climb below
+   `cable_landing_stall_velocity_fraction` (0.5) x the commanded one for
+   `cable_landing_stall_hold_s` (0.3 s)).
+2. **Latch push.** A bounded upward acceleration push:
+   `cable_push_thrust_over_hover` (1.3) x the hover thrust measured in free
+   flight before the landing, capped at `cable_push_max_thrust`, ramped at
+   `cable_push_jerk`. The line PID's velocity setpoint pushed only about
+   1.1 x hover in the field (PX4's `MPC_Z_VEL_P_ACC` 4 x a 0.2 m/s error), too
+   little to latch. On a latch (the board's first fresh CLOSED frame, or with
+   `cable_latch_use_closed_window` the CLOSED window) the push goes on for at
+   least `cable_latch_min_push_s` (2 s) from the first CLOSED frame; then the
+   latest frame must still be CLOSED, and any OPEN aborts it. The rise guard
+   (`cable_push_rise_guard_*`) only ends the push; during the minimum push
+   with the gripper CLOSED it goes straight to the hold check.
+3. **Cable hold check.** Ramped down to hover, the thrust is reduced in
    `cable_hold_check_stages` (4) stages of `cable_hold_check_stage_duration_s`
-   (0.5 s) from hover thrust to `cable_hold_check_min_thrust_fraction` (0.8) x
-   the measured hover thrust, held for `cable_hold_check_final_hold_s` (1 s).
-   A sink of more than `cable_hold_check_max_sink_m` (5 cm) or faster than
-   `cable_hold_check_max_sink_velocity_m_s` (0.15 m/s), PX4 not reducing its
-   thrust, or a latch loss fails the landing.
-4. The landing succeeds only when the hold check passed and the latch is
-   still confirmed. Any failure holds position (hover) and aborts the
-   landing; it never leads to a Land.
+   (0.5 s) to `cable_hold_check_min_thrust_fraction` (0.8) x the measured
+   hover thrust, held for `cable_hold_check_final_hold_s` (1 s). A sink of
+   more than `cable_hold_check_max_sink_m` (0.15 m) or faster than
+   `cable_hold_check_max_sink_velocity_m_s` (0.3 m/s), PX4 not reducing its
+   thrust, or any OPEN frame fails it.
+4. **Pre-failure re-check.** Before the landing fails (no CLOSED within
+   `cable_landing_latch_push_timeout_s` (6 s), the rise guard without a latch,
+   an OPEN during the minimum push, a failed hold check), Core re-checks the
+   gripper: still CLOSED restarts the hold check, at most
+   `cable_hold_check_max_reentries` (2) times; otherwise the landing fails.
+5. The landing succeeds only when the hold check passed with the gripper
+   still CLOSED. A failed landing ramps any push down to hover and holds
+   position on the aircraft's own thrust; it never leads to a Land, and Core
+   accepts a FlyToObject back to the staging position right after it.
 
 The deadline still bounds the approach: the latch push starts within 8 s of
 capture height, 15 s of the near-conductor zone and 60 s of the landing
