@@ -190,17 +190,22 @@ wires it to the serial port, to PX4 and to ROS.
 In SIM these rules are the same code: the driver runs against the simulated
 board, which sends status frames only while the Gazebo latch state is fresh.
 
-**Board parameter frames (protocol v2).** The driver writes the board's three
-runtime parameters (section 8) as 7-byte command frames, always as one
-`write()` through the same single writer as the command bytes. A frame whose
-start byte got lost would be read by the board as single command bytes, and a
-`0x00` among them is OPEN; so frames are written only while the board reports
-the gripper OPEN in a fresh frame. While it reports CLOSED (a perched
-aircraft) the writes wait (`link_status` `PARAMETERS_DEFERRED`), and the board
-keeps the values in force (after a power cycle on the cable: its defaults).
-Open and close never wait for a parameter write. A board that speaks another
-protocol version is never written to: gripper commands answer ERROR and name
-the version mismatch.
+**No stray byte or parameter frame can open or close the gripper (protocol
+2.1).** Open and close are two-byte commands (`A5 5A`, `C3 3C`); no single
+byte is a command. The driver writes the board's three runtime parameters
+(section 8) as 7-byte command frames, each command and each frame as one
+`write()` through one writer. The pairs are chosen so that no parameter frame
+the driver sends, nor any part of one that lost bytes (a lost `0xFB` start
+byte made a frame's `0x00` data bytes an OPEN in protocol 2.0), contains
+either pair (`PROTOCOL.md`, "Why these pairs"; the firmware and the simulated
+board have exhaustive tests of it). The parameters are therefore written in
+any gripper state, also while perched: after a power cycle on the cable the
+driver puts its values back in force at once (`link_status`
+`PARAMETERS_DEFERRED` now only means the link is not up). Open and close
+never wait for a parameter write. A board that speaks another protocol version
+is never written to: gripper commands answer ERROR and name the version
+mismatch; a firmware 2.0 board (version byte `0x02`, single-byte commands) is
+reported with "flash firmware 2.1".
 
 ## 3. Bench override (CLI only)
 
@@ -646,7 +651,8 @@ What stays in III:
   udev rule in `deployment/hardware/90-iii-hardware-roles.rules`; sim
   `/tmp/magnetic_charger_gripper_sim/board`, the simulated board's link),
   `serial_baudrate`, `serial_timeout`, `gpio_pin`,
-  `gripper_open_command`/`gripper_close_command`,
+  `gripper_open_command`/`gripper_close_command` (the GPIO levels; the serial
+  interface writes the protocol's two-byte commands),
   `gripper_command_serial_period_ms`, `status_timer_period_ms`,
   `battery_voltage_average_frames` and `charging_power_average_frames` (real
   5 and 3; sim 1 and 1, every frame as the simulated board sent it before).
@@ -686,17 +692,18 @@ name the old types) deserialize with the new types; `ros2 bag play` of such a
 recording skips the charger/gripper topics with a warning (the old type names
 no longer exist).
 
-**The board's serial protocol v2** (the repository's `PROTOCOL.md`; the driver
-speaks no other version): 115200 8N1. About once per second a 15-byte status
-frame: `0xFA`, version 2, frame counter (0 at power-on), battery voltage
+**The board's serial protocol 2.1** (the repository's `PROTOCOL.md`; board
+firmware 2.1; the driver speaks no other version): 115200 8N1. About once per
+second a 15-byte status frame: `0xFA`, version `0x21`, frame counter (0 at power-on), battery voltage
 (uint16 big-endian, V x 100), charging power (uint16 big-endian, W x 10,
 instantaneous), charger status (0 disabled, 1 charging, 2 fully charged),
 operating mode (1 mode 1, 2 mode 2 charging, 3 mode 3 harvesting, 4 mode 2 to
 mode 3, 5-7 open-core from mode 1-3, 8 open-core done), gripper status (0
 open, 1 closed), sensed core current (uint16, raw ADC), flags (bit 0 P&O phase
-high, bit 1 defaults in effect), XOR checksum, `0xFC`. Commands: the single
-bytes `0x00` (or `'o'`) open in any mode and `0x01` closes (arms), accepted in
-modes 5-8; and 7-byte parameter frames (`0xFB`, op set/get, id, int16 value,
+high, bit 1 defaults in effect), XOR checksum, `0xFC`. Commands: the two-byte
+commands `A5 5A` open in any mode and `C3 3C` closes (arms), accepted in modes
+5-8 (the second byte within 100 ms of the first; no single byte is a command);
+and 7-byte parameter frames (`0xFB`, op set/get, id, int16 value,
 XOR, `0xFD`), each answered by an 8-byte ack (`0xF8`, op, id, the value in
 force, status, XOR, `0xFC`; also unsolicited "malformed" acks about 100 ms
 after a partial frame). The driver drops and counts frames with a bad

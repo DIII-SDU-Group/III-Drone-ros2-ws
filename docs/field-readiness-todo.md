@@ -445,15 +445,16 @@ on a cable, charging.
   - the close-range detection (`min_point_dist`);
   - the estimates the cable landing uses;
   - that the GUI and the rosbags show all of it.
-- [ ] **Flash the charger/gripper firmware v2 before the next test.** The
-      private `magnetic-charger-gripper` repository has protocol v2 on branch
-      `protocol-v2` (`ecc4bf7`, FIRMWARE_VERSION 2.0.0):
+- [ ] **Flash the charger/gripper firmware 2.1 before the next test.** The
+      private `magnetic-charger-gripper` repository has protocol 2.1 on branch
+      `protocol-v2` (FIRMWARE_VERSION 2.1.0):
   - Protocol: a 15-byte status frame with a checksum, a frame counter and the
     sensed line current. Three RAM-only thresholds that can be set from the
-    driver, with defaults at power-on. Stray serial bytes no longer trigger
-    commands.
-  - Flash it only together with the v2 ROS 2 driver: a v1 driver cannot read
-    v2 frames.
+    driver, with defaults at power-on. Open and close are two-byte commands
+    (`A5 5A`, `C3 3C`): no stray byte, and no parameter frame that lost
+    bytes, can open or close the gripper.
+  - Flash it only together with the protocol 2.1 ROS 2 driver: the driver
+    refuses a firmware 2.0 or v1 board, and a 2.0 driver refuses this one.
   - Build with `scripts/build.sh`; the user flashes it.
   - Before flight, bench-check: open and close, a parameter set and get, and
     the status frame rate (about 1 Hz).
