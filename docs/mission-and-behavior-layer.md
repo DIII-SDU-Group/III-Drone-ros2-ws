@@ -435,6 +435,13 @@ The OPEN is retried for 4 s (8 x 500 ms): the charger/gripper node's own OPEN
 gate may refuse it at first (one OPEN frame is not yet a confirmed release,
 or the node has no fresh PX4 thrust sample yet). An OPEN still refused after
 that ends the attempts in Hold where the aircraft is, like the deadline.
+After the OPEN the aircraft leaves the conductor only once the board
+confirms the release (`WaitCableLandingReleaseConfirmed`: fresh OPEN frames
+over a board period, as for a cable take-off), within
+`/behavior/cable_landing_release_confirm_timeout_s` from the OPEN; a board
+that still reports CLOSED by then ends the attempts in Hold where the
+aircraft is (no FlyToObject: flying away could drag the conductor). This
+holds for every attempt, the last one included.
 
 With the gripper open the next attempt flies back to the staging position,
 re-arms with a verified CLOSE (R1) and lands again. After the last attempt
