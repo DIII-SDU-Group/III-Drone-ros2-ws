@@ -649,7 +649,8 @@ generator.
     evaluation. The arrival tolerance gates only the non-convergence and
     authority timers; a larger clearance shrinks the correction ball, and a
     measured clearance below it fails the hold into its committed stop;
-  - hover on cable after a cable landing reads
+  - hover on cable (since the cable landing rework of 2026-12-11 only Leave
+    Cable's release push uses it) reads
     `hover_on_cable_default_z_velocity` and `_yaw_rate` at every reference;
   - hover-by-object reads `hover_by_object_max_euc_dist` and
     `minimum_target_altitude` at use;
