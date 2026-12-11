@@ -104,4 +104,10 @@ export CYCLONEDDS_URI=
 DEBUGGABLE_NODES="$(tr '\n' ' ' < "$SCRIPT_DIR/debuggable_nodes.txt")"
 export DEBUGGABLE_NODES
 
-source "$SCRIPT_DIR/python_debug_ports.bash"
+# Debugger listeners for VS Code attach (.vscode/launch.json), only on request:
+# III_PYTHON_DEBUG=1 (e.g. in .config/iii-dev.env). A process given its
+# <NAME>_DEBUG_PORT starts debugpy, whose tracing cost the charger/gripper
+# driver 3x its CPU in every SIM run (2026-12-11, N63).
+if [ "${III_PYTHON_DEBUG:-0}" = "1" ]; then
+    source "$SCRIPT_DIR/python_debug_ports.bash"
+fi
