@@ -165,6 +165,15 @@ def _gripper_response_name(code: int) -> str:
     return f"RESPONSE_{code}"
 
 
+
+def _qos_key(qos_profile: Any) -> tuple:
+    """A hashable key of a QoS profile (or a plain history depth)."""
+    if isinstance(qos_profile, int):
+        return ("depth", qos_profile)
+    return tuple(str(getattr(qos_profile, name, None))
+                 for name in ("history", "depth", "reliability", "durability"))
+
+
 class DroneAgentTools:
     """Shared implementation behind MCP and other agent-facing entry points."""
 
@@ -196,6 +205,8 @@ class DroneAgentTools:
         self._max_retained_operation_goals = 100
         self._topic_cache: dict[str, dict[str, Any]] = {}
         self._topic_cache_subscriptions: dict[str, Any] = {}
+        # Subscriptions the waits and reads below keep for the process's life (see _take_message).
+        self._persistent_subscriptions: dict[tuple, dict[str, Any]] = {}
         self._workflow_runs: dict[str, dict[str, Any]] = {}
         # /clock for the waits on the vehicle's progress (vehicle_time.py),
         # only once the Runtime API proves a SIM or HIL runtime.
@@ -1669,18 +1680,13 @@ class DroneAgentTools:
             nonlocal latest_reference_idle
             latest_reference_idle = msg.data in {"hover", "passthrough"}
 
-        queue_sub = self.node.create_subscription(
-            ManeuverQueue,
-            "/control/maneuver_controller/maneuver_queue",
-            on_queue,
-            10,
-        )
-        reference_sub = self.node.create_subscription(
-            StringStamped,
-            "/mission/custom_operation/maneuver_reference_client/reference_mode",
-            on_reference_mode,
-            10,
-        )
+        # Listeners on kept subscriptions (_persistent_subscription), not a pair made per wait.
+        queue_entry = self._persistent_subscription(
+            "/control/maneuver_controller/maneuver_queue", ManeuverQueue, 10)
+        reference_entry = self._persistent_subscription(
+            "/mission/custom_operation/maneuver_reference_client/reference_mode", StringStamped, 10)
+        queue_entry["listeners"].append(on_queue)
+        reference_entry["listeners"].append(on_reference_mode)
         try:
             while rclpy.ok() and not deadline.expired():
                 rclpy.spin_once(self.node, timeout_sec=0.05)
@@ -1694,8 +1700,8 @@ class DroneAgentTools:
                     stable_since = None
             return False
         finally:
-            self.node.destroy_subscription(queue_sub)
-            self.node.destroy_subscription(reference_sub)
+            queue_entry["listeners"].remove(on_queue)
+            reference_entry["listeners"].remove(on_reference_mode)
 
     def clear_maneuver_queue(self, reason: str = "agent request", timeout_sec: float = 10.0) -> ToolResult:
         ready = self.wait_maneuver_controller_ready(timeout_sec=timeout_sec)
@@ -6313,6 +6319,30 @@ class DroneAgentTools:
             raise TimeoutError(f"service call timed out: {client.srv_name}")
         return future.result()
 
+    def _persistent_subscription(self, topic: str, message_type: Any, qos_profile: Any) -> dict[str, Any]:
+        """A subscription kept for the process's life: its latest message, a count, and listeners.
+
+        Creating and destroying a subscription per read changed the ROS graph twice each time, and
+        every graph change makes each node that watches the graph re-scan it: the flight recorder
+        re-filters every topic per change (about 10 ms of a core here). A mission-deploy workflow
+        polling the maneuver queue and reference mode this way made 4-5 changes a second and put
+        the recorder at 45-75 % of a core (W7 10.3, 2026-12-10).
+        """
+        key = (topic, getattr(message_type, "__name__", str(message_type)), _qos_key(qos_profile))
+        entry = self._persistent_subscriptions.get(key)
+        if entry is None:
+            entry = {"count": 0, "latest": None, "listeners": []}
+
+            def on_message(message: Any, *, entry: dict[str, Any] = entry) -> None:
+                entry["count"] += 1
+                entry["latest"] = message
+                for listener in list(entry["listeners"]):
+                    listener(message)
+
+            entry["subscription"] = self.node.create_subscription(message_type, topic, on_message, qos_profile)
+            self._persistent_subscriptions[key] = entry
+        return entry
+
     def _take_message(
         self,
         topic: str,
@@ -6322,16 +6352,21 @@ class DroneAgentTools:
         required: bool = True,
         qos_profile: QoSProfile = qos_profile_sensor_data,
     ) -> Any:
-        messages: list[Any] = []
-        subscription = self.node.create_subscription(message_type, topic, lambda message: messages.append(message), qos_profile)
+        """The next message on ``topic`` within ``timeout_sec`` (a latched one at once).
+
+        As a subscription made for the read would give: a volatile topic's first message after the
+        call, a transient-local topic's last one. The subscription stays (_persistent_subscription).
+        """
+        entry = self._persistent_subscription(topic, message_type, qos_profile)
+        latched = getattr(qos_profile, "durability", None) == DurabilityPolicy.TRANSIENT_LOCAL
+        if latched and entry["latest"] is not None:
+            return entry["latest"]
+        count_at_start = entry["count"]
         deadline = time.monotonic() + timeout_sec
-        try:
-            while not messages and time.monotonic() < deadline and rclpy.ok():
-                rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline - time.monotonic())))
-        finally:
-            self.node.destroy_subscription(subscription)
-        if messages:
-            return messages[-1]
+        while entry["count"] == count_at_start and time.monotonic() < deadline and rclpy.ok():
+            rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline - time.monotonic())))
+        if entry["count"] != count_at_start:
+            return entry["latest"]
         if required:
             raise TimeoutError(f"timed out waiting for topic: {topic}")
         return None
