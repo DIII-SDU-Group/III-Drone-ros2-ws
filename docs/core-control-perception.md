@@ -264,7 +264,15 @@ capture waits for measured samples, the Runtime reports the live lines as
 `held (frozen)` or `held (predicted)` (and refuses a capture), the map shows
 no live lines, and the MCP perception tools count no detection.
 `CombinedDroneAwarenessHandler` keeps tracking the active target through them
-(that is what holding the lines is for). Publishers that do not set the field,
+(that is what holding the lines is for). Its on-cable check (a line within
+`/control/maneuver_controller/on_cable_max_euc_distance` of the gripper) counts
+a frozen line only with a confirmed gripper latch: a frozen line stays next to
+the gripper wherever the drone goes, so on its own it is no perch (2026-12-11,
+N65: a frozen mapper left behind by a finished mission made Core report "on
+cable" on the ground and refuse the takeoff). Measured and predicted lines
+count by their distance. With `use_gripper_status_condition` (true in every
+tracked set) a confirmed latch puts the vehicle on the cable by itself.
+Publishers that do not set the field,
 and recordings made before it existed, read `ESTIMATE_UNSPECIFIED` and are
 taken as they come.
 
@@ -280,7 +288,14 @@ The mapper (and with it the Hough transformer and the direction computer)
 runs only while a mission or the operator needs it:
 
 - a mission that declares the `perception` capability starts it itself
-  (`PLMapperCommand start`) and Mission Exit stops it;
+  (`PLMapperCommand start`), and every end of the mission (completion, a mode
+  failure, a deactivation, Mission Exit) stops a mapper the mission left
+  running, paused or frozen (Idle). The one exception is a mapper frozen while
+  the vehicle is perched with a confirmed latch (Core's awareness: on the cable
+  and latched): it is kept for the on-cable manoeuvres and stopped as soon as
+  the vehicle is no longer perched. The mission executor checks this every
+  0.5 s while no mission is active (`SettlePlMapperAtMissionEnd`); until
+  2026-12-11 only Mission Exit stopped it;
 - a mission without it stops a mapper left running when it starts
   (`MissionStartStopsPlMapper`; F6 `field-maneuvers` on 2026-12-08 flew 4 min
   with a mapper started from the GUI 9 min earlier, 94 % of its lines
