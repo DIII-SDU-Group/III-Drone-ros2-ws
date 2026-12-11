@@ -432,7 +432,13 @@ class DroneAgentTools:
                     if overview_result.success:
                         selected_operation = "cable_aware_fly_to_position"
                 except Exception as exc:
-                    overview = {"success": False, "message": f"overview check failed: {exc}", "line_count": None}
+                    # The check could not say whether conductors are known: never fall back to
+                    # a FlyToPosition that ignores them (only a missing overview flies plain).
+                    payload = dict(target.data or {})
+                    payload["overview"] = {"success": False, "message": f"overview check failed: {exc}"}
+                    return ToolResult(
+                        False, payload,
+                        f"overview check failed: {exc}; not flying without the cable-aware check")
 
         if invalid_overview_result is not None:
             payload = dict(target.data or {})

@@ -497,7 +497,6 @@ def test_inspection_mission_start_uses_cable_aware_flight_without_direct_fallbac
         "cable_aware_fly_to_position",
         "start_cable_aware_fly_to_mission_start_position",
         "wait_cable_aware_fly_to_mission_start_position",
-        None,
     )
 
 
@@ -721,7 +720,6 @@ def test_cable_aware_mission_start_uses_workflow_validation_without_direct_fallb
         wait_step_name="wait_mission",
         pose_step_name="pose_mission",
         ignore_altitude=True,
-        fallback_operation_name=None,
     )
 
     assert calls == [
@@ -769,3 +767,58 @@ def test_mission_behavior_trees_never_enable_ignore_altitude():
             enabled.append(path.name)
 
     assert enabled == []
+
+
+# W7 n48-tf 2026-12-11: a staging target on the 2.0 m clearance was refused by the cable-aware
+# precheck, and the workflow fell back to a plain FlyToPosition that climbed through the conductor
+# corridor. A refused or failed cable-aware flight now fails its step with the reason.
+class _RefusingTools:
+    def __init__(self):
+        self.started = []
+
+    def validate_stored_powerline_overview_against_sim_geometry(self, **_kwargs):
+        return ToolResult(True, {"lines": 4}, "stored overview matches")
+
+    def validate_cable_aware_target_clearance(self, **_kwargs):
+        return ToolResult(False, {"distance_m": 1.995},
+                          "cable-aware target violates stored powerline clearance: 1.995 m < 2.000 m")
+
+    def start_operation(self, name, **kwargs):
+        self.started.append(name)
+        return ToolResult(True, {"goal_id": "g"}, "started")
+
+
+@pytest.mark.parametrize("mission_mode", ["inspection_demo", "reach_cable"])
+def test_a_refused_cable_aware_target_fails_the_step_and_never_flies_plain(tmp_path, mission_mode):
+    workflow = _workflow(tmp_path)
+    workflow.args.mission_mode = mission_mode
+    tools = _RefusingTools()
+    target = {"frame_id": "world", "x": -0.1, "y": -1.0, "z": 11.2, "yaw": -1.0}
+    operation, start_step, wait_step = workflow._mission_start_fly_operation()
+
+    with pytest.raises(RuntimeError) as failure:
+        workflow._fly_to_target(
+            tools, target, operation_name=operation, start_step_name=start_step,
+            wait_step_name=wait_step, pose_step_name="pose", ignore_altitude=True)
+
+    assert "refused by the target clearance precheck" in str(failure.value)
+    assert "1.995 m < 2.000 m" in str(failure.value)
+    assert tools.started == []  # neither the cable-aware flight nor a plain FlyToPosition
+
+
+def test_the_failure_reason_carries_the_attempt_detail():
+    reason = MissionDeployWorkflow._cable_aware_failure_reason
+    assert "no fresh overview" in reason([{"validation_success": False,
+                                           "validation_message": "no fresh overview"}])["message"]
+    exhausted = reason([{"validation_success": True, "target_clearance_success": True,
+                         "wait_message": "goal finished with status=6"}])
+    assert exhausted["step_suffix"] == "cable_aware_retries_exhausted"
+    assert "status=6" in exhausted["message"]
+
+
+def test_the_workflow_has_no_plain_flight_fallback():
+    import inspect
+    from iii_drone_mcp import mission_deploy_workflow
+    source = inspect.getsource(mission_deploy_workflow)
+    assert "fallback_operation_name" not in source
+    assert not hasattr(MissionDeployWorkflow, "_run_fly_to_target_fallback")

@@ -52,7 +52,7 @@ class MissionDeployWorkflow:
         self.cancel_requested = False
         self._manual_input_mode_restore: dict[str, Any] | None = None
         self._mission_catalog_selected = False
-        self._last_cable_aware_fallback_reason: dict[str, str] | None = None
+        self._last_cable_aware_failure_reason: dict[str, str] | None = None
 
     def run(self) -> int:
         signal.signal(signal.SIGTERM, self._request_cancel)
@@ -159,7 +159,6 @@ class MissionDeployWorkflow:
                     else "wait_fly_to_staging_position"
                 ),
                 pose_step_name="wait_pose_at_staging_position",
-                fallback_operation_name="fly_to_position" if overview.success else None,
                 ignore_altitude=True,
             )
 
@@ -549,7 +548,7 @@ class MissionDeployWorkflow:
             return
         self._activate_custom_operation_for_mission_start(tools)
         start = self._adjust_target_altitude_for_ground_estimate(tools, start, label="mission_start")
-        operation_name, start_step_name, wait_step_name, fallback_operation_name = self._mission_start_fly_operation()
+        operation_name, start_step_name, wait_step_name = self._mission_start_fly_operation()
         self._fly_to_target(
             tools,
             start,
@@ -557,24 +556,16 @@ class MissionDeployWorkflow:
             start_step_name=start_step_name,
             wait_step_name=wait_step_name,
             pose_step_name="wait_pose_at_mission_start_position",
-            fallback_operation_name=fallback_operation_name,
             ignore_altitude=True,
         )
 
-    def _mission_start_fly_operation(self) -> tuple[str, str, str, str | None]:
-        mission_mode = self._normalize_mission_mode_key(str(getattr(self.args, "mission_mode", "") or ""))
-        if mission_mode == "inspection_demo":
-            return (
-                "cable_aware_fly_to_position",
-                "start_cable_aware_fly_to_mission_start_position",
-                "wait_cable_aware_fly_to_mission_start_position",
-                None,
-            )
+    def _mission_start_fly_operation(self) -> tuple[str, str, str]:
+        # Cable-aware for every mission: a refused or failed cable-aware flight fails the
+        # step; it never falls back to a FlyToPosition that ignores the conductors.
         return (
             "cable_aware_fly_to_position",
             "start_cable_aware_fly_to_mission_start_position",
             "wait_cable_aware_fly_to_mission_start_position",
-            "fly_to_position",
         )
 
     def _activate_custom_operation_for_mission_start(self, tools: DroneAgentTools) -> None:
@@ -1020,7 +1011,6 @@ class MissionDeployWorkflow:
             start_step_name="start_cable_aware_fly_to_demo_over_corridor",
             wait_step_name="wait_cable_aware_fly_to_demo_over_corridor",
             pose_step_name="wait_pose_at_demo_over_corridor",
-            fallback_operation_name="fly_to_position",
             ignore_altitude=True,
         )
         self._fly_to_target(
@@ -1351,9 +1341,12 @@ class MissionDeployWorkflow:
         wait_step_name: str,
         pose_step_name: str,
         ignore_altitude: bool,
-        fallback_operation_name: str | None = None,
         verify_pose: bool = True,
     ) -> None:
+        # A cable-aware flight that its precheck refuses, or that fails, fails this step with
+        # its reason. It never falls back to a plain FlyToPosition: that ignores the
+        # conductors and climbed through the corridor (W7 n48-tf 2026-12-11: a staging target
+        # on the 2.0 m clearance was refused; the fallback ended 2.27 m off target).
         if operation_name == "cable_aware_fly_to_position":
             if self._try_cable_aware_fly_to_target_with_retries(
                 tools,
@@ -1364,24 +1357,10 @@ class MissionDeployWorkflow:
             ):
                 self._verify_or_skip_pose(tools, target, pose_step_name, verify_pose)
                 return
-            if fallback_operation_name is None:
-                failure = self._last_cable_aware_fallback_reason or {
-                    "reason": "cable-aware fly-to-position failed before goal acceptance/completion"
-                }
-                raise RuntimeError(f"{start_step_name} failed: {failure['reason']}")
-            self._run_fly_to_target_fallback(
-                tools,
-                target,
-                failed_operation_name=operation_name,
-                fallback_operation_name=fallback_operation_name,
-                wait_step_name=wait_step_name,
-                pose_step_name=pose_step_name,
-                verify_pose=verify_pose,
-                ignore_altitude=ignore_altitude,
-                failed_result=self._last_cable_aware_fallback_reason
-                or {"reason": "cable-aware fly-to-position failed before goal acceptance/completion"},
-            )
-            return
+            failure = self._last_cable_aware_failure_reason or {
+                "reason": "cable-aware fly-to-position failed before goal acceptance/completion"
+            }
+            raise RuntimeError(f"{start_step_name} failed: {failure['reason']}")
 
         fly = self._step(
             start_step_name,
@@ -1401,87 +1380,11 @@ class MissionDeployWorkflow:
         goal_id = (fly.data or {}).get("goal_id")
         if not goal_id:
             raise RuntimeError(f"{operation_name} did not return a goal_id")
-        wait_result = self._step(
+        self._step(
             wait_step_name,
             lambda: self._wait_fly_goal_resilient(tools, goal_id, target),
-            required=fallback_operation_name is None,
         )
-        if not wait_result.success:
-            if fallback_operation_name is None:
-                raise RuntimeError(f"{wait_step_name} failed: {wait_result.message}")
-            self._run_fly_to_target_fallback(
-                tools,
-                target,
-                failed_operation_name=operation_name,
-                fallback_operation_name=fallback_operation_name,
-                wait_step_name=wait_step_name,
-                pose_step_name=pose_step_name,
-                verify_pose=verify_pose,
-                ignore_altitude=ignore_altitude,
-                failed_result=wait_result.data,
-            )
-            return
         self._verify_or_skip_pose(tools, target, pose_step_name, verify_pose)
-
-    def _run_fly_to_target_fallback(
-        self,
-        tools: DroneAgentTools,
-        target: dict[str, Any],
-        *,
-        failed_operation_name: str,
-        fallback_operation_name: str,
-        wait_step_name: str,
-        pose_step_name: str,
-        verify_pose: bool,
-        ignore_altitude: bool,
-        failed_result: Any,
-    ) -> None:
-        self._step(
-            f"wait_idle_before_{fallback_operation_name}_fallback",
-            lambda: self._wait_maneuver_idle(
-                tools,
-                timeout_sec=self.args.fly_fallback_idle_timeout_sec,
-                stable_sec=self.args.fly_fallback_idle_stable_sec,
-            ),
-        )
-        self._append_step(
-            f"{wait_step_name}_fallback",
-            "succeeded",
-            {
-                "reason": (
-                    f"{failed_operation_name} failed during scenario setup; falling back to "
-                    f"{fallback_operation_name} so intentionally close or stale-overview "
-                    "simulation fixtures can still be reached"
-                ),
-                "failed_operation": failed_operation_name,
-                "fallback_operation": fallback_operation_name,
-                "failed_result": failed_result,
-            },
-        )
-        fallback_status = self._step(
-            f"px4_status_before_{fallback_operation_name}_fallback",
-            lambda: self._px4_status_resilient(tools),
-        )
-        fallback_telemetry = fallback_status.data if isinstance(fallback_status.data, dict) else {}
-        self._takeoff_if_needed(tools, fallback_telemetry)
-        self._step(
-            f"reactivate_custom_operation_before_{fallback_operation_name}_fallback",
-            lambda: tools.activate_custom_operation(
-                timeout_sec=self.args.custom_mode_timeout_sec,
-                postcondition_timeout_sec=self.args.custom_mode_timeout_sec,
-            ),
-        )
-        self._fly_to_target(
-            tools,
-            target,
-            operation_name=fallback_operation_name,
-            start_step_name=f"start_{fallback_operation_name}_fallback",
-            wait_step_name=f"wait_{fallback_operation_name}_fallback",
-            pose_step_name=pose_step_name,
-            fallback_operation_name=None,
-            verify_pose=verify_pose,
-            ignore_altitude=ignore_altitude,
-        )
 
     def _verify_or_skip_pose(
         self,
@@ -1644,7 +1547,7 @@ class MissionDeployWorkflow:
                 cleanup = self._cancel_failed_fly_attempt(tools, None, attempt_index)
                 attempt_record["cleanup"] = cleanup.data
 
-            if attempt_index < max_attempts and not self._cable_aware_failure_should_fallback_immediately(attempt_record):
+            if attempt_index < max_attempts and not self._cable_aware_failure_should_stop_retrying(attempt_record):
                 self._wait_maneuver_idle(
                     tools,
                     timeout_sec=self.args.fly_fallback_idle_timeout_sec,
@@ -1658,14 +1561,14 @@ class MissionDeployWorkflow:
             else:
                 break
 
-        fallback_reason = self._cable_aware_fallback_reason(attempts)
-        self._last_cable_aware_fallback_reason = {"reason": fallback_reason["message"]}
+        failure_reason = self._cable_aware_failure_reason(attempts)
+        self._last_cable_aware_failure_reason = {"reason": failure_reason["message"]}
         self._append_step(
-            f"{wait_step_name}_{fallback_reason['step_suffix']}",
-            "unavailable",
+            f"{wait_step_name}_{failure_reason['step_suffix']}",
+            "failed",
             {
                 "success": False,
-                "message": fallback_reason["message"],
+                "message": failure_reason["message"],
                 "attempt_count": len(attempts),
                 "internal_attempts": attempts,
             },
@@ -1673,25 +1576,29 @@ class MissionDeployWorkflow:
         return False
 
     @staticmethod
-    def _cable_aware_fallback_reason(attempts: list[dict[str, Any]]) -> dict[str, str]:
+    def _cable_aware_failure_reason(attempts: list[dict[str, Any]]) -> dict[str, str]:
+        """Why the cable-aware flight did not fly or did not arrive: the step fails with it."""
         last = attempts[-1] if attempts else {}
         if last.get("target_clearance_success") is False:
             return {
-                "step_suffix": "cable_aware_target_clearance_fallback",
-                "message": "cable-aware fly-to-position skipped by target clearance precheck; fallback required",
+                "step_suffix": "cable_aware_target_clearance_refused",
+                "message": "cable-aware fly-to-position refused by the target clearance precheck: "
+                           f"{last.get('target_clearance_message') or 'no reason given'}",
             }
         if last.get("validation_success") is False:
             return {
-                "step_suffix": "cable_aware_overview_validation_fallback",
-                "message": "cable-aware fly-to-position skipped by overview validation; fallback required",
+                "step_suffix": "cable_aware_overview_validation_refused",
+                "message": "cable-aware fly-to-position refused by the stored overview validation: "
+                           f"{last.get('validation_message') or 'no reason given'}",
             }
+        detail = last.get("wait_message") or last.get("start_message") or "no reason given"
         return {
             "step_suffix": "cable_aware_retries_exhausted",
-            "message": "cable-aware fly-to-position retries exhausted; fallback required",
+            "message": f"cable-aware fly-to-position retries exhausted: {detail}",
         }
 
     @staticmethod
-    def _cable_aware_failure_should_fallback_immediately(attempt_record: dict[str, Any]) -> bool:
+    def _cable_aware_failure_should_stop_retrying(attempt_record: dict[str, Any]) -> bool:
         text = json.dumps(attempt_record, default=str).lower()
         planner_failure_markers = (
             "a* failed",
