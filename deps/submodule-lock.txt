@@ -39,7 +39,7 @@ PX4-Autopilot/src/modules/uxrce_dds_client/Micro-XRCE-DDS-Client 711aef423edd182
 PX4-Autopilot/src/modules/zenoh/zenoh-pico f093aa7955bb24dfa3e626de084583711e3bac5c
 src/BehaviorTree.CPP 3ff6a32ba0497a08519c77a1436e3b81eff1bcd6
 src/BehaviorTree.ROS2 c72596242684ed6f03796665908d337269afb4b3
-src/III-Drone-Configuration 37768b3cf7e53953d8ca6ead058e4f3d0328759f
+src/III-Drone-Configuration 420b74e23c220869722694edab3c7268a29e9b41
 src/III-Drone-Contracts 8d54c56c5eea0dd9974ad7cba5b2eb849bd6035f
 src/III-Drone-Core d8e7049ec9936416bf002d6264fa0afcf2bf4f60
 src/III-Drone-GC 507e12735a7fdd75c8f9d78911614792b0abb239
@@ -52,7 +52,7 @@ src/III-Drone-Supervision 706138c931e5c8eb8700b00064fe7fa05b339a7e
 src/Micro-XRCE-DDS-Agent 73622810d984349b80bbac0ef55fc0b694d62222
 src/dynamic_message_introspection 5ad2f03ec713818dafe0926c81225d6351d65268
 src/iwr6843aop-ROS2-pkg 0a9ed21fa8c7d533e6771b45616591f570c00397
-src/magnetic-charger-gripper-ros2 7c41f4385003b1df6277636dcecc1db8c92fe214
+src/magnetic-charger-gripper-ros2 ff8d825271a443b9c74215126fc70df4ec32c707
 src/micro-ROS-Agent 52abdf5a9897637b2539cb1c239e1ec4fa92e01c
 src/micro_ros_msgs e65ab21bd0733ebff2af6317d573cc584efa5893
 src/px4-ros2-interface-lib 809e422bfd088a6f5a30105eb36eb2e4cf52c02a
