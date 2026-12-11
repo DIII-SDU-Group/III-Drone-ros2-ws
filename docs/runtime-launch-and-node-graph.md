@@ -137,6 +137,23 @@ simulation, PX4 SITL with it, runs slower than real time, so:
   link) stay on the steady clock: the charger/gripper driver's link timers,
   and the simulated board's frame cadence, which stands for hardware.
 
+Gazebo publishes `/clock` at every 4 ms physics step (250 Hz, bridged by
+`sim_assets`' `clock_gz_bridge`). C++ nodes take every sample: the reference
+stream stamps and judges in ROS time at up to 100 Hz, so its resolution stays
+4 ms. A Python node handles each sample in Python, and that cost the
+charger/gripper driver about 96 % of a core in SIM. Python nodes on simulation
+time therefore read the coarse clock `/simulation/clock_coarse` instead
+(`sim_assets`' `clock_throttle`: `/clock` passed on at most 25 times per
+simulated second, a 40 ms step). Supervision remaps `/clock` for every
+Python node entity in `sim`; `tf_sim` remaps its ground-truth broadcaster.
+Their vehicle-time ages are 0.2 s and longer. PX4 SITL is unaffected: its
+lockstep uses Gazebo's own clock.
+
+In HIL the onboard nodes on the Pi run on wall time, so the Pi needs no
+`/clock`. Its all-topics flight recorder was the only subscriber, and it
+received 250 samples a second over the link; the `hil` recording manifest
+now leaves `/clock` out (`/simulation/clock_coarse` is still recorded).
+
 Behavior trees use `VehicleDelay` and `VehicleSleep` (vehicle time) instead of
 BT.CPP's `Delay` and `Sleep` (wall time); a lint keeps it so. The MCP's waits on
 the vehicle's progress read `/clock` in `sim` and `hil`
