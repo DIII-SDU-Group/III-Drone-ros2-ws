@@ -370,13 +370,11 @@ every profile, read at every plan). The planner checks its deadline during the
 A* search and before generating and validating the trajectory; past it the
 plan fails, and the goal fails with the reason on
 `/control/maneuver_controller/goal_rejections` (the Custom Operation's failed
-result shows it):
-
-```text
-initial cable-aware trajectory generation failed after 5.02 s: CableAwareTrajectoryPlanner:
-planning exceeded its 5.0 s time limit (/control/trajectory_generator/cable_aware_planning_time_limit_s)
-after 5.00 s, during the A* search [failed: no path, 41216 of at most 50000 A* expansions, ...]
-```
+result shows it): `initial cable-aware trajectory generation failed after
+<t> s: CableAwareTrajectoryPlanner: planning exceeded its <limit> s time limit
+(/control/trajectory_generator/cable_aware_planning_time_limit_s) after <t> s,
+during <the A* search | the deterministic detours | trajectory generation |
+trajectory validation> [failed: <the plan summary so far>]`.
 
 If no answer arrives 2 s after the limit (a lost request or response), the
 maneuver fails with `the initial cable-aware trajectory did not arrive within
@@ -420,6 +418,17 @@ conductors' direction once per plan, and validates each candidate trajectory
 once. The clearance checks are unchanged: every plan still passes the exact
 validation above. A plan is single-threaded: one core for its duration, so the
 Pi's peak is one of four cores for about 0.04 s for the recorded worst case.
+
+SIM (int2, 2026-12-12, N84): N79's series again (flights 2026-12-12_16-49-14Z
+and _16-55-52Z: from the take-off point, across, beside the lowest conductor,
+over the top, the entry fixtures, soak-2 activation 5's start, random
+targets), the pylon survey's legs with the way down cable-aware to the
+corridor side, twice (_17-17-00Z), and one inspection-production cycle
+(_17-31-54Z): 21 cable-aware goals, each planned once, ready 0.045 to 0.051 s
+after the request (the maneuver's 50 ms update; the plans themselves took at
+most 0.023 s), no continuity fault, every goal succeeded. The trajectory
+generator used 4 to 7 % of a core on average, at most 21 % (N79's series:
+14 to 16 %, at most 106 %).
 
 The trajectory generator serves its requests in a reentrant callback group:
 a cable-aware plan never holds up another maneuver's interpolation request
