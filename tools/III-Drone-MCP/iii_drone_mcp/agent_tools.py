@@ -2164,10 +2164,10 @@ class DroneAgentTools:
             f"cable-aware target clearance ok: nearest line distance {nearest_distance:.2f} m",
         )
 
-    # Samples of the straight path, and how much nearer to a conductor than its nearer end
-    # the path may come (the estimate's noise).
-    DIRECT_PATH_SAMPLE_M = 0.1
-    DIRECT_PATH_DEPTH_TOLERANCE_M = 0.05
+    # Core's straight-path conductor guard (straight_path_min_cable_distance_m), mirrored here.
+    STRAIGHT_PATH_GUARD_PARAMETER = "/control/maneuver_controller/straight_path_min_cable_distance_m"
+    # Core's kGuardToleranceM: a leg whose closest approach is its nearer end passes.
+    STRAIGHT_PATH_GUARD_TOLERANCE_M = 1.0e-3
 
     def validate_direct_path_clearance(
         self,
@@ -2176,12 +2176,17 @@ class DroneAgentTools:
         target: dict[str, float],
         timeout_sec: float = 2.0,
     ) -> ToolResult:
-        """Whether a straight FlyToPosition from start to target never comes nearer to a stored
-        conductor than the nearer of its two ends (the target may lie inside the cable-aware
-        clearance on purpose, e.g. a sensing position under the conductors).
+        """Whether Core's straight-path conductor guard admits a straight FlyToPosition from start to
+        target: the leg may not pass a stored conductor closer than the guard distance
+        (straight_path_min_cable_distance_m, read at use), or than the nearer of its two ends when an
+        end is already nearer (a sensing target inside the cable-aware clearance on purpose).
 
-        A straight climb past the conductors fails: in its middle it comes far nearer to them
-        than either end (W7 n48-tf 2026-12-11: from 0.5 m under the span to 2.0 m above it).
+        The same rule as Core's FindStraightPathCableViolation (src/control/straight_path_cable_guard.cpp):
+        conductors are infinite lines along the overview's horizontal powerline direction; 0 disables
+        the guard. Core checks the leg again at goal admission and stays the authority; this check
+        refuses before a goal is sent when the stored overview is missing, which Core would skip.
+        Until 2026-12-12 this check refused any leg that came nearer to a conductor than its ends,
+        however far away (N76: a leg 3.17 m from every conductor, ends 4.43/4.69 m).
         """
         overview_result = self.get_powerline_overview(
             min_lines=1,
@@ -2190,36 +2195,120 @@ class DroneAgentTools:
         )
         if not overview_result.success:
             return overview_result
+        guard_m, configured = self._configured_double_parameter(
+            self.STRAIGHT_PATH_GUARD_PARAMETER, fallback=1.0, timeout_sec=timeout_sec)
         stored_powerline = (overview_result.data or {}).get("stored_powerline", {})
         lines = list(stored_powerline.get("lines", []))
-        direction = self._powerline_direction_from_overview(stored_powerline)
+        direction = self._horizontal_powerline_direction(stored_powerline)
         start = {k: float(start[k]) for k in ("x", "y", "z")}
         target = {k: float(target[k]) for k in ("x", "y", "z")}
-        length = math.sqrt(sum((target[k] - start[k]) ** 2 for k in ("x", "y", "z")))
-        samples = max(2, int(math.ceil(length / self.DIRECT_PATH_SAMPLE_M)))
-        worst: dict[str, Any] | None = None
-        for line in lines:
-            point = point_from_any(line.get("pose", {}).get("position", {"x": 0.0, "y": 0.0, "z": 0.0}))
-            ends = [self._point_to_infinite_line_distance(p, point, direction)["distance_m"] for p in (start, target)]
-            allowed = min(ends) - self.DIRECT_PATH_DEPTH_TOLERANCE_M
-            for i in range(samples + 1):
-                alpha = i / samples
-                sample = {k: start[k] + alpha * (target[k] - start[k]) for k in ("x", "y", "z")}
-                distance = self._point_to_infinite_line_distance(sample, point, direction)["distance_m"]
-                if worst is None or distance - allowed < worst["margin_m"]:
-                    worst = {"line_id": line.get("id"), "distance_m": distance, "allowed_m": allowed,
-                             "margin_m": distance - allowed, "at": sample, "end_distances_m": ends}
-        payload = {"start": start, "target": target, "line_count": len(lines), "worst": worst}
-        if worst is not None and worst["margin_m"] < 0.0:
+        violation = self.straight_path_cable_violation(start, target, lines, direction, guard_m)
+        payload = {
+            "start": start,
+            "target": target,
+            "line_count": len(lines),
+            "guard_m": guard_m,
+            "guard_source": "configuration" if configured else "default",
+            "powerline_direction": direction,
+            "closest": violation,
+        }
+        if not (guard_m > 0.0):
+            return ToolResult(True, payload, "the straight-path conductor guard is disabled (0 m)")
+        if violation is not None and violation["margin_m"] < -self.STRAIGHT_PATH_GUARD_TOLERANCE_M:
             return ToolResult(
                 False,
                 payload,
                 (
-                    f"a straight flight would pass {worst['distance_m']:.2f} m from line {worst['line_id']}, "
-                    f"nearer than its ends ({min(worst['end_distances_m']):.2f} m)"
+                    f"a straight flight would pass {violation['path_distance_m']:.2f} m from line "
+                    f"{violation['line_id']} ({100.0 * violation['along_fraction']:.0f}% along it), closer "
+                    f"than {violation['allowed_m']:.2f} m (the {guard_m:.2f} m straight-path guard, or the "
+                    f"nearer end: start {violation['start_distance_m']:.2f} m, target "
+                    f"{violation['end_distance_m']:.2f} m)"
                 ),
             )
-        return ToolResult(True, payload, "the straight path never comes nearer to a conductor than its ends")
+        closest = "" if violation is None else (
+            f": closest {violation['path_distance_m']:.2f} m from line {violation['line_id']}")
+        return ToolResult(True, payload, f"the straight path passes the {guard_m:.2f} m straight-path guard{closest}")
+
+    @staticmethod
+    def straight_path_cable_violation(
+        start: dict[str, float],
+        end: dict[str, float],
+        lines: list[dict[str, Any]],
+        direction: dict[str, float],
+        guard_m: float,
+    ) -> dict[str, Any] | None:
+        """The conductor the straight leg comes closest to, measured against what it may come to:
+        min(guard, start distance, end distance) (Core's FindStraightPathCableViolation). The entry
+        with the smallest margin, or None without conductors."""
+        unit = (float(direction["x"]), float(direction["y"]), float(direction["z"]))
+
+        def perpendicular(v: tuple[float, float, float]) -> tuple[float, float, float]:
+            along = v[0] * unit[0] + v[1] * unit[1] + v[2] * unit[2]
+            return (v[0] - along * unit[0], v[1] - along * unit[1], v[2] - along * unit[2])
+
+        def dot(u: tuple[float, ...], v: tuple[float, ...]) -> float:
+            return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+
+        worst: dict[str, Any] | None = None
+        for line in lines:
+            point = point_from_any(line.get("pose", {}).get("position", {"x": 0.0, "y": 0.0, "z": 0.0}))
+            a = perpendicular(tuple(end[k] - start[k] for k in ("x", "y", "z")))
+            b = perpendicular(tuple(start[k] - float(point[k]) for k in ("x", "y", "z")))
+            aa = dot(a, a)
+            u = min(1.0, max(0.0, -dot(a, b) / aa)) if aa > 1.0e-12 else 0.0
+            closest = tuple(b[i] + u * a[i] for i in range(3))
+            path_distance = math.sqrt(dot(closest, closest))
+            start_distance = math.sqrt(dot(b, b))
+            end_vector = tuple(b[i] + a[i] for i in range(3))
+            end_distance = math.sqrt(dot(end_vector, end_vector))
+            allowed = min(float(guard_m), start_distance, end_distance)
+            candidate = {
+                "line_id": line.get("id"),
+                "path_distance_m": path_distance,
+                "start_distance_m": start_distance,
+                "end_distance_m": end_distance,
+                "allowed_m": allowed,
+                "margin_m": path_distance - allowed,
+                "along_fraction": u,
+            }
+            if worst is None or candidate["margin_m"] < worst["margin_m"]:
+                worst = candidate
+        return worst
+
+    @classmethod
+    def _horizontal_powerline_direction(cls, stored_powerline: dict[str, Any]) -> dict[str, float]:
+        """Core's conductor model (ConductorLinesFromPowerline): the projection plane's normal,
+        levelled; along x when it has no horizontal part."""
+        direction = dict(cls._powerline_direction_from_overview(stored_powerline))
+        direction["z"] = 0.0
+        length = math.hypot(direction["x"], direction["y"])
+        if length <= 1.0e-6:
+            return {"x": 1.0, "y": 0.0, "z": 0.0}
+        return {"x": direction["x"] / length, "y": direction["y"] / length, "z": 0.0}
+
+    def configured_parameters(
+        self, fallbacks: dict[str, float], *, timeout_sec: float = 2.0
+    ) -> tuple[dict[str, float], dict[str, str]]:
+        """Several managed parameter values in force, read at use from one configuration snapshot
+        (the server's get_yaml); a value the snapshot lacks takes its fallback. Returns the values
+        and, per parameter, "configuration" or "default"."""
+        parsed: Any = {}
+        try:
+            config = self.configuration("get_yaml", timeout_sec=timeout_sec)
+            parsed = yaml.safe_load((config.data or {}).get("yaml", "")) or {}
+        except Exception as exc:
+            self.node.get_logger().warn(f"failed to read the configuration for {sorted(fallbacks)}: {exc}")
+        values: dict[str, float] = {}
+        sources: dict[str, str] = {}
+        for name, fallback in fallbacks.items():
+            value = self._find_nested_parameter_value(parsed, name) if parsed else None
+            try:
+                values[name] = float(value) if value is not None else float(fallback)
+                sources[name] = "configuration" if value is not None else "default"
+            except (TypeError, ValueError):
+                values[name], sources[name] = float(fallback), "default"
+        return values, sources
 
     @staticmethod
     def _segment_projection_for_validation(point: dict[str, float], start: dict[str, float], end: dict[str, float]) -> dict[str, Any]:
@@ -2603,6 +2692,9 @@ class DroneAgentTools:
             "fly_send_timeout_sec",
             "fly_wait_timeout_sec",
             "fly_feedback_stale_timeout_sec",
+            "fly_leg_budget_factor",
+            "fly_leg_budget_allowance_sec",
+            "cable_aware_path_length_factor",
             "position_timeout_sec",
             "position_tolerance_m",
             "position_settle_sec",
