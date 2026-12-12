@@ -52,7 +52,10 @@
 - Computes reference trajectories by jerk-bounded interpolation
   (`/control/trajectory_interpolator/*`), with the bounded positional mode for
   object tracking, a fixed-target quintic for cable takeoff and the A* + LLS
-  planner for cable-aware flights (`/control/trajectory_generator/cable_aware_*`).
+  planner for cable-aware flights (`/control/trajectory_generator/cable_aware_*`;
+  its start-up, time limit and altitude floor in
+  [maneuver-action-lifecycle-contract.md](maneuver-action-lifecycle-contract.md),
+  Cable-Aware Planning Start-Up).
 - Supports different trajectory modes for maneuver contexts. The legacy MATLAB
   MPC and its `MPC_*`/`*_use_mpc` parameters were removed in December 2026.
 
