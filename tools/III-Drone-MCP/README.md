@@ -143,6 +143,43 @@ staging pose. A straight line from over the corridor passes the top conductor
 (`straight_path_min_cable_distance_m`) refuses it; the staging pose is inside
 the cable clearance, so a cable-aware flight cannot end there either.
 
+A target that the cable-aware clearance precheck refuses because it lies inside
+the clearance on purpose (the staging pose under the conductors) is flown
+straight only when Core's straight-path conductor guard admits the leg: it may
+not pass a stored conductor closer than `straight_path_min_cable_distance_m`
+(1.0 m), or than its nearer end when an end is already nearer.
+`validate_direct_path_clearance` applies that rule, with the guard distance read
+at use, before the goal is sent (and refuses without a stored overview, which
+Core would skip); Core checks the leg again at goal admission. Until 2026-12-12
+the workflow refused any leg that came nearer to a conductor than its ends,
+however far away (a leg 3.2 m from every conductor). A refused or failed leg
+fails its step with the Custom Operation's error, for example Core's rejection
+reason, never with a bare `failed`.
+
+Every fly leg's wait ends on one of two separate limits:
+
+- feedback staleness: no goal feedback for `--fly-feedback-stale-timeout-sec`
+  (10 s), counted since the last feedback or, before the first, since the goal
+  was accepted. Core publishes feedback about every 0.1 s while a maneuver runs,
+  so a stale stream means the maneuver controller or the Custom Operation
+  stopped. The failure names both entities' states (`iii system status`) and
+  the vehicle's distance to the target, for example
+  `goal feedback stale: no feedback for 10.1 s (limit 10.0 s; 1210 received before); maneuver_controller inactive, custom_operation inactive; vehicle 1.30 m from the target`;
+- the leg budget, in vehicle time (simulation time in SIM and HIL):
+  `--fly-leg-budget-factor` (3) times the duration Core plans for the leg, plus
+  `--fly-leg-budget-allowance-sec` (60 s). The planned duration follows Core's
+  interpolator from the straight distance and the configured
+  `/control/trajectory_interpolator/interpolation_*` limits, read at the start
+  of each leg; a cable-aware leg's distance is scaled by
+  `--cable-aware-path-length-factor` (2) for its A* detour. The 34.8 m pylon_2
+  leg plans 145 s in SIM (0.45 m/s) and gets 495 s; on `real` (2.1 m/s) it plans
+  31 s and gets 153 s. A fixed `--fly-wait-timeout-sec` replaces the derived
+  budget; `--fly-leg-budget-factor 0` disables it.
+
+Every limit fails only a leg that has stopped (no feedback) or has run for three
+times its planned duration plus a minute, so a long, healthy leg on a slow host
+never reaches them.
+
 The same sequence is exposed through MCP as nonblocking tools:
 
 - `workflow.start_mission_deploy`

@@ -846,10 +846,22 @@ class DroneMcpServer:
                         "px4_timeout_sec": {"type": "number"},
                         "custom_mode_timeout_sec": {"type": "number"},
                         "fly_send_timeout_sec": {"type": "number"},
-                        "fly_wait_timeout_sec": {"type": "number"},
+                        "fly_wait_timeout_sec": {
+                            "type": "number",
+                            "description": "A fixed budget (vehicle time) for every fly leg. Default 0: each leg's budget is derived from its distance and the configured speed limits (fly_leg_budget_factor x the duration Core plans + fly_leg_budget_allowance_sec).",
+                        },
                         "fly_feedback_stale_timeout_sec": {
                             "type": "number",
-                            "description": "For blocking deployment workflow waits only: treat a fly action as stale if it stops publishing feedback for this many seconds, then recover only if maneuver execution is idle and the target pose is reached.",
+                            "description": "Fail a fly leg whose goal gives no feedback for this many seconds (default 10), counted since the last feedback or, before the first, since acceptance; a leg that is idle at its target still succeeds. The failure names the maneuver controller's and the Custom Operation's state and the distance left.",
+                        },
+                        "fly_leg_budget_factor": {
+                            "type": "number",
+                            "description": "A fly leg's budget: this factor (default 3) times the duration Core plans for the leg, plus fly_leg_budget_allowance_sec; 0 disables the derived budget.",
+                        },
+                        "fly_leg_budget_allowance_sec": {"type": "number"},
+                        "cable_aware_path_length_factor": {
+                            "type": "number",
+                            "description": "How much longer than the straight line a cable-aware leg's path may be, for its budget (default 2).",
                         },
                         "position_timeout_sec": {"type": "number"},
                         "position_tolerance_m": {"type": "number"},

@@ -887,3 +887,168 @@ def test_an_in_corridor_target_flies_straight_only_on_a_validated_path(tmp_path)
     assert "refused by the target clearance precheck" in str(failure.value)
     assert "nearer than its ends" in str(failure.value)
     assert tools.started == []
+
+
+# --- Fly leg waits: feedback staleness and the leg budget (N81, 2026-12-12) -------------------
+
+class _Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def time(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class _Deadline:
+    def __init__(self, clock, seconds):
+        self.clock, self.end = clock, clock.now + seconds if seconds > 0.0 else None
+
+    def expired(self):
+        return self.end is not None and self.clock.now >= self.end
+
+
+class _LegTools:
+    """A fly goal whose feedback and result follow a script over a fake clock."""
+
+    def __init__(self, clock, *, feedback_until=None, finish_at=None, result=None, accepted_at=None,
+                 start=(-2.57, -11.75, 11.25), entity_state="active"):
+        self.clock = clock
+        self.started_at = clock.now
+        self.feedback_until = feedback_until  # seconds after start; None: never feedback
+        self.finish_at = finish_at
+        self.result = result or {"state": "succeeded", "result": {"success": True, "error": ""}}
+        self.accepted_at = clock.now if accepted_at is None else accepted_at
+        self.start = {"x": start[0], "y": start[1], "z": start[2], "yaw": 0.0}
+        self.entity_state = entity_state
+        self.feedback_count = 0
+        self.last_feedback_at = None
+
+    def operation_goal_status(self, goal_id):
+        elapsed = self.clock.now - self.started_at
+        if self.feedback_until is not None and elapsed <= self.feedback_until:
+            self.feedback_count += 1
+            self.last_feedback_at = self.clock.now
+        if self.finish_at is not None and elapsed >= self.finish_at:
+            data = {"goal_id": goal_id, "feedback_count": self.feedback_count, **self.result}
+            return ToolResult(True, data, data["state"])
+        data = {"goal_id": goal_id, "state": "active", "accepted_at": self.accepted_at,
+                "feedback_count": self.feedback_count, "last_feedback_at": self.last_feedback_at}
+        return ToolResult(True, data, "active")
+
+    def _vehicle_deadline(self, seconds):
+        return _Deadline(self.clock, seconds)
+
+    def _lookup_world_drone_pose(self, **_kwargs):
+        return dict(self.start)
+
+    def configured_parameters(self, fallbacks, **_kwargs):
+        return dict(fallbacks), {name: "configuration" for name in fallbacks}
+
+    def _wait_operation_idle(self, **_kwargs):
+        return False
+
+    def system(self, command, **_kwargs):
+        text = f"maneuver_controller: {self.entity_state}\ncustom_operation: {self.entity_state}"
+        return ToolResult(True, {"stdout": text}, "status")
+
+
+PYLON_2 = {"frame_id": "world", "x": 5.91, "y": 22.07, "z": 11.12, "yaw": -1.73}
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    from iii_drone_mcp import mission_deploy_workflow
+    fake = _Clock()
+    monkeypatch.setattr(mission_deploy_workflow.time, "time", fake.time)
+    monkeypatch.setattr(mission_deploy_workflow.time, "sleep", fake.sleep)
+    return fake
+
+
+def test_the_leg_budget_follows_cores_planned_duration():
+    limits = dict(MissionDeployWorkflow.LEG_TIMING_FALLBACKS)
+    start = {"x": -2.57, "y": -11.75, "z": 11.25}
+    budget = MissionDeployWorkflow.fly_leg_budget(
+        start, PYLON_2, limits, operation_name="fly_to_position", factor=3.0, allowance_sec=60.0,
+        cable_aware_path_length_factor=2.0)
+    # SIM 2026-12-12 int1: the 34.8 m pylon_2 leg; Core planned 142.7 s and the wait took 148 s.
+    assert 140.0 < budget["planned_sec"] < 150.0
+    assert budget["budget_sec"] == pytest.approx(3.0 * budget["planned_sec"] + 60.0)
+    assert budget["budget_sec"] > 2.5 * 148.0
+    cable_aware = MissionDeployWorkflow.fly_leg_budget(
+        start, PYLON_2, limits, operation_name="cable_aware_fly_to_position", factor=3.0,
+        allowance_sec=60.0, cable_aware_path_length_factor=2.0)
+    assert cable_aware["planned_sec"] == pytest.approx(2.0 * budget["planned_sec"])
+
+
+def test_a_climb_is_timed_by_the_climb_speed():
+    limits = dict(MissionDeployWorkflow.LEG_TIMING_FALLBACKS)
+    limits[MissionDeployWorkflow.INTERPOLATION + "max_up_velocity_m_s"] = 0.2
+    budget = MissionDeployWorkflow.fly_leg_budget(
+        {"x": 0.0, "y": 0.0, "z": 1.0}, {"x": 0.0, "y": 0.0, "z": 5.0}, limits,
+        operation_name="fly_to_position", factor=3.0, allowance_sec=60.0, cable_aware_path_length_factor=2.0)
+    assert budget["directional_speed_m_s"] == pytest.approx(0.2)
+    assert budget["planned_sec"] == pytest.approx(1.875 * 4.0 / 0.2)
+
+
+def test_a_long_healthy_leg_with_steady_feedback_succeeds(tmp_path, clock):
+    workflow = _workflow(tmp_path)
+    tools = _LegTools(clock, feedback_until=150.0, finish_at=150.0)
+    result = workflow._wait_fly_goal_resilient(tools, "g", PYLON_2, operation_name="fly_to_position")
+    assert result.success, result.message
+    assert result.data["leg_budget"]["source"] == "derived"
+
+
+def test_feedback_that_stops_mid_leg_fails_with_the_runtime_state(tmp_path, clock):
+    # N76 int1 2026-12-12: the system was shut down 121 s into the pylon_2 leg.
+    workflow = _workflow(tmp_path)
+    tools = _LegTools(clock, feedback_until=121.0, entity_state="inactive")
+    result = workflow._wait_fly_goal_resilient(tools, "g", PYLON_2, operation_name="fly_to_position")
+    assert not result.success
+    assert result.message.startswith("goal feedback stale: no feedback for 10.")
+    assert "maneuver_controller inactive, custom_operation inactive" in result.message
+    assert "m from the target" in result.message
+    assert 131.0 <= clock.now - 1000.0 <= 132.0
+
+
+def test_a_goal_that_never_gives_feedback_is_stale_after_the_limit(tmp_path, clock):
+    workflow = _workflow(tmp_path)
+    tools = _LegTools(clock, feedback_until=None)
+    result = workflow._wait_fly_goal_resilient(tools, "g", PYLON_2, operation_name="fly_to_position")
+    assert not result.success
+    assert "none received since the goal was accepted" in result.message
+    assert clock.now - 1000.0 < 11.0
+
+
+def test_a_leg_whose_feedback_flows_but_never_ends_exceeds_its_budget(tmp_path, clock):
+    workflow = _workflow(tmp_path)
+    tools = _LegTools(clock, feedback_until=1.0e9)
+    result = workflow._wait_fly_goal_resilient(tools, "g", PYLON_2, operation_name="fly_to_position")
+    assert not result.success
+    assert result.message.startswith("leg budget exceeded:")
+    assert "3 x the" in result.message
+    budget = result.data["leg_budget"]["budget_sec"]
+    assert budget <= clock.now - 1000.0 <= budget + 1.0
+
+
+def test_a_fixed_wait_timeout_overrides_the_derived_budget(tmp_path, clock):
+    workflow = _workflow(tmp_path)
+    workflow.args.fly_wait_timeout_sec = 30.0
+    tools = _LegTools(clock, feedback_until=1.0e9)
+    result = workflow._wait_fly_goal_resilient(tools, "g", PYLON_2, operation_name="fly_to_position")
+    assert "--fly-wait-timeout-sec" in result.message
+    assert 30.0 <= clock.now - 1000.0 <= 31.0
+
+
+def test_a_refused_or_failed_goal_reports_its_cause(tmp_path, clock):
+    # W7 n76-staging 2026-12-12: Core's guard refused the return leg; the step said only "failed".
+    workflow = _workflow(tmp_path)
+    reason = ("fly_to_position rejected: from [-0.15, -1.00, 11.49] to [-1.02, -1.43, 0.64] m: the straight "
+              "path passes 0.36 m from stored conductor 4")
+    tools = _LegTools(clock, feedback_until=0.0, finish_at=0.5,
+                      result={"state": "failed", "result": {"success": False, "error": reason}})
+    result = workflow._wait_fly_goal_resilient(tools, "g", PYLON_2, operation_name="fly_to_position")
+    assert not result.success
+    assert result.message == f"failed: {reason}"
