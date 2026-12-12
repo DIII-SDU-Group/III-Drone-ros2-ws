@@ -448,8 +448,8 @@ CPU total and per core, load, memory, SoC temperature, the firmware's
 throttling and under-voltage bits (sysfs `get_throttled` every sample,
 `vcgencmd get_throttled` with the bits since boot every 30 s), disk free,
 and per III process (each entity and service with its descendants, the
-daemon, the recorder, the PX4 link, the Runtime API) CPU and resident
-memory. Everything comes from `/proc` and `/sys`; the process tree is
+daemon, the recorder, the PX4 link, the Runtime API) CPU, resident
+memory and threads. Everything comes from `/proc` and `/sys`; the process tree is
 rebuilt every 10 s. Each sample carries its own cost (`monitor_ms`). On the
 Pi 5 under the 12-09 load (46 % CPU, 28 III processes) the monitor took
 0.63 % of one core: 6.3 ms per sample on average, 32 ms for a sample with a
@@ -891,15 +891,72 @@ through daemon and Runtime API restarts. The system daemon (flight data,
 clock, PX4 logs) and the Runtime API (flight commands, GUI telemetry,
 parameters) are both clients of it.
 
-A client subscribes to `core.connection_state()` once per connection to the
-server and keeps that stream through PX4 link losses (the server reports PX4
-lost and back on it). `mavsdk_server` never drops a connection-state
-subscription, not even after its client is gone, and calls every one it ever
-had at each new subscription and at each PX4 discovery or timeout: one per
-reconnect or per short-lived client made its "User callback queue slow"
-bursts grow for the server's lifetime. Short-lived clients (the MCP tools)
-wait for a heartbeat on `telemetry.armed()` instead, which the server drops
-at its first write after the client closed it.
+No client subscribes to `core.connection_state()`. `mavsdk_server` (MAVSDK
+3.17) never drops a connection-state subscription, not even after its client
+is gone: the handler keeps one gRPC thread blocked for the server's lifetime,
+and at every PX4 discovery, every heartbeat timeout and every new
+connection-state subscription the server queues one callback per
+subscription it ever had. Every client start added one, and so did every
+Runtime API connection attempt while PX4 was away (an attempt timed out every
+12 s and opened a fresh System): on the workstation's integration clones a
+link up for two days held 181 and 8,261 threads, one PX4 heartbeat timeout
+queued 7,800 callbacks at once, and the queue (100 entries, one thread for
+every client) overflowed. An overflow drops whatever else is queued: telemetry
+samples and command results alike (MAVSDK hands an arm, land or hold result to
+the client through the same queue; a dropped one never returns).
+
+The clients take PX4's liveness from its heartbeat instead:
+`telemetry.armed()` streams once per HEARTBEAT of the autopilot, and the
+server drops that subscription at its first write after the client is gone.
+No sample for 3 s (the server's own heartbeat timeout) marks the link
+disconnected; the next one connects it again. One System lives until its
+gRPC streams end (the server went away), whatever PX4 does. The clients and
+their streams:
+
+| Client | Streams | Since 2026-12-12 |
+|---|---|---|
+| System daemon (`Px4Link`) | `armed` (the heartbeat), `landed_state`, `gps_info` | in air from the landed state, as MAVSDK derives it: one stream less |
+| Runtime API (`PersistentPx4CommandAdapter`) | `armed` (the heartbeat), `flight_mode`, `in_air`, `health` | one System until the server goes away; each MAVSDK call (arm, takeoff, land, hold, reboot, a parameter read or write) waits at most 15 s for its result, then fails with "no result from the PX4 link within 15.0 s; PX4 may have acted on it, check the vehicle state" |
+| MCP tools (short-lived) | `armed` (one heartbeat), snapshots | unchanged |
+
+**What a flight record shows** about the link (`flight_data.mavsdk_streams`,
+shared by both clients; their journals are in `logs/journal/`):
+
+- each client's streams at INFO when it starts following a System
+  (`PX4 link client system_daemon: following armed, landed_state, gps_info on
+  127.0.0.1:50051 (PX4 heartbeat timeout 3.0 s; no connection-state
+  subscription)`);
+- a PX4 heartbeat loss at WARN with the time and its consequence, the return
+  at INFO with how long it was missing;
+- a stream that was silent for 2 s and then delivered 3 samples within
+  0.25 s: WARN `PX4 link client <client>: stream <stream> delivered 3 samples
+  within <s> after <gap> without one: they were held back between PX4 and
+  this client ...`: by mavsdk_server's callback queue or the host's CPU, or
+  by the client's own loop when its loop warning comes with it; a PX4 that
+  was only quiet resumes at its rate and is no burst;
+- the client's own event loop blocked for 1 s or more (a blocking call where
+  the streams are read): WARN `PX4 link client <client>: its event loop was
+  blocked for <s>`;
+- these WARN lines repeat at most every 30 s per client and subject, with the
+  count of the suppressed ones;
+- `resources.jsonl`: the PX4 link's (`px4_link`) thread count every second
+  (`threads`); a count that grows means streams the server never released;
+- the daemon's status (`px4_link.streams`, `heartbeat_age_s`): samples, the
+  longest gap and the held-back bursts per stream, the loop's longest block;
+- `mavsdk_server`'s own `User callback queue slow` and `overflown` lines in
+  `logs/journal/px4_link.log`, which the log budget counts.
+
+`MAVSDK_CALLBACK_DEBUGGING=1` would name the slow callback's source line but
+aborts the server on a callback over 1 s: never on an aircraft.
+
+On the Pi the PX4 link restarts with each `iii deploy dev` and `iii host
+provision`, which cleared the leak. Between deployments it grew by one per
+daemon or Runtime API restart (a crash, a manual restart), and by one every
+13 s while a Runtime API, started or reconnected after the link had found PX4,
+waited for a PX4 that had gone away (a HIL SITL stopped between runs, a
+flight controller off or rebooting): about 280 an hour, so a HIL Pi left in
+that state for an evening would overflow the queue at PX4's next discovery,
+and every later discovery or heartbeat timeout would drop callbacks again.
 
 ## Getting the data
 
