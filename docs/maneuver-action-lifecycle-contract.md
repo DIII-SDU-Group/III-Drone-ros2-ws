@@ -260,6 +260,64 @@ follow:
 The same values are in both tracked defaults (`real`, used by `real` and
 `opti_track`; `sim`, used by `sim` and `hil`).
 
+## Cable-Aware Planner Clearance
+
+`cable_aware_fly_to_position` (the deploy workflow's staging fly-to, and the
+SIM harness's) plans an A* path, or a deterministic side or top detour, that
+keeps `/control/trajectory_generator/cable_aware_clearance_m` (2.0 m in SIM
+and HIL, 2.5 m on the real profiles) to every stored conductor, then streams a
+smoothed or piecewise-linear trajectory along it. Before it streams, the
+planner validates that trajectory against the same clearance and refuses it
+otherwise. Both sides use the same measurement
+(`iii_drone_core/control/cable_clearance.hpp`): a conductor is an infinite line
+along the horizontal powerline direction, every distance is computed in double
+precision, and a straight piece of path counts by its exact closest approach,
+not by samples. A start inside the clearance, such as below a conductor after
+a cable take-off, may escape: the path may stay as deep as the start (less
+0.05 m), within two clearances plus one grid cell of it along the conductor.
+
+The numeric allowances are fixed, in metres, and far below anything physical:
+
+- the planner plans 1 mm beyond the clearance (`kPlanningMarginM`), so that
+  references interpolated in single precision along a planned edge stay
+  outside it. Up to a start or target that itself lies inside that millimetre,
+  the path may come as close as that terminal, never closer than the
+  clearance;
+- the validation accepts 0.1 mm below the clearance (`kValidationToleranceM`)
+  as single-precision rounding of such a terminal;
+- a cable-aware target is admitted only when it lies at least the clearance,
+  plus the arrival tolerance
+  (`/control/maneuver_controller/reached_position_euclidean_distance_threshold`:
+  0.1 m in SIM and HIL, 0.2 m on the real profiles), plus 1 mm from every
+  conductor: 2.101 m in SIM and HIL, 2.701 m on real and OptiTrack. The
+  terminal hold keeps its commanded position 1 mm outside the clearance and
+  fails once the measured position is not, and the vehicle counts as arrived
+  anywhere within the arrival tolerance, so the whole arrival ball must lie
+  outside the clearance. A closer target is refused at goal admission, at
+  once, with the distance and the required distance; until 2026-12-12 it was
+  flown and the hold failed on ordinary arrival error ("measured cable
+  clearance is invalid or exhausted"; N76 SIM: a target 2.023 m from
+  conductor 4, the vehicle 0.055 m off it on arrival, 1.989 m from the
+  conductor). The MCP target precheck applies the same rule. The hold's
+  failure now names the measured, target and required distances.
+
+Until 2026-12-12 the planner sampled its A* edges 0.25 m apart and the
+validation sampled the trajectory elsewhere: an edge could pass a few
+millimetres closer to a conductor between two samples, and the planner refused
+its own path at once (SIM int2 2026-12-12_12-43-20Z: "reference 21 of 77 ...
+is 2.00 m from line 3 (clearance 2.00 m)"). From a start inside the clearance
+the A* search could also end at its first expansion: it started from the
+start's grid-cell point, up to 0.43 m away and possibly deeper inside than an
+escape allows, so whether a staging from the take-off point planned depended
+on where the grid fell ("A* failed to find a cable-safe path" 0.2 s in, W7
+2026-12-12). The search now starts from the exact start. A refusal now names the reference
+or the segment, the closest point, the distance and the required distance to
+five decimals with the shortfall in millimetres, the conductor's point and
+direction, the start's distance to it, and the path the trajectory follows
+(direct, A* with its expansions, or which detour), and an A* failure names
+both terminals with their nearest conductors, the search and why each detour
+was refused, so the record alone shows the geometry.
+
 Core owns the live `TerminalTrackingHold` after the ROS action finishes.
 Successful action metadata still names the original target. A mission or
 custom-operation client must retain the live command instead of substituting

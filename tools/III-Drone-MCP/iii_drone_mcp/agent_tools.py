@@ -90,6 +90,10 @@ from std_srvs.srv import SetBool
 
 
 DEFAULT_GEOMETRY_PATH = Path(__file__).resolve().parents[1] / "config" / "hca_full_pylon_setup_geometry.json"
+# A cable-aware target must lie at least the cable clearance, plus the arrival
+# tolerance, plus this (1 mm) from every stored conductor (III-Drone-Core
+# cable_clearance::kPlanningMarginM; CableAwareFlyToPositionManeuverServer).
+CABLE_AWARE_TARGET_HOLD_MARGIN_M = 1.0e-3
 
 
 @dataclass(frozen=True)
@@ -2137,12 +2141,25 @@ class DroneAgentTools:
                 nearest = candidate
 
         nearest_distance = float(nearest["distance_m"]) if nearest else math.inf
-        ok = nearest_distance >= float(required_clearance_m)
+        # Core admits a cable-aware target only when its whole arrival ball
+        # (the arrival tolerance) lies outside the clearance, plus the terminal
+        # hold's 1 mm (CableAwareFlyToPositionManeuverServer).
+        arrival_tolerance_m, _ = self._configured_double_parameter(
+            "/control/maneuver_controller/reached_position_euclidean_distance_threshold",
+            fallback=0.0,
+            timeout_sec=timeout_sec,
+        )
+        required_distance_m = (
+            float(required_clearance_m) + max(0.0, float(arrival_tolerance_m)) + CABLE_AWARE_TARGET_HOLD_MARGIN_M
+        )
+        ok = nearest_distance >= required_distance_m
         payload = {
             "target": target,
             "frame_id": frame_id,
             "line_count": len(lines),
             "required_clearance_m": float(required_clearance_m),
+            "required_distance_m": required_distance_m,
+            "arrival_tolerance_m": float(arrival_tolerance_m),
             "required_clearance_source": clearance_source,
             "nearest_distance_m": nearest_distance,
             "nearest_line": nearest,
@@ -2155,13 +2172,15 @@ class DroneAgentTools:
                 payload,
                 (
                     "cable-aware target violates stored powerline clearance: "
-                    f"nearest line distance {nearest_distance:.2f} m < required {float(required_clearance_m):.2f} m"
+                    f"nearest line distance {nearest_distance:.4f} m < required {required_distance_m:.4f} m "
+                    f"(clearance {float(required_clearance_m):.3f} m + arrival tolerance {float(arrival_tolerance_m):.3f} m "
+                    "+ 1 mm terminal-hold margin)"
                 ),
             )
         return ToolResult(
             True,
             payload,
-            f"cable-aware target clearance ok: nearest line distance {nearest_distance:.2f} m",
+            f"cable-aware target clearance ok: nearest line distance {nearest_distance:.4f} m",
         )
 
     # Core's straight-path conductor guard (straight_path_min_cable_distance_m), mirrored here.

@@ -648,7 +648,10 @@ generator.
     `/control/trajectory_generator/cable_aware_clearance_m` at every
     evaluation. The arrival tolerance gates only the non-convergence and
     authority timers; a larger clearance shrinks the correction ball, and a
-    measured clearance below it fails the hold into its committed stop;
+    measured clearance below it (plus the 1 mm numeric margin of
+    `docs/maneuver-action-lifecycle-contract.md`, Cable-Aware Planner
+    Clearance) fails the hold into its committed stop, naming the measured,
+    target and required distances;
   - hover on cable (since the cable landing rework of 2026-12-11 only Leave
     Cable's release push uses it) reads
     `hover_on_cable_default_z_velocity` and `_yaw_rate` at every reference;
