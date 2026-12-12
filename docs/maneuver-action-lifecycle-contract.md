@@ -61,6 +61,46 @@ the correction by its existing cable-clearance policy. Ordinary waypoint
 maneuvers retain their existing geometry and guards; these bounds do not imply
 a new physical cable-clearance guarantee.
 
+A correction held at the edge of its ball for 3 s (the vehicle cannot reach
+the target, for example because it is held by an obstacle) fails the hold as
+`terminal tracking exhausted its correction authority (<ball> m) with the
+vehicle <error> m from the target`. Only a safe radius that drops below the
+emitted correction or its committed segment target fails it as `terminal cable
+clearance shrank below the active correction path`. The offsets are
+single-precision vectors, so the comparison allows 1e-6 m: a correction capped
+exactly at the ball's radius has a float norm a few ulps above it (0.4 m is
+0.40000000596 m), which until 2026-12-12 failed a merely saturated hold as a
+clearance shrink (soak-2 S008).
+
+## Straight-Path Conductor Guard
+
+`FlyToPosition` flies a straight, cable-unaware line, and a waypoint path
+starts with a straight entry leg from wherever the vehicle is to its first
+waypoint. Goal admission (`CanExecuteManeuver`) refuses such a leg when it
+passes a conductor of the stored powerline overview closer than
+`/control/maneuver_controller/straight_path_min_cable_distance_m` (1.0 m in
+every profile; 0 disables the guard). A leg that starts or ends nearer than
+that to a conductor (a departure from the cable, an approach that ends below
+it) may not pass it closer than its nearer end. The start is the scheduler's
+expected start: the vehicle's position, or a queued predecessor's target. The
+conductors are the cable-aware planner's model (infinite lines along the
+powerline direction, without sag); the overview is read from
+`/mission/powerline_overview_provider/get_powerline_overview` at admission,
+without waiting for the service, so a profile without a stored overview flies
+as before. The waypoint legs after the entry leg come from the mission's
+clearance-aware waypoint provider and are not checked.
+
+The refusal is the goal rejection reason (`/control/maneuver_controller/goal_rejections`,
+shown by the Custom Operation): the conductor, the closest distance, where
+along the leg, both end distances, and the remedy
+(`cable_aware_fly_to_position`, which plans an A* path around the conductors).
+A refused goal never takes control: the Custom Operation's cleanup leaves the
+client's hover reference as it was (nothing is stopped, no WARN beyond the
+refusal itself).
+Until 2026-12-12 a staging fly-to from where the previous activation had
+landed flew through the lowest conductor and hung the SIM vehicle on it
+(soak-2 S006).
+
 Core owns the live `TerminalTrackingHold` after the ROS action finishes.
 Successful action metadata still names the original target. A mission or
 custom-operation client must retain the live command instead of substituting
@@ -127,6 +167,15 @@ unsustained Hover must not complete immediately and leave its caller waiting
 for the next control tick inside a shorter retention-query deadline. Ordinary
 Hover and sustained-duration behavior remain unchanged; this ordering rule
 does not extend acknowledgement or retention deadlines.
+
+A stop requested while the client's last applied sample of the exact request
+is still an `ACTIVE` terminal hold is deferred, not applied: Core owns that
+command and ends a failed or cancelled hold in its committed rest. The action
+result can overtake the stream sample that reports this rest, so the client
+records the deferral (one INFO line) and completes the stop when it applies
+the `STATE_TERMINAL_DEGRADED` rest of that request, exactly as when the rest
+arrives first: the client hovers on that applied rest. A deferred stop never
+completes for another request.
 
 Result cleanup must not report a handover complete while its request remains
 pending because a predecessor's bounded terminal stop was deferred. The client
