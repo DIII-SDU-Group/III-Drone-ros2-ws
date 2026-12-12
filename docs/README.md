@@ -25,6 +25,10 @@ Core runtime documentation remains in the package and subsystem guides:
   system daemon's flight data module and `iii flight-data`.
 - `logging-conventions.md` for what III logs at which level and rate, the
   logging lint in every III package's tests and the flight log budget.
+- `flight-record-diagnosability-audit-2026-12-12.md` for whether one flight's
+  record explains any issue of that flight on its own: the weekend's findings
+  replayed from their records, the coverage per area on `real` and
+  `opti_track`, and what was added.
 - `live-visualization.md` for `iii viz`: forwarding a visualization profile's
   topics from the Pi over Wi-Fi to RViz on the laptop, replaying pulled
   flights under a terminal UI, and the site's true power-line structure

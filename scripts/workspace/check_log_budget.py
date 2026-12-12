@@ -38,6 +38,12 @@ LEVELS = ("DEBUG", "INFO", "WARN", "ERROR", "FATAL")
 RCUTILS = re.compile(r"^\[(DEBUG|INFO|WARN|ERROR|FATAL)\]\s+\[(\d+\.\d+)\]\s+\[([^\]]*)\]:\s?(.*)$")
 # journal copy: ``2026-12-03T15:19:07.855394+00:00 host unit[pid]: <4>WARNING [iii.daemon] text``
 JOURNAL = re.compile(r"^(\d{4}-\d\d-\d\dT[\d:.]+[+-]\d\d:\d\d)\s+\S+\s+[^:]+:\s?(.*)$")
+# mavsdk_server (the PX4 link's journal): ``[06:40:32|Warn ] User callback queue slow``
+MAVSDK = re.compile(r"^\[\d\d:\d\d:\d\d\|(Debug|Info|Warn|Error)\s*\]\s?(.*)$")
+# mavsdk_server's warnings that are normal operation: PX4 acknowledges the
+# commands III's ROS side sends over DDS (mode changes, message requests) on
+# MAVLink too, and mavsdk_server did not send them.
+MAVSDK_EXPECTED = ("Received ack for not-existing command",)
 PYTHON_LEVEL = re.compile(r"^(?:<\d>)?(?:[\d\-: ,.]+\s)?(DEBUG|INFO|WARNING|ERROR|CRITICAL):?\s+(?:\[([^\]]+)\]\s+)?(.*)$")
 MASKS = (
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I), "<uuid>"),
@@ -80,6 +86,14 @@ def classify(line: str) -> tuple[str, str, str, float | None]:
         except ValueError:  # silent: an unparsable stamp only leaves the line unstamped
             seconds = None
         line = journal.group(2)
+    mavsdk = MAVSDK.match(line)
+    if mavsdk:
+        # Its WARN and ERROR lines count like any node's (they were RAW, so a
+        # clean run's budget never saw a callback queue overflow).
+        level = mavsdk.group(1).upper()
+        if level == "WARN" and mavsdk.group(2).startswith(MAVSDK_EXPECTED):
+            level = "INFO"
+        return level, "mavsdk", mavsdk.group(2), seconds
     python = PYTHON_LEVEL.match(line)
     if python:
         level = {"WARNING": "WARN", "CRITICAL": "FATAL"}.get(python.group(1), python.group(1))

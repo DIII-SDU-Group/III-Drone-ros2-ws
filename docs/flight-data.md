@@ -98,6 +98,7 @@ flight-data/<profile>/<UTC date>/<UTC start>Z/       one flight
   parameters/updates.jsonl   every parameter update during the flight
   missions/<catalog id>/     each mission run: mission.yaml, its specification and trees
   resources.jsonl            the runtime host's resources at 1 Hz
+  processes.jsonl            every process's command line and environment ("Runtime" below)
   logs/<process>/output.log  every III process's output during the flight
   logs/runtime_api/events.jsonl   the Runtime API's events (operator commands, results)
   logs/journal/runtime_api.log, system_daemon.log, px4_link.log, kernel.log
@@ -154,6 +155,14 @@ software:                               # "Software" below
   packages: {iii_drone_core: 1.1.0, ...}          # every installed package's version
 parameters: {parameter_set: tracked/default.yaml, source_file: ..., source_file_sha256: ..., revision: 12,
              count: 393, pending_boot: []}
+boot_id: 3f1c...                        # the host's boot (its journal; "Power loss" below)
+runtime:                                # how the processes ran ("Runtime" below)
+  daemon: {pid: 1234, started_at: 2026-12-09T15:00:04Z}
+  setup_drift: {state: current, detail: ...}     # changed: names the env/setup/code files that changed
+  environment: {III_SYSTEM_PROFILE: real, ROS_DOMAIN_ID: "0", RMW_IMPLEMENTATION: rmw_fastrtps_cpp, ...}
+  log_levels: {}                        # <NODE>_LOG_LEVEL set in the environment, e.g. {maneuver_controller: debug}
+  log_level_default: info
+  debug_ports: [...]                    # only when *_DEBUG_PORT variables are set
 ```
 
 ### timeline.jsonl
@@ -166,7 +175,8 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `px4_log_started_before_flight` | `px4_boot` or `log_start` |
 | `armed`, `disarmed` | |
 | `takeoff`, `landed` | |
-| `mission_started`, `mission_ended` | `mission_id`, (`entry_hash`, `catalog_hash`: the catalog's content address of what ran), (`result`) |
+| `mission_started`, `mission_ended` | `mission_id`, (`entry_hash`, `catalog_hash`: the catalog's content address of what ran), (`result`); a mission a Mission Exit ended also `exit_reason` (`operator mode change`, `operator stick override`, `PX4 failsafe`, `cable latch lost during the landing on the cable`), `px4_nav_state` and `px4_mode` (PX4's mode it handed over to) |
+| `px4_mode` | `nav_state`, `mode` (PX4's name, an external mode by the mission registry's name: `Hold`, `Inspection Demo`, `External 2`), `failsafe`, (`previous`, `failsafe_changed`; `initial` at the flight's open): PX4's mode or failsafe flag changed (`/fmu/out/vehicle_status_v1`) |
 | `mission_content_recorded` | `mission_id`, `entry_hash`, `folder`, `files` |
 | `processes_running` | `reason`, `processes` (`name`, `pid`): every process III runs as the flight opens |
 | `process_started` | `node`, `pid`: an entity's process started (its first start; a respawn is `node_started`) |
@@ -220,7 +230,9 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   and follows armed, landed/in air and the connection.
 - **ROS inputs.** `/mission/status` (`MissionModeStatus`), the custom
   operation status (`CustomOperationModeStatus`) and the gripper status
-  (`/payload/charger_gripper/gripper_status`).
+  (`/payload/charger_gripper/gripper_status`); for the timeline only, PX4's
+  vehicle status (`/fmu/out/vehicle_status_v1`, 2 Hz: the `px4_mode` events)
+  and the mission status's last Mission Exit and mode registry.
 - **Cuts.** It decides cuts (above), closes the flight and opens the next.
 - **Recording.** One recording per flight with the profile's topic
   list (`config/recording/<profile>.yaml` in Supervision; one list per
@@ -261,6 +273,8 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   resumes.
 - **PX4 logs** ("PX4 logs on demand" below): listed at each cut, downloaded
   on request.
+- **Runtime.** At every flight open and a few seconds after each process
+  start, how the processes ran ("Runtime" below).
 - **Refusals.** While a PX4 log downloads (or PX4 still sends a cancelled
   one), the daemon refuses `restart`, `shutdown`, `kill-session`, `service
   stop` and `service restart` with the file, progress and time left (they
@@ -326,7 +340,12 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   it is renamed into place and noted as pulled. Without the fsync, ext4 keeps
   a rename across a power loss but not the file's data, which leaves an empty
   file. At the next start the daemon closes the previous open flight as cut
-  off. It reindexes (`ros2 bag reindex`) any flight's bag that has recorded
+  off and copies the journal its last copy did not reach (up to 30 s: the
+  seconds before the power loss, an under-voltage or USB disconnect in the
+  kernel log, a crashed daemon's traceback) from the boot it ran in: the
+  boot id its journal cursor names, else its `boot_id`. The Pi's journal is
+  persistent, so the previous boot's lines are still there; each log gets one
+  marker line first ("the rest of boot ...'s journal"). It reindexes (`ros2 bag reindex`) any flight's bag that has recorded
   data but no `metadata.yaml`, or an empty one, and deletes stale `.part`
   downloads. A pulled PX4 log whose file differs from the size the ledger
   noted is deleted, the ledger notes the removal and the flight lists it as
@@ -433,6 +452,72 @@ rebuilt every 10 s. Each sample carries its own cost (`monitor_ms`). On the
 Pi 5 under the 12-09 load (46 % CPU, 28 III processes) the monitor took
 0.63 % of one core: 6.3 ms per sample on average, 32 ms for a sample with a
 vcgencmd call.
+
+### Runtime
+
+The software says which code was installed, not how the processes were
+started. On 2026-12-11 the charger/gripper driver on an integration clone ran
+at 95 % of a core: its system daemon had been started before a setup change,
+still handed every process the Python debugger ports and launched the driver
+without the coarse clock remap. `resources.jsonl` showed the 95 %, but nothing
+in the record said why; it took a live process inspection. Every flight now
+records:
+
+- flight.yaml `runtime` (`flight_data/runtime_record.py` in Supervision): the
+  system daemon's pid and start, its setup drift (whether its env files,
+  `setup/` and its loaded code still match its start; [Supervision and
+  process management](supervision-and-process-management.md), "Setup
+  drift"), its environment and the node log levels it gives
+  (`<NODE>_LOG_LEVEL`; a node without one logs at `info`), and the debugger
+  ports when any are set; `boot_id`;
+- `processes.jsonl`: one line per process snapshot, at every flight open for
+  every process III runs and 5 s after each process start or respawn (once
+  its launch has started its nodes): `t`, `name`, `reason`, `pid`, `argv`,
+  `env` and its `descendants` (each with `pid`, `argv` and only the
+  variables that differ from its parent, `env_changed`, `env_removed`).
+
+Only allow-listed variables are recorded: the `III_`, `ROS_`, `RMW_`,
+`FASTDDS_`, `FASTRTPS_`, `CYCLONEDDS_`, `GZ_`, `PX4_` and `COLCON_` names,
+`*_LOG_LEVEL`, `*_DEBUG_PORT` and a few named ones (`SIMULATION`,
+`CONFIG_BASE_DIR`, `PYTHONPATH`, `AMENT_PREFIX_PATH`, `LD_PRELOAD`, ...).
+A name that looks like a secret (`TOKEN`, `SECRET`, `PASSWORD`, ...) is
+never recorded, and a command line argument after an option naming one is
+masked. The cost is a few milliseconds at each flight open and process
+start (`/proc/<pid>/{cmdline,environ}` of 30-60 processes and one scan of
+`/proc/*/stat`), nothing in between.
+
+The node log levels matter: the devcontainer's `setup/node_log_levels.bash`
+runs the maneuver controller, trajectory generator, mission executor,
+behaviour trees and PX4 modes at `debug`; a Pi's `/etc/iii/runtime.env` sets
+none, so they log at `info` on `real`, `opti_track` and `hil`. A SIM
+investigation that leans on DEBUG lines has no such lines on the aircraft
+([Logging conventions](logging-conventions.md) section 1).
+
+### Time base
+
+Everything on a Pi is stamped with its wall clock (`CLOCK_REALTIME`): the
+node logs (rcutils, epoch seconds), the journal (ISO, microseconds), the
+timeline (ISO, milliseconds), the bag's receive times, `resources.jsonl` and
+`processes.jsonl`. They align to about a millisecond. A flight opened before
+chrony synchronized the clock is re-dated (`clock_corrected_seconds`) but its
+bag stamps and node log lines keep the stale clock ("Flights" above).
+
+PX4's messages carry PX4's own time (`timestamp`, microseconds since PX4's
+boot) in the bag and in the ULog alike: the bag's receive time minus a
+`/fmu/out/*` message's `timestamp` is the offset from PX4's clock to the
+wall clock: over the 12-08 flight 15-23-38Z (`real`, 21,316 samples of
+`/fmu/out/vehicle_local_position`) it varied by 7.6 ms between its 5th and
+95th percentile, its minimum (the transport delay's floor) 7 ms below the
+median. Take the median of that topic; it places every ULog sample on the
+logs' and the timeline's time line. The ULog's own UTC (`vehicle_gps_position`
+or PX4's clock, which the daemon sets without GPS: `px4_clock_set`) agrees to
+about a second.
+
+On `sim` the nodes run on simulation time: `/rosout`'s `Log.stamp` and the
+references' stamps are simulation time, while `output.log` lines and the bag's
+receive times are wall time. Align SIM data by the receive time or the
+console line ([Runtime launch and node graph](runtime-launch-and-node-graph.md),
+"Clocks in SIM").
 
 ### Recorder cost
 
@@ -557,7 +642,9 @@ revision), `parameter updates` (one line per event), `PX4 parameters` (in
 the ULog), `bag definitions` (every topic decodes offline), `missions`
 (content hash and every file at its address), `resources` (about 1 Hz over
 the flight; throttling or under-voltage is a WARN), `logs` (every process the
-flight saw) and the journal, plus the rosbag and PX4 log lines of `pull`. A
+flight saw) and the journal, `runtime` (the daemon's start, setup drift and
+log levels, and a command line for every process the flight saw; a changed
+setup or debugger ports in the environment are a WARN), plus the rosbag and PX4 log lines of `pull`. A
 flight on the host not pulled here, flown or not, is a FAIL naming `pull
 --all`. Any FAIL fails the command; `pull` ends with the same report and
 names the closed flights it left on the host. A pre-flight check can run the

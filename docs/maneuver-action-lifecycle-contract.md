@@ -96,10 +96,169 @@ along the leg, both end distances, and the remedy
 (`cable_aware_fly_to_position`, which plans an A* path around the conductors).
 A refused goal never takes control: the Custom Operation's cleanup leaves the
 client's hover reference as it was (nothing is stopped, no WARN beyond the
-refusal itself).
+refusal itself). The MCP deploy workflow applies the same rule
+(`validate_direct_path_clearance`, guard distance read at use) before it flies a
+straight leg to a target inside the cable clearance, refuses such a leg when no
+overview is stored, and fails the step with the Custom Operation's error, which
+carries this refusal reason (`tools/III-Drone-MCP/README.md`).
 Until 2026-12-12 a staging fly-to from where the previous activation had
 landed flew through the lowest conductor and hung the SIM vehicle on it
 (soak-2 S006).
+
+## Transit Following Error
+
+The straight-path guard knows only the stored conductors. An obstacle the
+overview does not show (an unmapped wire, a mis-registered overview, a tree)
+can still hold the vehicle while its maneuver's reference runs on: the
+reference is a function of time, not of where the vehicle is. Until
+2026-12-12 nothing noticed. In soak-2 S006 (flight 2026-12-12_08-40-45Z) the
+vehicle hit a conductor 14 s into a FlyToPosition and hung on it, tilted,
+for 47 s; the reference ran on for 41 s, up to 7.7 m ahead, and the maneuver
+failed only 51 s in, when terminal tracking ran out of correction authority.
+
+The in-transit following-error guard compares, at every reference the
+maneuver streams (20 Hz), the reference position with the measured vehicle
+position. When the distance stays above
+`/control/maneuver_controller/transit_following_error_limit_m` (2.5 m) for
+`/control/maneuver_controller/transit_following_error_duration_s` (2.0 s),
+the maneuver fails. Both parameters are read at every evaluation (an operator
+change applies to the running maneuver); either at 0 disables the guard.
+
+Watched (`ManeuverServer::transitFollowingErrorPhase`):
+
+| Maneuver | Watched phase | Not watched |
+|---|---|---|
+| FlyToPosition | the straight leg | terminal tracking |
+| CableAwareFlyToPosition | the planned A* path | the planning hold before the path arrives, terminal tracking |
+| FollowWaypointPath | the path | terminal tracking |
+| FlyToObject | the object approach | a failed or stopping object session |
+| HoverByObject | the object hover | a failed or stopping object session, its failure hold |
+
+Never watched: a maneuver that does not enable the guard (Hover,
+HoverOnCable, CableLanding with its push, hold check and latch, CableTakeoff);
+any reference while the vehicle is not in flight (takeoff and landing on the
+ground), on a cable (latching, charging, hover on cable), not armed or not
+offboard; a paused stream (the consumer's reference-loss stop owns the
+vehicle); a controlled cancellation stop; outside an execution. The time
+above the limit restarts after any unwatched reference or a gap of more than
+1 s between observations, and after a rebase.
+
+Terminal tracking does not start while the vehicle is farther than the limit
+from the stationary endpoint (FlyToPosition, CableAwareFlyToPosition,
+FollowWaypointPath; one INFO line `terminal tracking waits`): its 0.4 m
+correction could not reach the vehicle, and its committed rest would keep
+pulling a held vehicle toward the target. The guard keeps watching the
+endpoint reference and fails the maneuver if the vehicle does not close in.
+
+When it trips, the maneuver controller logs one ERROR line (once per goal),
+complete enough to read the event from the flight record alone: the maneuver
+and its request id, the phase, the following error, its peak and how long it
+stayed above the limit, the time into the maneuver, the vehicle and reference
+positions, the distance to the target, the reference speed, the vehicle's
+velocity and attitude, the likely cause and the action taken. For example:
+
+```text
+fly_to_position (request mri1-d19b534c7f0dfc5d67c61304c1ef9cc0-0000000000000004) stopped following
+its reference (straight leg): 3.39 m behind it (up to 3.39 m) for 2.0 s, more than the 2.50 m
+transit following-error limit for 2.0 s; 21.8 s into the maneuver, the vehicle at [-1.34, 0.53,
+2.40] m, 7.95 m from its target [4.89, -4.34, 1.71] m, the reference at [1.33, -1.53, 2.06] m
+(0.45 m/s), vehicle velocity [0.01, -0.02, 0.01] m/s, attitude roll 35.7 deg pitch -11.3 deg yaw
+71.0 deg; the vehicle has stopped (0.02 m/s) while its reference moved on (0.45 m/s): it is most
+likely held by an obstacle, such as a conductor or a tree that the stored overview does not show.
+Action: the maneuver fails (TRANSIT_FOLLOWING_ERROR) and the vehicle holds its measured position
+```
+
+(SIM, 2026-12-12, flight 2026-12-12_11-50-42Z: S006's crossing flown again
+with the straight-path guard off. The vehicle hit the conductor 14.2 s in;
+the error passed 2.5 m at 19.9 s; the guard tripped at 21.8 s and the action
+failed at 22.2 s, 8 s after the contact instead of 37 s. The setpoint moved to
+the measured position and the vehicle, hung tilted on the conductor, held
+within 0.15 m of it for the next 25 s.)
+
+A vehicle that still moves but falls behind is named as likely wind, too little
+thrust or an obstacle it drags against. The same text is published on
+`/control/maneuver_controller/goal_rejections` under the goal's request
+identity, and the Custom Operation's failed result carries it
+(`underlying maneuver action failed: <reason>`).
+
+How the maneuver ends:
+
+- FlyToPosition, CableAwareFlyToPosition, FollowWaypointPath (and an object
+  maneuver without a tracking session): the action fails at its next
+  evaluation (`failed after <t> s: TRANSIT_FOLLOWING_ERROR`). The client's stop
+  on the failed result hovers at the measured position
+  (`ManeuverReferenceClient::StopManeuver`): the vehicle holds where it is
+  instead of chasing the reference. In a mission the action's failure branch
+  runs; in a Custom Operation the operator gets the failed result.
+- FlyToObject, HoverByObject with an object session: the session fails with
+  the reason; its bounded command stop and failure hold end the action as any
+  other object failure does (section "Object Approach Tracking"). The stop
+  starts from the last command, so this hold is near the reference, not at
+  the vehicle.
+
+### What it means in the field
+
+On `real` and `opti_track` the guard is the only in-flight check that the
+aircraft is actually following Core's reference. A real snag (a wire the
+overview does not show, a branch) is cut off `limit / reference speed +
+duration` after contact: 4.2 s at the field's 1.14 m/s cruise, 7.6 s at 0.45
+m/s. The vehicle is then commanded to hold where it measures itself, so
+PX4 stops pushing against the obstacle. The guard does not free a tangled
+aircraft: the operator takes over (PX4 Hold or Position, then a manual
+release or landing). A false trip in the field (a sustained gust that keeps
+the aircraft more than 2.5 m behind for 2 s) ends the maneuver with a hover
+in place, the same outcome as any other maneuver failure; the mission's
+failure branch or the operator continues. If the field shows false trips,
+raise `transit_following_error_limit_m` from the GUI (it applies at once);
+0 switches the guard off.
+
+The record holds what is needed to read a trip without SIM ground truth: the
+ERROR line (`logs/` and `/rosout` in the bag), the reason message on
+`/control/maneuver_controller/goal_rejections`, and the following error
+itself, reconstructable from `/control/maneuver_controller/reference_stream`
+(20 Hz while a maneuver streams; the maneuver, request, state and terminal
+flag of every reference) against `/fmu/out/vehicle_odometry` (about 100 Hz,
+with attitude). `real` and `hil` record every topic; the `opti_track`
+recording lists both since 2026-12-12 (it recorded only the bare reference
+before). PX4's ULog has `vehicle_local_position_setpoint` against
+`vehicle_local_position` as a second source.
+
+### Calibration
+
+N77, 2026-12-12. Field data first, SIM second; the following error is the
+distance from the reference (or PX4's position setpoint) to the measured
+position, in the watched maneuvers (bags) or in III's external modes
+(ULogs), airborne:
+
+| Source | Data | Largest following error |
+|---|---|---|
+| Real field day 2026-12-08, bags with the reference stream | 10 flights | 0.39 m (FlyToPosition at 1.14 m/s); FollowWaypointPath 0.37 m, FlyToObject 0.19 m, HoverByObject 0.11 m; never above 0.5 m |
+| Real 2026-12-04 to 2026-12-08, PX4 ULogs (setpoint vs. position, external modes) | 32 logs; 11 with external-mode flight (all 2026-12-08), 929 s | 0.31 m; never above 0.5 m |
+| OptiTrack 2026-12-01 to 2026-12-07, PX4 ULogs (external modes) | 42 logs; 2 with external-mode flight, 59 s (the lab flights were mostly PX4 Position and Hold; the OptiTrack bags recorded no reference stream) | 0.15 m |
+| SIM, int3 flight data 2026-12-11/12 and the soak-1/soak-2 evidence (W7, soak, Custom Operations) | 63 flights | 0.30 m in normal flight (CableAwareFlyToPosition); FlyToPosition 0.14 m, FollowWaypointPath 0.25 m, HoverByObject 0.10 m |
+
+Every larger error was a conductor contact, all in SIM: S006 (7.7 m, hung
+47 s), 2026-12-12_00-30-38Z (6.3 m, hung 14 s, then freed at 4 m/s),
+2026-12-11_19-37-15Z (4.6 m, hung 8 s), 2026-12-11_20-17-06Z (3.2 m, knocked
+off, above 2.5 m for 1.2 s), 2026-12-11_05-23-47Z and _19-51-26Z (1.8 m and
+1.6 m, freed within 4 s), and a FlyToObject held below a conductor in
+reach-cable-simple-test (1.6 m vertical, 2026-12-11_12-06-15Z). The defaults
+follow:
+
+- 2.5 m is 6.4 times the largest normal field error (0.39 m, outdoors at the
+  field's top speed). A steady wind adds a lag that PX4's velocity loop
+  integrates away; gusts add transient errors well below 2 m at our speeds
+  (at most 1.2 m/s). Contacts that the vehicle shakes off (the 1.6 to 1.8 m
+  cases) do not trip it.
+- 2.0 s rejects a knock-off that recovers (above 2.5 m for 1.2 s) and still
+  fails a hung vehicle promptly (above).
+- The field data hold no snag, so the trip side is calibrated on SIM
+  contacts only; the 2026-12-08 field day had little wind data. Watch the
+  first windy field days: each flight's largest following error is in its bag
+  (`reference_stream` against `vehicle_odometry`, as above).
+
+The same values are in both tracked defaults (`real`, used by `real` and
+`opti_track`; `sim`, used by `sim` and `hil`).
 
 Core owns the live `TerminalTrackingHold` after the ROS action finishes.
 Successful action metadata still names the original target. A mission or

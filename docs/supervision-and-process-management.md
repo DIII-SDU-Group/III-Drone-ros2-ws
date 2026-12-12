@@ -473,7 +473,10 @@ opened. The daemon's `ping`, `status` and `runtime_status` replies include
 `current` or `changed`, and it lists the changed inputs, the start time, and
 the `*_DEBUG_PORT` variables that the process passes on. If a digest cannot be
 taken, the state is `unknown` and nothing is restarted. The daemon logs a
-warning once when its inputs change.
+warning once when its inputs change. Every flight records the daemon's state
+at its open, with its environment and every process's command line
+([Flight data](flight-data.md), "Runtime"), and `iii flight-data verify` warns
+when a flight ran with a changed setup or debugger ports.
 
 What the CLI does with a stale process (`changed`, or a process that runs
 code from before this check and has no `setup_drift` field):

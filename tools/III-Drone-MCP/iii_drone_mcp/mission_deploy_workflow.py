@@ -28,6 +28,9 @@ GEOMETRY_POSITION_SECTIONS = ("mission_start_positions", "drone_positions", "dem
 DEMO_POS_OVER_CORRIDOR_ID = "pos_over_corridor"
 DEMO_POS_PYLON_1_ID = "pos_pylon_1"
 DEMO_POS_PYLON_2_ID = "pos_pylon_2"
+# The low corridor-side position the return from the pylon survey flies to cable-aware before the
+# short straight leg in to the powerline staging (outside the cable clearance, below the conductors).
+DEFAULT_PYLON_RETURN_WAYPOINT_ID = DEFAULT_INSPECTION_MISSION_START_POSITION_ID
 DEFAULT_TARGET = {
     "position_id": "mid_corridor_taken_off_conductors_visible",
     "frame_id": "world",
@@ -1093,6 +1096,16 @@ class MissionDeployWorkflow:
         conductors; the canonical low staging pose can. Keep the high pose in
         PX4 Hold while external-mode readiness is restored, fly back to the
         observation pose, then hand control to Hold again for the mapper wait.
+
+        The way down never flies straight from over the corridor: that line
+        passes about 0.4 m from the top conductor, and Core's straight-path
+        conductor guard refuses it at goal admission (W7 n76-staging,
+        2026-12-12; before the guard it flew through). The staging itself lies
+        inside the cable clearance, so the cable-aware flight cannot end
+        there either. The return therefore flies cable-aware to the low
+        corridor-side waypoint (--pylon-return-waypoint-id), then the short
+        straight leg in to the staging, which the guard still checks (SIM:
+        3.2 m from the nearest conductor).
         """
         self._ensure_custom_operation_mode_settable(tools, "powerline_refresh")
         self._step(
@@ -1101,6 +1114,16 @@ class MissionDeployWorkflow:
                 timeout_sec=self.args.custom_mode_timeout_sec,
                 postcondition_timeout_sec=self.args.custom_mode_timeout_sec,
             ),
+        )
+        waypoint = self._required_geometry_target(self.args.pylon_return_waypoint_id, tools)
+        self._fly_to_target(
+            tools,
+            waypoint,
+            operation_name="cable_aware_fly_to_position",
+            start_step_name="start_cable_aware_return_to_corridor_side_after_pylons",
+            wait_step_name="wait_cable_aware_return_to_corridor_side_after_pylons",
+            pose_step_name="wait_pose_at_corridor_side_after_pylons",
+            ignore_altitude=True,
         )
         self._fly_to_target(
             tools,
@@ -1349,7 +1372,10 @@ class MissionDeployWorkflow:
         # 2.0 m clearance was refused; the fallback ended 2.27 m off target). The one
         # validated alternative: a target the clearance precheck refuses because it lies
         # inside the clearance on purpose (a sensing position under the conductors) is flown
-        # straight only when that path never comes nearer to a conductor than its ends.
+        # straight only when Core's straight-path conductor guard admits that leg: it passes no
+        # conductor closer than straight_path_min_cable_distance_m, or than its nearer end when
+        # an end is nearer (validate_direct_path_clearance mirrors the rule before the goal is
+        # sent; Core checks it again at admission and its refusal fails the step with its reason).
         if operation_name == "cable_aware_fly_to_position":
             if self._try_cable_aware_fly_to_target_with_retries(
                 tools,
@@ -1408,7 +1434,7 @@ class MissionDeployWorkflow:
             raise RuntimeError(f"{operation_name} did not return a goal_id")
         self._step(
             wait_step_name,
-            lambda: self._wait_fly_goal_resilient(tools, goal_id, target),
+            lambda: self._wait_fly_goal_resilient(tools, goal_id, target, operation_name=operation_name),
         )
         self._verify_or_skip_pose(tools, target, pose_step_name, verify_pose)
 
@@ -1534,7 +1560,8 @@ class MissionDeployWorkflow:
             attempts.append(attempt_record)
             goal_id = (fly.data or {}).get("goal_id") if isinstance(fly.data, dict) else None
             if fly.success and goal_id:
-                wait = self._wait_fly_goal_resilient(tools, goal_id, target)
+                wait = self._wait_fly_goal_resilient(
+                    tools, goal_id, target, operation_name="cable_aware_fly_to_position")
                 attempt_record.update(
                     {
                         "wait_success": bool(wait.success),
@@ -1697,11 +1724,128 @@ class MissionDeployWorkflow:
         )
         return result
 
-    def _wait_fly_goal_resilient(self, tools: DroneAgentTools, goal_id: str, target: dict[str, Any]) -> ToolResult:
-        max_wait_sec = self.args.fly_wait_timeout_sec if self.args.fly_wait_timeout_sec > 0.0 else None
+    # Core's FlyToPosition timing (trajectory_interpolator.cpp, a rest-to-rest quintic): the leg
+    # lasts the longest of distance / average speed, 1.875 distance / directional top speed,
+    # sqrt(5.77 distance / acceleration) and cbrt(60 distance / jerk).
+    INTERPOLATION = "/control/trajectory_interpolator/interpolation_"
+    LEG_TIMING_FALLBACKS = {
+        INTERPOLATION + "avg_velocity_m_s": 0.45,
+        INTERPOLATION + "max_velocity_m_s": 0.45,
+        INTERPOLATION + "max_up_velocity_m_s": 0.5,
+        INTERPOLATION + "max_down_velocity_m_s": 0.5,
+        INTERPOLATION + "max_acceleration_m_s2": 0.5,
+        INTERPOLATION + "max_jerk_m_s3": 1.0,
+    }
+
+    @classmethod
+    def fly_leg_budget(
+        cls,
+        start: dict[str, float],
+        target: dict[str, float],
+        limits: dict[str, float],
+        *,
+        operation_name: str,
+        factor: float,
+        allowance_sec: float,
+        cable_aware_path_length_factor: float,
+    ) -> dict[str, Any]:
+        """How long a healthy leg may take, in vehicle time: the factor times the duration Core
+        plans for it, plus a fixed allowance (planning, terminal tracking, the result's way back).
+
+        The planned duration follows Core's interpolator from the straight distance and the
+        configured limits. A cable-aware leg flies an A* path around the conductors that is
+        longer than the straight line; its distance is scaled by the path length factor. The
+        profile caps (opti_track 1.35 m/s against 2.1 m/s configured) slow a leg by up to 1.6x,
+        which the factor covers."""
+        delta = {k: float(target[k]) - float(start[k]) for k in ("x", "y", "z")}
+        straight_m = math.sqrt(sum(v * v for v in delta.values()))
+        distance_m = straight_m * (
+            cable_aware_path_length_factor if operation_name == "cable_aware_fly_to_position" else 1.0)
+        speed = limits[cls.INTERPOLATION + "max_velocity_m_s"]
+        up = limits[cls.INTERPOLATION + "max_up_velocity_m_s"]
+        down = limits[cls.INTERPOLATION + "max_down_velocity_m_s"]
+        if straight_m > 1.0e-9:
+            vertical = delta["z"] / straight_m
+            ratio = max(1.0 / speed, max(vertical, 0.0) / up, max(-vertical, 0.0) / down)
+            directional_speed = 1.0 / ratio
+        else:
+            directional_speed = speed
+        planned_sec = max(
+            distance_m / limits[cls.INTERPOLATION + "avg_velocity_m_s"],
+            1.875 * distance_m / directional_speed,
+            math.sqrt(5.773502691896258 * distance_m / limits[cls.INTERPOLATION + "max_acceleration_m_s2"]),
+            (60.0 * distance_m / limits[cls.INTERPOLATION + "max_jerk_m_s3"]) ** (1.0 / 3.0),
+        )
+        return {
+            "operation": operation_name,
+            "straight_distance_m": straight_m,
+            "budget_distance_m": distance_m,
+            "directional_speed_m_s": directional_speed,
+            "planned_sec": planned_sec,
+            "factor": float(factor),
+            "allowance_sec": float(allowance_sec),
+            "budget_sec": float(factor) * planned_sec + float(allowance_sec),
+        }
+
+    def _leg_budget_for(
+        self,
+        tools: DroneAgentTools,
+        target: dict[str, Any],
+        operation_name: str,
+    ) -> dict[str, Any] | None:
+        """The leg budget: a fixed --fly-wait-timeout-sec when given, else derived from the leg
+        (fly_leg_budget) with the limits in force; None when no budget applies."""
+        if self.args.fly_wait_timeout_sec > 0.0:
+            return {"budget_sec": float(self.args.fly_wait_timeout_sec), "source": "--fly-wait-timeout-sec"}
+        if self.args.fly_leg_budget_factor <= 0.0:
+            return None
+        try:
+            start = tools._lookup_world_drone_pose(timeout_sec=2.0)
+        except Exception as exc:
+            start = None
+            start_error = str(exc)
+        if start is None:
+            # No start pose, no distance: only the feedback staleness ends this wait.
+            return {"budget_sec": None, "source": "no start pose", "error": start_error}
+        limits, sources = tools.configured_parameters(
+            self.LEG_TIMING_FALLBACKS, timeout_sec=max(2.0, self.args.overview_query_timeout_sec))
+        budget = self.fly_leg_budget(
+            start,
+            target,
+            limits,
+            operation_name=operation_name,
+            factor=self.args.fly_leg_budget_factor,
+            allowance_sec=self.args.fly_leg_budget_allowance_sec,
+            cable_aware_path_length_factor=self.args.cable_aware_path_length_factor,
+        )
+        budget.update({"source": "derived", "start": start, "limits": limits, "limit_sources": sources})
+        return budget
+
+    def _wait_fly_goal_resilient(
+        self,
+        tools: DroneAgentTools,
+        goal_id: str,
+        target: dict[str, Any],
+        *,
+        operation_name: str = "fly_to_position",
+    ) -> ToolResult:
+        """Wait for one fly goal. Two separate limits end a wait that is not healthy:
+
+        - feedback staleness: no goal feedback for --fly-feedback-stale-timeout-sec (wall time),
+          counted from the goal's acceptance until its first feedback. Core publishes feedback
+          about every 0.1 s while a maneuver runs, so this means its maneuver controller or the
+          Custom Operation stopped (N76 int1 2026-12-12: a system shutdown 121 s into the 145 s
+          pylon_2 leg);
+        - the leg budget (_leg_budget_for), in vehicle time: a leg whose feedback keeps coming
+          but that does not end. It is derived from the leg's distance and the configured speed
+          limits with a wide margin, so a long healthy leg on a slow host never reaches it.
+        """
+        budget = self._leg_budget_for(tools, target, operation_name)
+        budget_sec = (budget or {}).get("budget_sec")
         # The vehicle's flight: vehicle time (simulation time in SIM/HIL).
-        wait_deadline = tools._vehicle_deadline(float(max_wait_sec) if max_wait_sec is not None else 0.0)
-        last_feedback_at: float | None = None
+        wait_deadline = tools._vehicle_deadline(float(budget_sec) if budget_sec is not None else 0.0)
+        stale_limit_sec = float(self.args.fly_feedback_stale_timeout_sec)
+        waiting_since = time.time()
         latest_pose: ToolResult | None = None
         latest_idle: ToolResult | None = None
 
@@ -1710,18 +1854,27 @@ class MissionDeployWorkflow:
             data = wait.data if isinstance(wait.data, dict) else {}
             state = str(data.get("state") or wait.message or "")
             if state in {"succeeded", "failed", "cancelled", "rejected"}:
-                return ToolResult(state == "succeeded", data, state)
+                return ToolResult(state == "succeeded", {**data, "leg_budget": budget},
+                                  self._terminal_goal_message(state, data))
 
-            if max_wait_sec is not None and wait_deadline.expired():
-                return ToolResult(False, data, "goal still active after wait timeout")
+            if budget_sec is not None and wait_deadline.expired():
+                return ToolResult(
+                    False,
+                    {"wait": data, "leg_budget": budget, "vehicle": self._vehicle_progress(tools, target)},
+                    self._leg_budget_message(budget, tools, target),
+                )
 
+            # Feedback absent for the limit: since the last feedback, or since acceptance.
             feedback_at = data.get("last_feedback_at")
+            accepted_at = data.get("accepted_at")
             if isinstance(feedback_at, (int, float)):
-                last_feedback_at = float(feedback_at)
-            feedback_stale = (
-                last_feedback_at is not None
-                and time.time() - last_feedback_at > float(self.args.fly_feedback_stale_timeout_sec)
-            )
+                last_sign_of_life = float(feedback_at)
+            elif isinstance(accepted_at, (int, float)):
+                last_sign_of_life = float(accepted_at)
+            else:
+                last_sign_of_life = waiting_since
+            feedback_age_sec = time.time() - last_sign_of_life
+            feedback_stale = feedback_age_sec > stale_limit_sec
 
             latest_idle = self._wait_maneuver_idle(
                 tools,
@@ -1739,22 +1892,94 @@ class MissionDeployWorkflow:
                             "idle": latest_idle.data,
                             "pose": latest_pose.data,
                             "cleanup": cleanup.data,
+                            "leg_budget": budget,
                             "recovered_from": "maneuver idle while operation action remained active",
                         },
                         "maneuver idle and target pose reached while operation action remained active",
                     )
 
             if feedback_stale:
+                context = self._feedback_stale_context(tools, target)
                 return ToolResult(
                     False,
                     {
                         "wait": data,
                         "idle": latest_idle.data if latest_idle else None,
                         "pose": latest_pose.data if latest_pose else None,
+                        "leg_budget": budget,
+                        "feedback_age_sec": feedback_age_sec,
+                        "feedback_stale_timeout_sec": stale_limit_sec,
+                        "context": context,
                     },
-                    "goal feedback stale",
+                    self._feedback_stale_message(data, feedback_age_sec, stale_limit_sec, context),
                 )
             time.sleep(0.1)
+
+    @staticmethod
+    def _terminal_goal_message(state: str, data: dict[str, Any]) -> str:
+        """The goal's end with its cause: a refusal or failure carries the Custom Operation's error
+        (Core's goal rejection reason, e.g. its straight-path conductor guard), never only "failed"
+        (W7 n76-staging 2026-12-12: "wait_return_to_powerline_staging_after_pylons failed: failed")."""
+        if state == "succeeded":
+            return state
+        result = data.get("result") if isinstance(data.get("result"), dict) else {}
+        cause = str(result.get("error") or data.get("error") or "").strip()
+        return f"{state}: {cause}" if cause else state
+
+    @staticmethod
+    def _vehicle_progress(tools: DroneAgentTools, target: dict[str, Any]) -> dict[str, Any]:
+        try:
+            pose = tools._lookup_world_drone_pose(timeout_sec=1.0)
+        except Exception as exc:
+            return {"error": str(exc)}
+        remaining = math.sqrt(sum((float(pose[k]) - float(target[k])) ** 2 for k in ("x", "y", "z")))
+        return {"pose": pose, "distance_to_target_m": remaining}
+
+    def _feedback_stale_context(self, tools: DroneAgentTools, target: dict[str, Any]) -> dict[str, Any]:
+        """What a stale feedback stream means: whether the Core maneuver controller and the Custom
+        Operation still run (a system stop or shutdown ends both), and how far the vehicle is from
+        the target."""
+        context: dict[str, Any] = {"vehicle": self._vehicle_progress(tools, target)}
+        try:
+            status = tools.system("status", timeout_sec=10.0)
+            payload = status.data if isinstance(status.data, dict) else {}
+            text = "\n".join(str(payload.get(key, "")) for key in ("stdout", "display", "message"))
+            entities = {}
+            for entity in ("maneuver_controller", "custom_operation"):
+                match = re.search(rf"\b{entity}\s*:\s*([A-Za-z_]+)", text)
+                entities[entity] = match.group(1) if match else ("unknown" if status.success else "status unavailable")
+            context["entities"] = entities
+        except Exception as exc:
+            context["entities_error"] = str(exc)
+        return context
+
+    @staticmethod
+    def _feedback_stale_message(
+        data: dict[str, Any], age_sec: float, limit_sec: float, context: dict[str, Any]
+    ) -> str:
+        count = int(data.get("feedback_count") or 0)
+        received = f"{count} received before" if count else "none received since the goal was accepted"
+        parts = [f"goal feedback stale: no feedback for {age_sec:.1f} s (limit {limit_sec:.1f} s; {received})"]
+        entities = context.get("entities")
+        if isinstance(entities, dict):
+            parts.append(", ".join(f"{name} {state}" for name, state in entities.items()))
+        distance = (context.get("vehicle") or {}).get("distance_to_target_m")
+        if isinstance(distance, (int, float)):
+            parts.append(f"vehicle {distance:.2f} m from the target")
+        return "; ".join(parts)
+
+    def _leg_budget_message(self, budget: dict[str, Any], tools: DroneAgentTools, target: dict[str, Any]) -> str:
+        progress = self._vehicle_progress(tools, target)
+        where = (f"; vehicle {progress['distance_to_target_m']:.2f} m from the target"
+                 if isinstance(progress.get("distance_to_target_m"), (int, float)) else "")
+        if budget.get("source") == "derived":
+            return (
+                f"leg budget exceeded: the goal is still active after {budget['budget_sec']:.0f} s vehicle time "
+                f"({budget['factor']:g} x the {budget['planned_sec']:.0f} s Core plans for "
+                f"{budget['budget_distance_m']:.1f} m at {budget['directional_speed_m_s']:.2f} m/s, "
+                f"+ {budget['allowance_sec']:.0f} s){where}"
+            )
+        return f"leg budget exceeded: the goal is still active after {budget['budget_sec']:.0f} s ({budget.get('source')}){where}"
 
     def _cleanup_recovered_operation_goal(self, tools: DroneAgentTools, goal_id: str) -> ToolResult:
         cancel = tools.cancel_operation_goal(goal_id, timeout_sec=2.0)
@@ -2469,6 +2694,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--demo-pos-over-corridor-id", default=DEMO_POS_OVER_CORRIDOR_ID)
     parser.add_argument("--demo-pos-pylon-1-id", default=DEMO_POS_PYLON_1_ID)
     parser.add_argument("--demo-pos-pylon-2-id", default=DEMO_POS_PYLON_2_ID)
+    parser.add_argument(
+        "--pylon-return-waypoint-id",
+        default=DEFAULT_PYLON_RETURN_WAYPOINT_ID,
+        help="geometry position the return from the pylon survey reaches cable-aware before the straight leg to the staging",
+    )
     parser.set_defaults(require_pylon_overview=False)
     parser.add_argument("--require-pylon-overview", dest="require_pylon_overview", action="store_true")
     parser.add_argument("--no-require-pylon-overview", dest="require_pylon_overview", action="store_false")
@@ -2489,8 +2719,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--custom-mode-timeout-sec", type=float, default=10.0)
     parser.add_argument("--fly-send-timeout-sec", type=float, default=10.0)
-    parser.add_argument("--fly-wait-timeout-sec", type=float, default=0.0)
-    parser.add_argument("--fly-feedback-stale-timeout-sec", type=float, default=10.0)
+    parser.add_argument(
+        "--fly-wait-timeout-sec",
+        type=float,
+        default=0.0,
+        help="a fixed budget for every fly leg (vehicle time); 0 derives each leg's budget from its distance",
+    )
+    parser.add_argument(
+        "--fly-feedback-stale-timeout-sec",
+        type=float,
+        default=10.0,
+        help="fail a fly leg whose goal gives no feedback for this long (since acceptance or the last feedback)",
+    )
+    parser.add_argument(
+        "--fly-leg-budget-factor",
+        type=float,
+        default=3.0,
+        help="a fly leg's budget: this factor times the duration Core plans for it, plus the allowance; 0 disables it",
+    )
+    parser.add_argument("--fly-leg-budget-allowance-sec", type=float, default=60.0)
+    parser.add_argument(
+        "--cable-aware-path-length-factor",
+        type=float,
+        default=2.0,
+        help="how much longer than the straight line a cable-aware leg's planned path may be, for its budget",
+    )
     parser.add_argument("--cable-aware-fly-attempts", type=int, default=3)
     parser.add_argument("--cable-aware-fly-retry-delay-sec", type=float, default=0.5)
     parser.add_argument("--fly-fallback-idle-timeout-sec", type=float, default=5.0)
