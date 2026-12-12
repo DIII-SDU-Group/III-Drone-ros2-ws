@@ -657,6 +657,9 @@ generator.
     `hover_on_cable_default_z_velocity` and `_yaw_rate` at every reference;
   - hover-by-object reads `hover_by_object_max_euc_dist` and
     `minimum_target_altitude` at use;
+  - the ground estimator reads `ground_estimate_max_rise_m` at every sample
+    ([maneuver lifecycle contract](maneuver-action-lifecycle-contract.md),
+    "Ground Estimate");
   - the in-transit following-error guard (fly-to-position, cable-aware
     fly-to, waypoint path, fly-to-object, hover-by-object) reads
     `transit_following_error_limit_m` and `_duration_s` at every reference it

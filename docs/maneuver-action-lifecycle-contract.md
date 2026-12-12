@@ -321,7 +321,7 @@ was refused, so the record alone shows the geometry.
 ### Altitude floor
 
 A cable-aware path never descends below its altitude floor: the ground
-estimate plus `/control/maneuver_controller/minimum_target_altitude` (0.5 m in
+estimate (Ground Estimate, below) plus `/control/maneuver_controller/minimum_target_altitude` (0.5 m in
 SIM and HIL, 1.0 m on the real profiles), the same altitude every target must
 have. When the start or the target is lower than that (a goal admitted with
 `ignore_altitude`, a start right after take-off), the lower of the two is the
@@ -341,6 +341,74 @@ crossing goes over the top (19.5 m instead of 16.2 m). On the real profiles
 this matters wherever the lowest conductor hangs less than the clearance plus
 the floor above the ground. The floor is in the plan summary on the start
 line (`floor z`).
+
+## Ground Estimate
+
+Every minimum-altitude check measures from one number, the maneuver
+controller's ground estimate: a target's `minimum_target_altitude`
+(FlyToPosition, CableAwareFlyToPosition, every FollowWaypointPath waypoint,
+FlyToObject), the cable-aware planner's altitude floor, the fly-to-object and
+hover-by-object floors and the reference-loss stop. The mission's take-off and
+`StoreMissionOrigin` read it too. Core has no terrain model and no downward
+range sensor, so the estimate is the altitude at which the vehicle last rested
+on the ground, disarmed (the mean of the last `ground_estimate_window_size`
+samples, one every `ground_estimate_update_period_ms`). Until the first rest
+after Core starts it is 0 m, the height of the local frame's origin, which
+PX4 sets where its estimator started (normally on the ground at power-on).
+
+It is the ground at the last landing or take-off point, not under the target.
+On flat ground (the SIM world, a flat field) the two are the same. On sloped
+terrain a target far from the take-off point can be closer to the ground
+below it than `minimum_target_altitude` says, or further; the check guards
+the ground around the take-off point and catches targets given in the wrong
+frame, and nothing guards terrain elsewhere. Line work flies far above the
+minimum (the 12-08 line's conductors are 18.6 m up or more).
+
+A vehicle also rests disarmed where the ground is not, so a rest is learned
+only when it is plausibly the ground:
+
+- never while a cable target is set, the gripper reports a latch, or the
+  awareness places the vehicle on the cable (a cable landing; a hover on the
+  cable that ended and cleared its target while the latch holds; a Core
+  restart on the cable);
+- after a flight (any arming since the last learned rest), not when the rest
+  lies more than `/control/maneuver_controller/ground_estimate_max_rise_m`
+  (1.0 m, every profile; read at each sample, 0 learns every rest off the
+  cable) above the estimate. The vehicle then sits on a conductor, a pylon or a
+  structure, usually put there by a PX4 Land. A lower rest is always learned
+  (the vehicle cannot rest below the terrain), and so is every rest the
+  vehicle is carried to by hand without arming.
+
+Each rest is logged once by the maneuver controller: `Ground estimate:
+learning from the rest at world (x, y, z) m` (INFO), `not learning the rest
+... on the cable` (INFO), or `not learning the rest ... m above the estimate
+after a flight, more than ground_estimate_max_rise_m` (WARN). Every
+minimum-altitude refusal, the fly-to-object clamp and the cable-aware start
+line name the estimate with its source and age, e.g. `ground estimate 0.000 m
+(learned resting disarmed at world (0.12, -0.03, 0.00) m, last sample 312.4 s
+ago); not learned: the rest at world (3.15, 18.60, 2.29) m 25.3 s ago, 2.30 m
+above it, after a flight (a conductor, pylon or structure)`. A mission
+take-off from a rest the estimator held climbs its take-off altitude from the
+rest, not from the lower ground (`GenericModeExecutor`, `Take-off to ... m
+AMSL` line).
+
+Until 2026-12-12 every disarmed rest without a cable target was learned. In
+SIM soak-4 (S011, int3 21:48Z) the soak's operator end (PX4 Hold, then Land
+at the current inspection waypoint over the line) descended through
+conductor 2 and came to rest on conductor 4, 2.3 m up. The estimate became
+2.29 m and the next activation's staging target, 1.62 m up beside the line
+and flown in every earlier activation, was refused: `Target altitude -0.677 m
+above ground estimate 2.294 m is below minimum 0.500 m`. The same rule made a
+vehicle whose hover on the cable ended (target cleared, latch holding) learn
+the conductor's height as ground and then report itself on the ground. The
+soak harness now moves off the line before its Land (the soak runner's
+README).
+
+**In the field.** A PX4 Land (RC or QGC) over the line can put the aircraft
+on a conductor; the WARN line says so, and the estimate keeps the ground it
+took off from. Landing on terrain more than 1 m higher than the take-off
+point keeps the lower ground: the minimum-altitude checks then measure from
+the take-off point, which the refusal line shows.
 
 ## Cable-Aware Planning Start-Up
 
