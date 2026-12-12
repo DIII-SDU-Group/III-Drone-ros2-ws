@@ -96,7 +96,11 @@ along the leg, both end distances, and the remedy
 (`cable_aware_fly_to_position`, which plans an A* path around the conductors).
 A refused goal never takes control: the Custom Operation's cleanup leaves the
 client's hover reference as it was (nothing is stopped, no WARN beyond the
-refusal itself).
+refusal itself). The MCP deploy workflow applies the same rule
+(`validate_direct_path_clearance`, guard distance read at use) before it flies a
+straight leg to a target inside the cable clearance, refuses such a leg when no
+overview is stored, and fails the step with the Custom Operation's error, which
+carries this refusal reason (`tools/III-Drone-MCP/README.md`).
 Until 2026-12-12 a staging fly-to from where the previous activation had
 landed flew through the lowest conductor and hung the SIM vehicle on it
 (soak-2 S006).
