@@ -71,3 +71,103 @@ def test_a_clean_run_tolerates_a_single_warning_in_a_short_flight(tmp_path):
     flight = _flight(tmp_path / "three", {"x": three}, minutes=10.0 / 60.0)
     _, failures = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=5)
     assert failures and "clean run" in failures[0]
+
+
+# -- a PX4 SITL start (SIM flights only) ---------------------------------------------
+
+def _link_line(second: int, text: str, level: str = "Warn ") -> str:
+    return (f"2026-12-10T00:00:{second:02d}.100000+00:00 iii-integration3 bash[2909820]: "
+            f"[00:00:{second:02d}|{level}] {text}")
+
+
+def _sitl_flight(tmp_path: Path, profile: str, journal: list[str], reason: str = "cut") -> Path:
+    flight = _flight(tmp_path, {}, minutes=8.0)
+    (flight / "flight.yaml").write_text(
+        f"profile: {profile}\nstarted_at: '2026-12-10T00:00:00Z'\nended_at: '2026-12-10T00:08:00Z'\n")
+    (flight / "timeline.jsonl").write_text(
+        f'{{"t": "2026-12-10T00:00:00.000Z", "event": "flight_opened", "reason": "{reason}"}}\n')
+    (flight / "logs" / "journal").mkdir()
+    (flight / "logs" / "journal" / "px4_link.log").write_text("\n".join(journal) + "\n")
+    return flight
+
+
+def _sitl_start_journal() -> list[str]:
+    burst = [_link_line(12 + i % 5, f"User callback queue slow (queue size: {10 + i}).") for i in range(26)]
+    return (
+        [_link_line(11, "Discovered 1 component (system_impl.cpp:628)", "Debug")]
+        + burst
+        + [_link_line(13, "User callback queue overflown", "Error"),
+           _link_line(40, "User callback queue slow (queue size: 10).")]
+    )
+
+
+def test_a_sitl_start_burst_is_not_budgeted_on_a_sim_flight(tmp_path):
+    """int3 2026-12-12: PX4 SITL's first seconds after mavsdk_server discovered
+    it gave 26 queue-slow lines in a nominal flight."""
+    flight = _sitl_flight(tmp_path, "sim", _sitl_start_journal())
+    report, failures = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=0.1,
+                                    min_warn_count=1)
+    assert report["sitl_start_queue_slow"] == 26
+    # The overflow and the slow line 29 s after the discovery still count.
+    assert report["warn_error"] == 2
+    assert failures and "clean run" in failures[0]
+    texts = [entry["template"] for entry in report["warnings"]]
+    assert any("overflown" in text for text in texts)
+
+
+def test_a_flight_controller_never_exempts_queue_slow_lines(tmp_path):
+    for profile in ("real", "opti_track", "hil"):
+        flight = _sitl_flight(tmp_path / profile, profile, _sitl_start_journal())
+        report, _ = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=5)
+        assert report["sitl_start_queue_slow"] == 0, profile
+        assert report["warn_error"] == 28, profile
+
+
+def test_a_boot_opened_sim_flight_covers_the_discovery_before_its_journal(tmp_path):
+    """The SIM harness starts SITL seconds before iii system boot opens the
+    flight: the discovery line falls before the flight's journal copy."""
+    # The journal copy may begin a moment before the flight's start stamp.
+    burst = [f"2026-12-09T23:59:59.900000+00:00 iii bash[1]: [23:59:59|Warn ] User callback queue slow (queue size: 10)."]
+    burst += [_link_line(3 + i % 4, f"User callback queue slow (queue size: {10 + i}).") for i in range(19)]
+    flight = _sitl_flight(tmp_path / "boot", "sim", burst, reason="iii_boot")
+    report, failures = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert report["sitl_start_queue_slow"] == 20 and report["warn_error"] == 0 and failures == []
+    # A flight a cut opened has no SITL start at its beginning.
+    flight = _sitl_flight(tmp_path / "cut", "sim", burst, reason="cut")
+    report, _ = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert report["sitl_start_queue_slow"] == 0 and report["warn_error"] == 20
+
+
+def test_the_profile_falls_back_to_the_flight_tree(tmp_path):
+    flight = tmp_path / "sim" / "2026-12-10" / "2026-12-10_00-00-00Z"
+    flight.mkdir(parents=True)
+    assert budget.flight_profile(flight) == "sim"
+    (flight / "flight.yaml").write_text("profile: opti_track\n")
+    assert budget.flight_profile(flight) == "opti_track"
+
+
+def test_a_rediscovery_right_after_a_heartbeat_timeout_stays_budgeted(tmp_path):
+    """soak-1 2026-12-12 06:40:32: PX4 SITL's heartbeat stopped for 3 s under
+    load mid-flight and the server rediscovered it at once: no SITL start."""
+    journal = [
+        _link_line(30, "heartbeats timed out (system_impl.cpp:391)", "Info "),
+        _link_line(30, "Discovered 1 component (system_impl.cpp:628)", "Debug"),
+    ] + [_link_line(31, f"User callback queue slow (queue size: {10 + i}).") for i in range(5)]
+    flight = _sitl_flight(tmp_path, "sim", journal)
+    report, _ = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert report["sitl_start_queue_slow"] == 0 and report["warn_error"] == 5
+    # A SITL restart: the timeout (its teardown) long before the discovery.
+    journal[0] = _link_line(0, "heartbeats timed out (system_impl.cpp:391)", "Info ")
+    flight = _sitl_flight(tmp_path / "restart", "sim", journal)
+    report, _ = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert report["sitl_start_queue_slow"] == 5 and report["warn_error"] == 0
+
+
+def test_a_deep_queue_at_a_sitl_start_still_counts(tmp_path):
+    """The leaked connection-state fan-out (2026-12-11) reached 98 at SITL
+    starts; the SITL-start flood itself peaked at 27."""
+    journal = [_link_line(11, "Discovered 1 component (system_impl.cpp:628)", "Debug")]
+    journal += [_link_line(12, f"User callback queue slow (queue size: {size}).") for size in range(10, 99)]
+    flight = _sitl_flight(tmp_path, "sim", journal)
+    report, _ = budget.check(flight, clean=True, max_per_min=60, min_count=20, max_warn_per_min=5)
+    assert report["sitl_start_queue_slow"] == 40 and report["warn_error"] == 49
