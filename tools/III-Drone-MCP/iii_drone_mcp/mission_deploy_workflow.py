@@ -28,6 +28,9 @@ GEOMETRY_POSITION_SECTIONS = ("mission_start_positions", "drone_positions", "dem
 DEMO_POS_OVER_CORRIDOR_ID = "pos_over_corridor"
 DEMO_POS_PYLON_1_ID = "pos_pylon_1"
 DEMO_POS_PYLON_2_ID = "pos_pylon_2"
+# The low corridor-side position the return from the pylon survey flies to cable-aware before the
+# short straight leg in to the powerline staging (outside the cable clearance, below the conductors).
+DEFAULT_PYLON_RETURN_WAYPOINT_ID = DEFAULT_INSPECTION_MISSION_START_POSITION_ID
 DEFAULT_TARGET = {
     "position_id": "mid_corridor_taken_off_conductors_visible",
     "frame_id": "world",
@@ -1093,6 +1096,16 @@ class MissionDeployWorkflow:
         conductors; the canonical low staging pose can. Keep the high pose in
         PX4 Hold while external-mode readiness is restored, fly back to the
         observation pose, then hand control to Hold again for the mapper wait.
+
+        The way down never flies straight from over the corridor: that line
+        passes about 0.4 m from the top conductor, and Core's straight-path
+        conductor guard refuses it at goal admission (W7 n76-staging,
+        2026-12-12; before the guard it flew through). The staging itself lies
+        inside the cable clearance, so the cable-aware flight cannot end
+        there either. The return therefore flies cable-aware to the low
+        corridor-side waypoint (--pylon-return-waypoint-id), then the short
+        straight leg in to the staging, which the guard still checks (SIM:
+        3.2 m from the nearest conductor).
         """
         self._ensure_custom_operation_mode_settable(tools, "powerline_refresh")
         self._step(
@@ -1101,6 +1114,16 @@ class MissionDeployWorkflow:
                 timeout_sec=self.args.custom_mode_timeout_sec,
                 postcondition_timeout_sec=self.args.custom_mode_timeout_sec,
             ),
+        )
+        waypoint = self._required_geometry_target(self.args.pylon_return_waypoint_id, tools)
+        self._fly_to_target(
+            tools,
+            waypoint,
+            operation_name="cable_aware_fly_to_position",
+            start_step_name="start_cable_aware_return_to_corridor_side_after_pylons",
+            wait_step_name="wait_cable_aware_return_to_corridor_side_after_pylons",
+            pose_step_name="wait_pose_at_corridor_side_after_pylons",
+            ignore_altitude=True,
         )
         self._fly_to_target(
             tools,
@@ -2469,6 +2492,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--demo-pos-over-corridor-id", default=DEMO_POS_OVER_CORRIDOR_ID)
     parser.add_argument("--demo-pos-pylon-1-id", default=DEMO_POS_PYLON_1_ID)
     parser.add_argument("--demo-pos-pylon-2-id", default=DEMO_POS_PYLON_2_ID)
+    parser.add_argument(
+        "--pylon-return-waypoint-id",
+        default=DEFAULT_PYLON_RETURN_WAYPOINT_ID,
+        help="geometry position the return from the pylon survey reaches cable-aware before the straight leg to the staging",
+    )
     parser.set_defaults(require_pylon_overview=False)
     parser.add_argument("--require-pylon-overview", dest="require_pylon_overview", action="store_true")
     parser.add_argument("--no-require-pylon-overview", dest="require_pylon_overview", action="store_false")

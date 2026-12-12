@@ -2593,6 +2593,7 @@ class DroneAgentTools:
             "demo_pos_over_corridor_id",
             "demo_pos_pylon_1_id",
             "demo_pos_pylon_2_id",
+            "pylon_return_waypoint_id",
             "mission_catalog_id",
             "mission_mode",
             "px4_timeout_sec",

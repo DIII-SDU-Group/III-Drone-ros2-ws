@@ -824,6 +824,7 @@ class DroneMcpServer:
                         "demo_pos_over_corridor_id": {"type": "string"},
                         "demo_pos_pylon_1_id": {"type": "string"},
                         "demo_pos_pylon_2_id": {"type": "string"},
+                        "pylon_return_waypoint_id": {"type": "string"},
                         "mission_catalog_id": {
                             "type": "string",
                             "description": "Optional installed mission catalog ID to select before activation. If omitted, reach_cable selects reach-charge-leave-experimental and inspection_demo selects inspection-production.",
