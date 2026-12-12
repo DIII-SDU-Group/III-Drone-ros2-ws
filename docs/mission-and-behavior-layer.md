@@ -259,22 +259,59 @@ corridor: the provider lists in `depart_stop_indices` (and, for Leave Cable's
 single return path, `return_stop_indices`) every corner whose blend triangle
 would reach into the corridor band below half the top clearance above the
 highest conductor; the path stops there instead (the first return waypoint
-below the conductor always stops). The corridor band is centred on the
-middle point, halfway across the largest lateral gap between adjacent stored
-conductors, and spans `/behavior/inside_powerline_xy_distance_threshold_m`
-either side. The boundary waypoint lies `/behavior/horizontal_clearance_m`
-outside the entry-side outer conductor. It is also at least one
+below the conductor always stops).
+
+**Corridor frame.** Every decision of the approach is made on values that a
+few centimetres of overview noise cannot reorder; the stored overview differs
+per session (N85, 2026-12-12):
+
+- The corridor band is centred on the middle of the stored conductors' full
+  sideways spread and spans `/behavior/inside_powerline_xy_distance_threshold_m`
+  either side. When a conductor moves 10 cm, the band moves at most 10 cm. A
+  start within the band is inside the corridor.
+- Each side's outer column is its outermost conductor plus every conductor
+  within 0.5 m of it sideways (a vertical stack). The side's target is the
+  column's lowest conductor, the only one reachable from below. Clearances and
+  the start's side are measured from the column's outermost lateral.
+- The entry side is the side whose target is higher, so there is more room
+  under it. Targets within 0.5 m of each other in height tie (horizontal and
+  vertical double-circuit lines). On a tie the side the start is on enters,
+  and no start is sent over the top for a few centimetres of height.
+- The widest lateral gap between neighbouring conductors only places the
+  inside-corridor waypoint, where a start inside the band passes between the
+  conductors. Gaps within 0.5 m of the widest tie. On a tie the one nearest
+  the entry side's outer conductor is used.
+- The over-the-top crossing altitude is the highest crossing altitude over
+  all stored conductors, so conductors of equal height give the same altitude
+  whichever of them counts as the top.
+
+The boundary waypoint lies `/behavior/horizontal_clearance_m` outside the
+entry-side outer conductor. It is also at least one
 `fly_to_position_blend_radius` (plus twice the arrival tolerance) outside the
 band, so the boundary corner's blend stays outside the band and the route does
-not stop there. Before 2026-12-12 (N82) that margin was only the arrival
-tolerance. On the SIM line the two largest gaps differ by about 6 cm, so
-mapper noise could split the sides at the other gap. That moved the middle
-point about 1.6 m towards the entry side, and the boundary corner then stopped
-for about 0.3 s (W7 5.3). The flight record names every planned rest: the
-mission logs `depart[i] stops: a blend there would cut into the corridor
-(blend triangle entry/corner/exit lateral ... m from the middle point (band
-+-T m), z ...)`, and the split line gives the largest gap, the next largest gap
-and the middle point. Core's `FollowWaypointPath: planned prefix ...` line
+not stop there (N82). Until N85 the band was centred halfway across the widest
+gap. On the SIM line the two widest gaps differ by about 6 cm, so overview
+noise split the conductors at either gap. The band then moved 1.6 m, the
+boundary waypoint lay 2.0 m or 3.2 m outside the conductor, and the boundary
+corner stopped for 0.3 s (W7 5.3). Now it lies 2.4 m outside it with either
+overview. On real lines with equal heights the entry side, and with it the
+target conductor, was decided by noise. A start outside the other conductor
+then crossed over the top. On a vertical stack the upper conductor could be
+the target, and its sensing position lay between two conductors.
+
+Which conductor was targeted, and why, can be read from the flight record. The
+mission logs one `Corridor frame:` line per route plan. It gives the band
+centre and half spread, every conductor's lateral from the centre, the gaps,
+the inside-corridor waypoint's gap with the widest and runner-up gap and the
+margin, each outer column with its target height, and the entry side with its
+reason (`target ... m higher` or `the start's side`). The next line,
+`Route <class>: corridor boundary waypoint ... m from the band centre (... m
+outside the entry outer conductor)`, names the route class:
+`inside_direct`, `inside_same_side_exterior`, `entry_side_exterior`,
+`over_top_from_between` or `over_top_from_opposite_side`. Each planned rest is
+logged as `depart[i] stops: a blend there would cut into the corridor (blend
+triangle entry/corner/exit lateral ... m from the band centre (band +-T m),
+z ...)`. Core's `FollowWaypointPath: planned prefix ...` line
 ends with `rests at waypoint(s) i of n` or `no rest before the end`, so a dip
 of the reference to zero speed reads as planned or as a stall. A blended `FlyToPosition`
 (`blend_to_next`) hands over in motion only to another `FlyToPosition`, which
@@ -304,6 +341,23 @@ pylon overview (0.04: 1.4 m at HCA), or plus
 `/behavior/top_crossing_unknown_span_sag_m` (1.5 m) without one, plus
 `top_clearance_m` (`real` 3.5 m, `sim` 2.0 m). The mission log line
 `Over-the-top crossing altitude` gives the terms.
+
+The corridor inspection (`PhaseWaypointProvider`) flies one leg beside each
+side, at that side's highest conductor, `/inspection_demo/inspection_clearance_m` outside its
+outermost conductor. Its sides follow the same stable rules (N85). The top
+conductor is the cross-section reference and belongs to neither side: the
+highest conductor, at least 1.5 m above every other one, lying sideways
+between the two outer columns. Every other conductor belongs to the side of
+the band centre it lies on. Until N85 the top conductor was left out only when
+it lay within a quarter of the half spread from the spread's middle, and the
+others were split at the widest gap. On the HCA line of 2026-12-08 the top
+conductor (236, 3.1 m above the next) lies at 0.31 of the half spread. It
+usually counted to the side of 194 and 232, and that leg flew at its height
+(24.6 m). In 7 % of 10 cm perturbations of the overview it was left out, and
+the leg flew at 21.5 m. Now the leg always flies at 21.5 m, the height of 194,
+as on the SIM line. The mission logs one `Corridor sides:` line per route: the
+band centre, whether a top conductor was left out, and each side's conductor
+count, outer conductor, leg lateral and leg height.
 
 ### 5.4 Fault-Injection Exercises
 
