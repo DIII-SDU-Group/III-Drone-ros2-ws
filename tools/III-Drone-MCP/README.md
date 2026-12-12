@@ -133,6 +133,16 @@ needed, activates CustomOperation, flies to the staging pose, waits until the
 waits for the configured number of published powerline lines, stores the
 powerline overview, then activates the mission mode.
 
+With `--require-pylon-overview` it then surveys the pylons: cable-aware to the
+over-corridor position, straight to the two pylon positions and back over the
+corridor. The way down to the staging pose is two legs: cable-aware to
+`--pylon-return-waypoint-id` (default `low_entry_side`, low on the corridor
+side and outside the cable clearance), then the short straight leg in to the
+staging pose. A straight line from over the corridor passes the top conductor
+(about 0.4 m in SIM), and Core's straight-path conductor guard
+(`straight_path_min_cable_distance_m`) refuses it; the staging pose is inside
+the cable clearance, so a cable-aware flight cannot end there either.
+
 The same sequence is exposed through MCP as nonblocking tools:
 
 - `workflow.start_mission_deploy`

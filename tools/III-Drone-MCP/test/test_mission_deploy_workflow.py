@@ -588,6 +588,9 @@ def test_pylon_survey_hands_control_to_px4_hold_before_refreshing_overview(tmp_p
 
 
 def test_powerline_refresh_returns_to_visible_staging_pose_and_holds(tmp_path):
+    """The way down from over the corridor: cable-aware to the corridor-side waypoint, then the
+    short straight leg in (a straight line from over the corridor passes the top conductor and
+    Core's straight-path guard refuses it; W7 n76-staging)."""
     workflow = _workflow(tmp_path)
     calls = []
     tools = SimpleNamespace(
@@ -601,7 +604,11 @@ def test_powerline_refresh_returns_to_visible_staging_pose_and_holds(tmp_path):
         ),
     )
     target = {"frame_id": "world", "x": 1.0, "y": 2.0, "z": 0.6, "yaw": 0.0}
+    waypoint = {"frame_id": "world", "x": 4.9, "y": -4.3, "z": 1.7, "yaw": -0.45}
     workflow._ensure_custom_operation_mode_settable = lambda _tools, label: calls.append(("ready", label))
+    workflow._required_geometry_target = lambda position_id, _tools: (
+        calls.append(("geometry", position_id)) or waypoint
+    )
     workflow._fly_to_target = lambda _tools, observed_target, **kwargs: calls.append(
         ("fly", observed_target, kwargs)
     )
@@ -614,7 +621,19 @@ def test_powerline_refresh_returns_to_visible_staging_pose_and_holds(tmp_path):
 
     assert calls[0] == ("ready", "powerline_refresh")
     assert calls[1][0] == "activate"
-    assert calls[2] == (
+    assert calls[2] == ("geometry", "low_entry_side")
+    assert calls[3] == (
+        "fly",
+        waypoint,
+        {
+            "operation_name": "cable_aware_fly_to_position",
+            "start_step_name": "start_cable_aware_return_to_corridor_side_after_pylons",
+            "wait_step_name": "wait_cable_aware_return_to_corridor_side_after_pylons",
+            "pose_step_name": "wait_pose_at_corridor_side_after_pylons",
+            "ignore_altitude": True,
+        },
+    )
+    assert calls[4] == (
         "fly",
         target,
         {
@@ -625,13 +644,21 @@ def test_powerline_refresh_returns_to_visible_staging_pose_and_holds(tmp_path):
             "ignore_altitude": True,
         },
     )
-    assert calls[3][0:2] == ("px4", "hold_direct")
-    assert calls[4] == ("pose", target)
+    assert calls[5][0:2] == ("px4", "hold_direct")
+    assert calls[6] == ("pose", target)
     assert [step["name"] for step in workflow.steps[-3:]] == [
         "activate_custom_operation_for_powerline_refresh",
         "select_hold_at_powerline_staging_after_pylons",
         "verify_powerline_staging_pose_in_hold",
     ]
+
+
+def test_pylon_return_waypoint_is_configurable(tmp_path):
+    args = build_parser().parse_args(
+        ["--artifact-dir", str(tmp_path), "--pylon-return-waypoint-id", "low_opposite_side"]
+    )
+    assert args.pylon_return_waypoint_id == "low_opposite_side"
+    assert build_parser().parse_args(["--artifact-dir", str(tmp_path)]).pylon_return_waypoint_id == "low_entry_side"
 
 
 def test_staging_ftp_passes_ignore_altitude_to_operation_goal(tmp_path):
