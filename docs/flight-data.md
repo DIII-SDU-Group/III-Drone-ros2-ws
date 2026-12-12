@@ -617,9 +617,11 @@ the flight record, so a late result shows where it waited:
    with the error).
 
 The MCP's goal records (`operation.goal_status`, and each leg's step in a
-deploy workflow's `status.json`) carry `result_received_at`, the time the
-result reached the MCP. SIM, int1, 2026-12-12 (N86): Core to the Custom
-Operation 1-8 ms, the Custom Operation to the MCP 10-230 ms.
+deploy workflow's `status.json`) carry `completed_at`, the time the result
+reached the MCP (a fly leg's wait spins for the result, so it takes it on
+arrival). SIM, int1, 2026-12-12 (N86, 26 legs after the fix): Core to the
+Custom Operation 1.0-4.8 ms; the Custom Operation to the Runtime API 2.8-13.6
+ms; to the deploy workflow's MCP 1.4-10.3 ms.
 
 ### Requests
 
