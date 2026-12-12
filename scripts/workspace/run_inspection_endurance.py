@@ -395,6 +395,9 @@ def execute(args: argparse.Namespace) -> Path:
 # Best-effort sensor streams can lose samples in the recorder (more over the
 # Pi/workstation link in HIL). That is a recording-completeness metric, not a
 # flight-system quirk (user decision), so it is reported separately.
+# flight_recorder logs the total at INFO unless a reliable topic has a gap
+# (docs/flight-data.md "Transport loss"); its per-topic lines are WARN only
+# for such a gap, which stays a finding.
 RECORDING_LOSS = re.compile(r"Number of messages lost on the transport layer: (\d+)")
 # rosbag2 0.26 (Jazzy) finds no message definition for the action status and
 # feedback topics an all-topics recording includes; it records their data and
@@ -403,7 +406,7 @@ RECORDING_LOSS = re.compile(r"Number of messages lost on the transport layer: (\
 RECORDING_MISSING_DEFINITION = re.compile(
     r"Message definition for topic '([^']+)' with type '[^']+' not found\. "
     r"Message definition will be left empty in bag\.")
-LOG_LINE = re.compile(r"^\[(ERROR|WARN|FATAL)\] \[(\d+)\.\d+\] \[([^\]]+)\]: (.*)$")
+LOG_LINE = re.compile(r"^\[(ERROR|WARN|FATAL|INFO)\] \[(\d+)\.\d+\] \[([^\]]+)\]: (.*)$")
 
 
 def message_pattern(message: str) -> str:
@@ -437,6 +440,8 @@ def summarize_log_lines(lines: list[str], since_epoch: float, until_epoch: float
         loss = RECORDING_LOSS.search(message)
         if loss and node.startswith("rosbag2_recorder"):
             recording_lost_messages += int(loss.group(1))
+            continue
+        if level == "INFO":
             continue
         missing_definition = RECORDING_MISSING_DEFINITION.search(message)
         if missing_definition and node.startswith("rosbag2"):

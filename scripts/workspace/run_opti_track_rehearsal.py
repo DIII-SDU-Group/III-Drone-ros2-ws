@@ -321,7 +321,8 @@ def mode_loop(loops: int) -> dict[str, Any]:
 # --- judging -------------------------------------------------------------------
 
 def log_scan_script(root: str, since_epoch: float) -> str:
-    """Python run on the runtime host: WARN/ERROR/FATAL lines of the flights' logs since ``since_epoch``.
+    """Python run on the runtime host: WARN/ERROR/FATAL lines of the flights' logs since ``since_epoch``,
+    and the recorder's transport-loss total (INFO when no reliable topic has a gap).
 
     Every flight written during the run (each cut opens a new one): its
     logs/<node>/output.log and logs/journal/<unit>.log (node ``journal/<unit>``),
@@ -332,7 +333,8 @@ def log_scan_script(root: str, since_epoch: float) -> str:
         "import json,os,re\n"
         f"root={root!r}; since={since_epoch!r}\n"
         "date=re.compile(r'^\\d{4}-\\d{2}-\\d{2}$')\n"
-        "level=re.compile(r'\\[(WARN|ERROR|FATAL)\\] \\[(\\d+\\.\\d+)\\]'); out=[]; seen=set()\n"
+        "level=re.compile(r'\\[(WARN|ERROR|FATAL|INFO)\\] \\[(\\d+\\.\\d+)\\]'); out=[]; seen=set()\n"
+        f"loss={RECORDING_LOSS.pattern!r}\n"
         "for d,_,fs in os.walk(root):\n"
         "  parts=os.path.relpath(d,root).split(os.sep)\n"
         "  if len(parts)!=4 or not date.match(parts[0]) or parts[2]!='logs': continue\n"
@@ -343,6 +345,7 @@ def log_scan_script(root: str, since_epoch: float) -> str:
         "    for line in open(p,errors='replace'):\n"
         "      m=level.search(line)\n"
         "      if not m or float(m.group(2))<since: continue\n"
+        "      if m.group(1)=='INFO' and not re.search(loss,line): continue\n"
         "      line=line[m.start():].strip()\n"
         "      if line in seen: continue\n"
         "      seen.add(line)\n"
