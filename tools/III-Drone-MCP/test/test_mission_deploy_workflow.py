@@ -1099,7 +1099,7 @@ def test_an_arrived_vehicle_without_a_result_is_not_a_finished_leg(tmp_path, clo
     assert result.message.startswith("goal feedback stale")
 
 
-def test_the_mcp_records_when_the_result_arrived(monkeypatch):
+def test_spinning_for_a_goal_takes_its_result_when_it_arrives(monkeypatch):
     from iii_drone_mcp import agent_tools
 
     class _Future:
@@ -1142,8 +1142,7 @@ def test_the_mcp_records_when_the_result_arrived(monkeypatch):
         reference_frame="world", kwargs={"require_maneuver_controller_ready": False})
     assert started.success, started.message
     goal_id = started.data["goal_id"]
-    assert started.data["result_received_at"] is None
+    assert started.data["state"] == "active" and started.data["completed_at"] is None
     status = tools.spin_operation_goal(goal_id, timeout_sec=0.1)
     assert status.message == "succeeded"
-    assert status.data["result_received_at"] is not None
-    assert status.data["completed_at"] >= status.data["result_received_at"]
+    assert status.data["completed_at"] is not None

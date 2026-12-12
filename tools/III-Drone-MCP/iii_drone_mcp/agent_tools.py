@@ -153,9 +153,6 @@ class OperationGoalRecord:
     result: Any = None
     error: str | None = None
     ros_goal_id: str | None = None
-    # When the goal's result reached this process (the result future's done callback): the
-    # last hop's latency is result_received_at minus the Custom Operation's result line.
-    result_received_at: float | None = None
 
 
 def _gripper_response_name(code: int) -> str:
@@ -704,12 +701,6 @@ class DroneAgentTools:
             ros_goal_id=self._ros_goal_id(goal_handle),
         )
         self._operation_goals[goal_id] = record
-
-        def on_result(_future: Any) -> None:
-            if record.result_received_at is None:
-                record.result_received_at = time.time()
-
-        result_future.add_done_callback(on_result)
         self._poll_operation_goal(record)
         return ToolResult(True, self._operation_goal_snapshot(record), f"{action_name} goal accepted")
 
@@ -725,7 +716,8 @@ class DroneAgentTools:
 
         A waiter that sleeps between single spin_once calls handles one ready callback per
         pass, and one that spins inside other helpers receives the result where it does not
-        look; this takes the result the moment it arrives.
+        look; this takes the result the moment it arrives, so the goal's completed_at is when
+        the result reached this process.
         """
         record = self._operation_goals.get(goal_id)
         if record is None:
@@ -1334,7 +1326,6 @@ class DroneAgentTools:
             "started_at": record.started_at,
             "accepted_at": record.accepted_at,
             "completed_at": record.completed_at,
-            "result_received_at": record.result_received_at,
             "cancel_requested_at": record.cancel_requested_at,
             "cancelled_at": record.cancelled_at,
             "failed_at": record.failed_at,
