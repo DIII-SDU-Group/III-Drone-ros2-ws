@@ -27,6 +27,14 @@ def test_lines_are_classified_and_templated():
         "2026-12-03T15:19:07.855394+00:00 iii bash[777]: <4>WARNING [iii.daemon] request start refused: x")
     assert (level, logger, message) == ("WARN", "iii.daemon", "request start refused: x")
     assert budget.template("pose 1.25 m after 3 s (pid 4411)") == "pose # m after # s (pid #)"
+    # The PX4 link's journal (mavsdk_server): its warnings and errors count.
+    level, logger, message, seconds = budget.classify(
+        "2026-12-12T06:40:32.535491+00:00 iii-integration3 bash[397350]: [06:40:32|Error] User callback queue overflown")
+    assert (level, logger, message) == ("ERROR", "mavsdk", "User callback queue overflown") and seconds > 0
+    assert budget.classify("[06:40:32|Warn ] User callback queue slow (queue size: 10).")[0] == "WARN"
+    assert budget.classify("[06:21:34|Debug] MAVLink: info: Disarmed by landing")[0] == "DEBUG"
+    # PX4's acks of the commands III's ROS side sent: normal operation.
+    assert budget.classify("[06:22:55|Warn ] Received ack for not-existing command: 176! Ignoring...")[0] == "INFO"
 
 
 def test_a_spamming_template_fails_and_a_quiet_flight_passes(tmp_path):

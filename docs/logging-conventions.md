@@ -20,6 +20,17 @@ rules keep the logs useful; `scripts/lint/check_logging.py` and
 An expected refusal (the system is not booted, no capability, invalid
 input) is one WARN line: never a traceback, never ERROR.
 
+**The aircraft log at INFO.** The devcontainer's `setup/node_log_levels.bash`
+runs the maneuver controller, trajectory generator, mission executor,
+behaviour trees and PX4 modes at DEBUG; a Pi's `/etc/iii/runtime.env` sets no
+`<NODE>_LOG_LEVEL`, so every node logs at INFO on `real`, `opti_track` and
+`hil` (flight.yaml `runtime.log_levels` says which levels a flight ran with).
+A decision or fact that an investigation needs (a goal accepted and with
+which request, an operation's outcome, the values a guard decided on) is
+INFO or above, never DEBUG only: a SIM investigation that leans on DEBUG lines
+has none of them on the aircraft
+([flight record audit](flight-record-diagnosability-audit-2026-12-12.md)).
+
 ## 2. Rate
 
 A log reachable from a subscription, a timer, a behavior-tree tick or a
