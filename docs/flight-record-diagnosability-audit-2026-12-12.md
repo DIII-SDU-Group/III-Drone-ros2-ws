@@ -11,8 +11,8 @@ any issue that arose during the flight. The test objects are SIM records of
 the 2026-12-11/12 weekend (W7 and the SIM soak); the verdict is about what a
 record of the same flight on `real` would contain.
 
-Short answer: before this change, 5 of the 12 weekend findings were fully
-derivable from a `real` record alone, 5 partly and 2 not. The gaps were the
+Short answer: before this change, 5 of the 11 weekend findings were fully
+derivable from a `real` record alone, 4 partly and 2 not. The gaps were the
 aircraft's log level (INFO; SIM investigations leaned on DEBUG lines), how
 the processes were started (environment, command lines), the outcome of a
 Custom Operation, the cause of a mission's end, PX4's mode changes in the
@@ -198,7 +198,38 @@ and bag receive times are wall time. Documented in [Flight data](flight-data.md)
   loss or crash.
 - `real` records every topic already: no recording change there.
 
-## 6. Open items
+## 6. Verification
+
+- Tests: Supervision (`test_flight_data_runtime_record.py`: environment
+  filter, secrets, process tree snapshot on a fake `/proc`, the controller's
+  runtime note and process snapshots, service starts, `px4_mode`, the Mission
+  Exit cause, quiet idle flights, the journal tail; the manifest contract in
+  `test_flight_data_recorder.py`), Contracts (`check_runtime`), Core (the
+  producer's gap, with the W7 6.4 values), the CLI's complete-flight fixture,
+  the log budget's classifier. The FAST suite on int1 passed every stage but
+  the CLI fixture (fixed after, CLI flight tests 51/51); the logging lint is
+  clean on every III package; the Configuration schema and freshness checks
+  pass (no parameter changed).
+- SIM on int2 (sim-slot PASS, RTF mean 0.98), one soak cycle of
+  `inspection-production` (flight `2026-12-12_12-43-20Z`): `runtime` and
+  `processes.jsonl` written; 16 `px4_mode` events (Hold, Takeoff, External 6
+  for the Custom Operation, Inspection Demo, Reach Cable, Land on the cable,
+  Cable Charging, Leave Cable, Hold, Land); `mission_ended` with `exit_reason:
+  operator mode change`, `px4_mode: Hold`; 15 `goal accepted` lines; the
+  Custom Operation's dispatch with its arguments and both outcome lines
+  (`cable_aware_fly_to_position` failed after 0.2 s, `fly_to_position`
+  succeeded after 27.6 s). `verify` warned only that the boot-level services
+  started in that flight had no command line; fixed (a service start names no
+  pid), and the next flights verified `runtime OK, 16/16 processes' command
+  lines`.
+- Found on the way, outside this change (for the coordinator): in that cycle
+  the cable-aware staging fly-to failed at once with `CableAwareTrajectoryPlanner:
+  generated trajectory violates cable clearance: reference 21 of 77 at
+  [1.32, -1.15, 2.28] is 2.00 m from line 3`: the planner rejected its own
+  path at exactly the clearance (likely the same float/limit equality class
+  as S008); the harness then staged with a plain fly-to.
+
+## 7. Open items
 
 - **User decision: the aircraft log level.** Recommended default: keep INFO
   on the aircraft (CPU, and the 12-09 audit's budget) and keep SIM at DEBUG
