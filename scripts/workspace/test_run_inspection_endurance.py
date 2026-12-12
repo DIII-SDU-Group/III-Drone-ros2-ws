@@ -146,6 +146,23 @@ def test_recorder_transport_loss_is_a_metric_not_a_quirk() -> None:
     assert summary["counts"]["WARN"] == 1
 
 
+def test_recorder_info_loss_total_is_the_metric_and_info_lines_are_no_findings() -> None:
+    # flight_recorder (N70): per-topic lines, then the total at INFO when no
+    # reliable topic has a gap; at WARN (with a WARN per gap topic) when one has.
+    lines = ["[INFO] [150.1] [rosbag2_recorder]: Messages lost on the transport layer on '/clock' "
+             "(reliable, at a publisher match): 1; published before the subscription matched",
+             "[INFO] [150.2] [rosbag2_recorder]: Number of messages lost on the transport layer: 0 "
+             "(reliable topics 0, best-effort topics 0; not counted: 1 published before a publisher match)",
+             "[INFO] [150.3] [mission_executor]: Mode started",
+             "[WARN] [160.1] [rosbag2_recorder]: Messages lost on the transport layer on '/tf' (reliable): 3 "
+             "while recording; the publisher dropped them from its history before the recorder took them",
+             "[WARN] [160.2] [rosbag2_recorder]: Number of messages lost on the transport layer: 3 "
+             "(reliable topics 3, best-effort topics 0; not counted: 0 published before a publisher match)"]
+    summary = endurance.summarize_log_lines(lines, 0, 200)
+    assert summary["recording_lost_messages"] == 3
+    assert summary["counts"] == {"ERROR": 0, "WARN": 1, "FATAL": 0}
+
+
 def test_final_vehicle_status_is_captured_once_and_reused(tmp_path: Path) -> None:
     run_dir = write_run(tmp_path, cycles=[cycle("2026-09-28T06:10:00+00:00"),
                                           cycle("2026-09-28T06:20:00+00:00")])

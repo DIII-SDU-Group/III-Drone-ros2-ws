@@ -46,6 +46,24 @@ def test_log_scan_reads_the_flights_node_and_journal_logs(tmp_path: Path) -> Non
                            "line": "[ERROR] [1790575302.3] [runtime_api]: broken"}
 
 
+def test_log_scan_keeps_the_recorders_info_loss_total(tmp_path: Path) -> None:
+    # flight_recorder logs the transport-loss total at INFO when no reliable
+    # topic has a gap (N70); the metric still needs it, the per-topic INFO lines not.
+    since = 1790575300.0
+    flight = tmp_path / "2026-12-02" / "2026-12-02_14-02-10Z" / "logs"
+    write(flight / "ros2_bag" / "output.log",
+          "[INFO] [1790575301.0] [rosbag2_recorder]: Messages lost on the transport layer on '/fmu/out/x' "
+          "(best effort): 2; a best-effort sample that does not arrive is not resent\n"
+          "[INFO] [1790575301.1] [rosbag2_recorder]: Number of messages lost on the transport layer: 2 "
+          "(reliable topics 0, best-effort topics 2; not counted: 1 published before a publisher match)\n",
+          since + 10)
+    script = rehearsal.log_scan_script(str(tmp_path), since)
+    result = subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, check=True)
+    items = json.loads(result.stdout)
+    assert [item["level"] for item in items] == ["INFO"]
+    assert rehearsal.RECORDING_LOSS.search(items[0]["line"]).group(1) == "2"
+
+
 def test_log_scan_of_a_missing_tree_finds_nothing(tmp_path: Path) -> None:
     script = rehearsal.log_scan_script(str(tmp_path / "absent"), 0.0)
     result = subprocess.run([sys.executable, "-"], input=script, capture_output=True, text=True, check=True)

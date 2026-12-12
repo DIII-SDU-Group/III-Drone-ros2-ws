@@ -234,7 +234,8 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   recorder needs 1.6-2.6 s to subscribe, which left the seconds after
   every disarm unrecorded (the 12-08 review, R-8); the bags now overlap. The recorder keeps discovering topics (every 100 ms), so publishers that
   appear later (PX4 topics once the agent connects, nodes started later) are
-  recorded. Its own output goes to `logs/ros2_bag/output.log`.
+  recorded. Its own output goes to `logs/ros2_bag/output.log`, which ends
+  with the topics that lost samples in the middleware ("Transport loss" below).
 - **III logs.** Every process III runs (each managed entity, each boot-level
   and stack service, the live visualization) has its captured output in the
   open flight's `logs/<process>/output.log`, switching at each cut. A log was
@@ -467,6 +468,39 @@ not the bytes. Replaying the 12-08 flight 14-36-17Z into each recorder setting
 - `/sensor/mmwave/points` is exactly the x, y, z of `/sensor/mmwave/points_full`
   (same stamp and frame; all 17,243 pairs of 14-36-17Z), but it is 2 % of the
   messages and the topic `pl_mapper` and `iii viz play` consume: both stay.
+
+### Transport loss
+
+rosbag2 counts the samples the middleware reports lost to the recorder's
+subscriptions and logged one total at the end of each recording ("Number of
+messages lost on the transport layer: N", WARN), naming the topics only at
+DEBUG. `flight_recorder` reads every subscription's cumulative lost count
+about once a second and at the end, and logs one line per topic that lost
+samples, then the total in place of rosbag2's
+(`src/utils/flight_recorder/transport_loss.hpp` in iii_drone_core):
+
+| Line | Level | Meaning |
+|---|---|---|
+| `... on '<topic>' (reliable, at a publisher match): N` | INFO | Samples published before the subscription matched. Fast DDS 2.14 treats a reliable publisher's history as owed to a newly matched subscription; when the publisher replaces the oldest of those samples before the recorder fetched it, the next heartbeat counts it lost. Not a gap in the recording; not in the total. A loss within 5 s of the topic appearing or its publisher count rising counts here. |
+| `... on '<topic>' (best effort): N` | INFO | A best-effort sample that did not arrive (not resent by design). A recording-completeness figure. |
+| `... on '<topic>' (reliable): N while recording` | WARN | The publisher dropped samples from its history before the recorder took them: a gap in the recording. The recorder lagged or the publisher's history is too short. |
+| `Number of messages lost on the transport layer: N (reliable topics R, best-effort topics B; not counted: H ...)` | WARN if R > 0, else INFO | N = R + B. The endurance and rehearsal tools sum N as the recording-loss metric. |
+
+Where it comes from (N70, 2026-12-12; soak item S002): with the recorder's
+logger at DEBUG on the workstation SIM, 30 recordings of 20 s each with the stack idle
+lost samples in 11, every one 3-352 ms after the topic's subscription:
+`/clock` (reliable volatile, 250 Hz), `/mission/modes/<mode>/status` and
+`/simulation/ground_truth/conductors/geometry` (reliable transient-local,
+keep-last 1, 2-10 Hz; the mode statuses get it from Fast DDS's system-default
+QoS), 1 each, and once 2,986 on
+`/simulation/ground_truth/mmwave/conductor_labels` at its match. That is the
+"1" most SIM flights showed and the thousands of a few int2 flights. Real
+flights showed 1-25 per bag on 12-08, with 107 and 178 in two bags; the
+per-topic lines now say which of these were gaps. With the report on the
+same SIM (20 such recordings and 5 boot-to-shutdown flights), 6 recordings
+lost samples, all at a match (`/mission/status`, the mode statuses, and 2 on
+`/rosout` while the nodes started), with no WARN and the recorder's CPU
+unchanged (median 18 % of a core with the stack idle).
 
 ### Operator commands
 
