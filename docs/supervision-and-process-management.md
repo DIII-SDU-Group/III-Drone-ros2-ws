@@ -439,6 +439,67 @@ booted (the command fails with the reason; provisioning ends with a warning).
 A provisioning run that defers a Wi-Fi switch does not wait; `iii system
 status` shows the boot after reconnecting.
 
+### Setup drift
+
+The system daemon takes its environment and its Python code once, when it
+starts. In the devcontainer its unit sources `setup/setup_dev.bash`, which
+reads `.config/iii-dev.env`. On a Pi the unit reads `/etc/iii/runtime.env`.
+Every process the daemon launches inherits that environment, and `iii system
+boot`, `shutdown` and `start` do not change it. A daemon that was started
+before a setup change keeps the old environment until it restarts. For
+example, on 2026-12-12 a workstation daemon that started before the Python
+debugger ports became opt-in (`III_PYTHON_DEBUG=1`, [Build and
+environments](build-and-environments.md)) still gave `*_DEBUG_PORT` to every
+managed process. The charger/gripper driver then ran under `debugpy` at 95 %
+CPU. The same daemon also ran a `system_spec` from before the coarse
+simulation clock remap. The Runtime API has the same behaviour.
+
+When each process starts, it records a digest of every file that its
+environment and code came from:
+
+- the env files `/etc/iii/runtime.env`, `/etc/iii/opti_track.env`,
+  `.config/iii-dev.env` and `.config/iii-opti-track.env` (a file that is
+  created or removed later also counts);
+- every file in `setup/`, when the environment came from a setup script
+  (`WORKSPACE_DIR` is set). A Pi's units source no setup script, so they skip
+  this;
+- the source of every III Python module that the process loaded (any module
+  file under the workspace, except files in its `.venv`).
+
+The reference is the files on disk, not the caller's shell. A restarted unit
+sources the files again, but a shell keeps whatever it sourced when it was
+opened. The daemon's `ping`, `status` and `runtime_status` replies include
+`setup_drift`, and so does the Runtime API's `/health`. Its `state` is
+`current` or `changed`, and it lists the changed inputs, the start time, and
+the `*_DEBUG_PORT` variables that the process passes on. If a digest cannot be
+taken, the state is `unknown` and nothing is restarted. The daemon logs a
+warning once when its inputs change.
+
+What the CLI does with a stale process (`changed`, or a process that runs
+code from before this check and has no `setup_drift` field):
+
+| Host | `iii system boot` | `iii system status`, `iii system start` |
+| --- | --- | --- |
+| development host or SIM (no provisioned profile) | If III is down, it restarts the daemon (`systemctl restart`, with the same in-flight check as `iii system daemon restart`) and then the Runtime API, waits up to 30 s for each to answer, and then boots. If III is booted, it does not restart anything: it prints the fix (`iii system shutdown`, then `iii system boot`) and continues. | Prints `System daemon setup: STALE - ...` or `Runtime API setup: STALE - ...`, with the changed files and the fix |
+| provisioned Pi (`real`, `opti_track`, `hil`) | Reports it and boots. It never restarts anything. | Reports it, with the fix: `iii system daemon restart` or `iii api restart` while the aircraft is disarmed on the ground |
+
+The CLI restarts automatically instead of refusing the boot. Nothing runs on
+an idle daemon, the boot that follows launches every process from the
+restarted daemon, and scripted boots (MCP, soak runners) do not need a manual
+step. The CLI does not restart the daemon again if it is still stale after
+the restart, for example because a file changed during the restart. The boot
+goes ahead with a warning. If the in-flight check refuses the restart, or the
+daemon does not answer within 30 s, the boot fails with the reason. A restart
+ends a running live visualization (`iii viz`), as any daemon restart does.
+Auto-boot and the shutdown hold do not change: a development host has
+neither, and the CLI never restarts a provisioned Pi's daemon. On a Pi,
+`iii deploy dev`, `iii deploy missions` and `iii host provision` always
+restart the daemon and the Runtime API, so drift there means a file changed
+by hand after the last restart.
+
+`iii system status` also shows `Python debugger listeners: on (...)` while
+the daemon passes on `*_DEBUG_PORT` variables because `III_PYTHON_DEBUG=1`.
+
 ## 9. Lifecycle progress: every operation step by step
 
 Every lifecycle command is one operation in the system daemon, reported step
