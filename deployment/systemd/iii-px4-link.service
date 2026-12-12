@@ -1,0 +1,27 @@
+[Unit]
+Description=III PX4 link (mavsdk_server on the profile's MAVLink endpoint)
+Documentation=file:///home/iii/ws/docs/flight-data.md
+# Independent of the system daemon and the Runtime API: both Want it and
+# connect to its gRPC port (III_PX4_LINK_GRPC_PORT), and it keeps running
+# through their restarts.
+After=network-online.target
+Wants=network-online.target
+PartOf=iii.target
+ConditionPathExists=/home/iii/ws/scripts/px4_link/run_px4_link.sh
+ConditionPathExists=/home/iii/ws/.venv/bin/python
+
+[Service]
+Type=simple
+User=iii
+Group=iii
+WorkingDirectory=/home/iii/ws
+EnvironmentFile=/etc/iii/runtime.env
+Environment=III_PX4_LINK_PYTHON=/home/iii/ws/.venv/bin/python
+ExecStart=/bin/bash /home/iii/ws/scripts/px4_link/run_px4_link.sh
+Restart=always
+RestartSec=2s
+TimeoutStopSec=10s
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target iii.target

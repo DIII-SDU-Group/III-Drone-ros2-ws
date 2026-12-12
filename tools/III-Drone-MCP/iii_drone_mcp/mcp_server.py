@@ -17,6 +17,7 @@ if os.environ.get("III_DRONE_MCP_KEEP_RMW") != "1":
     os.environ["RMW_IMPLEMENTATION"] = os.environ.get("III_DRONE_MCP_RMW_IMPLEMENTATION", "rmw_fastrtps_cpp")
     os.environ["FASTDDS_BUILTIN_TRANSPORTS"] = os.environ.get("III_DRONE_MCP_FASTDDS_BUILTIN_TRANSPORTS", "UDPv4")
 
+from iii_drone_mcp import attribution
 from iii_drone_mcp.agent_tools import DroneAgentTools, result_to_text
 
 
@@ -313,7 +314,11 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "operation.fly_to_object",
-                "Start the CustomOperation fly_to_object action with an exact III Target message shape.",
+                "Start the CustomOperation fly_to_object action with an exact III Target message shape: "
+                "target_id, target_type (default 1, cable), reference_frame_id (default 'drone'; only 'drone' or a "
+                "frame fixed to it such as 'cable_gripper', 'world' is refused) and target_transform (the object's "
+                "place relative to the drone at the target, e.g. {'translation': {'z': 1.5}} for 1.5 m below a "
+                "cable; Core refuses a stand-off under /control/maneuver_controller/object_min_standoff_m).",
                 _object_schema(
                     {
                         "target": {"type": "object"},
@@ -380,7 +385,8 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "operation.hover_by_object",
-                "Start the CustomOperation hover_by_object action.",
+                "Start the CustomOperation hover_by_object action. The target is as for operation.fly_to_object "
+                "(reference_frame_id defaults to 'drone').",
                 _object_schema(
                     {
                         "target": {"type": "object"},
@@ -656,7 +662,9 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "mission.executor_action",
-                "Send a mission mode executor action request: takeoff, land, arm, or disarm.",
+                "Send a mission mode executor action request: takeoff, land, arm, or disarm. force_disarm is refused "
+                "unless the Runtime API's /identity proves a simulated runtime (sim, hil): a forced disarm drops a "
+                "flying or perched aircraft.",
                 _object_schema(
                     {
                         "request": {"type": "string", "enum": ["takeoff", "land", "arm", "disarm"]},
@@ -692,7 +700,12 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "payload.gripper",
-                "Open or close the charger gripper through the existing ROS service.",
+                "Open or close the charger gripper through the charger/gripper node's service and gate: the node "
+                "refuses open (response_name REFUSED, its reason in message) unless the board reports open or PX4 "
+                "reports the aircraft armed and airborne with upward thrust; close (arm the magnetic gripper) is "
+                "always accepted. The result carries the node's commanded state when published. There is no bench "
+                "override here: that is `iii payload gripper open --bench`, interactive at a terminal only; and no "
+                "operator override: that is the GUI's Open and Close alone.",
                 _object_schema({"command": {"type": "string", "enum": ["open", "close"]}, "timeout_sec": {"type": "number"}}, ["command"]),
                 lambda args: self.tools.gripper(**args),
             ),
@@ -812,13 +825,14 @@ class DroneMcpServer:
                         "demo_pos_over_corridor_id": {"type": "string"},
                         "demo_pos_pylon_1_id": {"type": "string"},
                         "demo_pos_pylon_2_id": {"type": "string"},
-                        "mission_specification_file": {
+                        "pylon_return_waypoint_id": {"type": "string"},
+                        "mission_catalog_id": {
                             "type": "string",
-                            "description": "Optional mission specification YAML path or filename to load before mission activation. If omitted, mission_mode=reach_cable loads mission_specification_reach_charge_leave.yaml and mission_mode=inspection_demo loads mission_specification.yaml.",
+                            "description": "Optional installed mission catalog ID to select before activation. If omitted, reach_cable selects reach-charge-leave-experimental and inspection_demo selects inspection-production.",
                         },
-                        "use_default_mission_specification": {
+                        "use_default_mission_catalog": {
                             "type": "boolean",
-                            "description": "Restore the configured default mission specification before mission activation.",
+                            "description": "Restore the installed catalog default for the active configuration profile before mission activation.",
                         },
                         "require_pylon_overview": {
                             "type": "boolean",
@@ -833,10 +847,22 @@ class DroneMcpServer:
                         "px4_timeout_sec": {"type": "number"},
                         "custom_mode_timeout_sec": {"type": "number"},
                         "fly_send_timeout_sec": {"type": "number"},
-                        "fly_wait_timeout_sec": {"type": "number"},
+                        "fly_wait_timeout_sec": {
+                            "type": "number",
+                            "description": "A fixed budget (vehicle time) for every fly leg. Default 0: each leg's budget is derived from its distance and the configured speed limits (fly_leg_budget_factor x the duration Core plans + fly_leg_budget_allowance_sec).",
+                        },
                         "fly_feedback_stale_timeout_sec": {
                             "type": "number",
-                            "description": "For blocking deployment workflow waits only: treat a fly action as stale if it stops publishing feedback for this many seconds, then recover only if maneuver execution is idle and the target pose is reached.",
+                            "description": "Fail a fly leg whose goal gives no feedback for this many seconds (default 10), counted since the last feedback or, before the first, since acceptance; a leg that is idle at its target still succeeds. The failure names the maneuver controller's and the Custom Operation's state and the distance left.",
+                        },
+                        "fly_leg_budget_factor": {
+                            "type": "number",
+                            "description": "A fly leg's budget: this factor (default 3) times the duration Core plans for the leg, plus fly_leg_budget_allowance_sec; 0 disables the derived budget.",
+                        },
+                        "fly_leg_budget_allowance_sec": {"type": "number"},
+                        "cable_aware_path_length_factor": {
+                            "type": "number",
+                            "description": "How much longer than the straight line a cable-aware leg's path may be, for its budget (default 2).",
                         },
                         "position_timeout_sec": {"type": "number"},
                         "position_tolerance_m": {"type": "number"},
@@ -880,26 +906,41 @@ class DroneMcpServer:
                 lambda args: self.tools.cancel_mission_deploy_workflow(**args),
             ),
             ToolSpec(
-                "mission.override_specification",
-                "Reload the mission executor mission specification while the lifecycle node is active and no mission is running. This clears global blackboard/runtime intents and rebuilds mission modes.",
+                "mission.select_catalog_entry",
+                "Select an installed mission catalog entry through the Runtime API (mission.catalog.select): refused unless the aircraft is disarmed and landed in a maintenance-safe mode with no mission or custom operation running; the mission executor holds arming while it applies the selection. The selection is stored on the vehicle and survives restarts; use_default resets it to the profile default. Catalog IDs only.",
                 _object_schema(
                     {
-                        "mission_specification_file": {
+                        "catalog_id": {
                             "type": "string",
-                            "description": "Absolute path, env-expanded path, or filename under MISSION_SPECIFICATION_DIR.",
+                            "description": "Installed mission catalog entry ID. Filesystem paths are rejected by the runtime.",
                         },
                         "use_default": {
                             "type": "boolean",
-                            "description": "Restore the configured /mission/mission_specification_file.",
+                            "description": "Reset the selection stored on the vehicle to the profile default.",
                         },
+                        "timeout_sec": {"type": "number"},
+                        "runtime_api_url": {
+                            "type": "string",
+                            "description": "Runtime API base URL (default III_RUNTIME_API_URL, else http://127.0.0.1:8765).",
+                        },
+                    },
+                ),
+                lambda args: self.tools.select_mission_catalog_entry(**args),
+            ),
+            ToolSpec(
+                "mission.get_catalog",
+                "Return installed mission catalog metadata without exposing filesystem paths.",
+                _object_schema(
+                    {
+                        "include_incompatible": {"type": "boolean"},
                         "timeout_sec": {"type": "number"},
                     },
                 ),
-                lambda args: self.tools.override_mission_specification(**args),
+                lambda args: self.tools.get_mission_catalog(**args),
             ),
             ToolSpec(
                 "mission.set_bool_service",
-                "Call a std_srvs/SetBool service, intended for mission runtime intent services such as trigger_recharge_now, stay_on_cable, and interrupt_recharging_now.",
+                "Call a std_srvs/SetBool service, intended for mission runtime intent services such as trigger_recharge_now, stay_on_cable, and interrupt_recharging_now. Services of the charger/gripper node (/payload/charger_gripper/...) are refused.",
                 _object_schema(
                     {
                         "service_name": {"type": "string"},
@@ -924,13 +965,20 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "configuration",
-                "Get, save, load, or update configuration server parameter state.",
+                "Get, save, load, or update configuration server parameter state. Commands: get "
+                "(parameter_name: one managed parameter's value in force), get_yaml, get_declared, files, "
+                "current_file, save (file, set_as_default, overwrite), load (file; sim and hil only), set "
+                "(parameter_name, value; sim and hil only).",
                 _object_schema({"command": {"type": "string"}}),
                 lambda args: self.tools.configuration(**args),
             ),
             ToolSpec(
                 "px4",
-                "Run MAVSDK PX4 commands equivalent to common QGroundControl actions, or get PX4 status.",
+                "Run MAVSDK PX4 commands equivalent to common QGroundControl actions, or get PX4 status. Outside a "
+                "provably simulated runtime (Runtime API /identity profile sim or hil), disarm and disarm_direct are "
+                "refused while Core's combined drone awareness reports the aircraft on the cable without a latched "
+                "gripper or is not received, and disarm_direct with force, arm_direct with force and set_param "
+                "are refused (PX4 parameters of a real aircraft change only through iii px4 param-baseline).",
                 _object_schema(
                     {
                         "command": {
@@ -1047,7 +1095,11 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "system",
-                "Run supervised system operations through the III CLI.",
+                "Run supervised system operations through the III CLI. On real and opti_track the system daemon "
+                "refuses stop, restart, shutdown, daemon_restart and a service_restart of micro_ros_agent or "
+                "arming_authority while PX4 reports the aircraft armed or in the air; force overrides only a "
+                "state PX4 has not reported, never an armed or flying aircraft. boot, start and single-entity "
+                "commands are never refused.",
                 _object_schema(
                     {
                         "command": {
@@ -1058,6 +1110,7 @@ class DroneMcpServer:
                         "include_dependencies": {"type": "boolean"},
                         "cold": {"type": "boolean"},
                         "keep_session": {"type": "boolean"},
+                        "force": {"type": "boolean"},
                         "timeout_sec": {"type": "number"},
                     },
                     ["command"],
@@ -1066,11 +1119,12 @@ class DroneMcpServer:
             ),
             ToolSpec(
                 "simulation",
-                "Start, restart, stop, or inspect the PX4/Gazebo/QGroundControl simulation tool session; start/restart can run backend-only.",
+                "Start, restart, stop, or inspect the PX4/Gazebo/QGroundControl simulation tool session; start/restart can run backend-only and select the PX4 model (sim_model, e.g. gz_d4s_dc_drone_powerline_eval; a running session keeps its model, use restart to switch).",
                 _object_schema(
                     {
                         "command": {"type": "string", "enum": ["start", "restart", "stop", "status"]},
                         "headless": {"type": "boolean"},
+                        "sim_model": {"type": "string"},
                         "wait_ready": {"type": "boolean"},
                         "ready_timeout_sec": {"type": "number"},
                         "timeout_sec": {"type": "number"},
@@ -1119,22 +1173,39 @@ class DroneMcpServer:
                 lambda args: self.tools.topic(**args),
             ),
             ToolSpec(
-                "rosbag_record",
-                "Start, stop, or query a nonblocking rosbag recording. Defaults to recording all ROS topics under /tmp/iii_drone/rosbags.",
+                "flight_data",
+                "Flight records (docs/flight-data.md). Recording is automatic: the system daemon keeps one record "
+                "per flight (III boot or the previous cut to the next cut) at "
+                "<root>/<profile>/<UTC date>/<UTC start>Z/ with flight.yaml, timeline.jsonl, rosbag/, px4/ and "
+                "logs/<node>/output.log; there is no start or stop. status reads the daemon's flight data state "
+                "(open flight, recording, PX4 link, PX4 logs: on PX4/downloading/missing, rotation warning, storage) "
+                "from the Runtime API GET /cli/flight-data/status, else from the daemon. PX4 logs stay on PX4 "
+                "until 'iii flight-data pull' downloads them; III keeps running after a flight. list scans this host's tree (root defaults to "
+                "III_FLIGHT_DATA_ROOT or the workspace's flight-data/; profile to this host's runtime profile, "
+                "else all) for flights overlapping a UTC window (since/until), optionally flown only or with a "
+                "mission id. timeline returns one flight's record, events and derived segments (flight_id: an id, "
+                "<profile>/<date>/<id>, 'latest' = newest flown, or 'open'); segments are ground, airborne, mission "
+                "and custom operation stretches plus instants (end null, with event, fields and a readable detail): "
+                "arming, gripper, PX4 logs, PX4 reboots (px4_reboot*), PX4 log listings and SD card reads "
+                "(result, tries), clocks, recording, grouped node starts/stops and errors.",
                 _object_schema(
                     {
-                        "command": {"type": "string", "enum": ["start", "stop", "status"]},
-                        "recording_id": {"type": "string"},
-                        "output_dir": {"type": "string"},
-                        "all_topics": {"type": "boolean"},
-                        "topics": {"type": "array", "items": {"type": "string"}},
-                        "include_hidden_topics": {"type": "boolean"},
-                        "startup_grace_sec": {"type": "number"},
+                        "command": {"type": "string", "enum": ["status", "list", "timeline"]},
+                        "flight_id": {"type": "string"},
+                        "root": {"type": "string"},
+                        "profile": {"type": "string"},
+                        "since": {"type": "string"},
+                        "until": {"type": "string"},
+                        "flown_only": {"type": "boolean"},
+                        "mission_id": {"type": "string"},
+                        "limit": {"type": "integer"},
+                        "max_events": {"type": "integer"},
+                        "runtime_api_url": {"type": "string"},
                         "timeout_sec": {"type": "number"},
                     },
                     ["command"],
                 ),
-                lambda args: self.tools.rosbag_record(**args),
+                lambda args: self.tools.flight_data(**args),
             ),
             ToolSpec(
                 "gazebo",
@@ -1385,7 +1456,13 @@ class DroneMcpServer:
                 lambda args: self.tools.sim_observation("perception_verdict", **args),
             ),
         ]
-        return {spec.name: spec for spec in specs}
+        # Each state-changing tool call is named to the system daemon, which
+        # logs it and records it in the open flight (attribution).
+        return {
+            spec.name: ToolSpec(spec.name, spec.description, spec.input_schema,
+                                attribution.DEFAULT.wrap(spec.name, spec.handler))
+            for spec in specs
+        }
 
     @staticmethod
     def _result(request_id: Any, result: JsonDict) -> JsonDict:
@@ -1404,7 +1481,7 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description="III-Drone MCP stdio server")
     parser.add_argument("--artifact-dir", default="/tmp/iii_drone/iii_drone_agent")
-    parser.add_argument("--px4-system-address", default="udp://:14540")
+    parser.add_argument("--px4-system-address", default=os.environ.get("III_PX4_SYSTEM_ADDRESS", "udp://:14540"))
     args = parser.parse_args()
 
     tools = DroneAgentTools(

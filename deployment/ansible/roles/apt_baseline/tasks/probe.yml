@@ -1,0 +1,42 @@
+---
+# Read-only: proves which packages and package sources are already in place.
+# Runs in check mode too. roles/apt_baseline/tasks/main.yml decides from it.
+- name: Read the installed packages and the configured package sources
+  ansible.builtin.shell: |
+    set -u
+    # Installed means dpkg status "ii " (wanted, installed, no error flag).
+    dpkg-query -W -f='${db:Status-Abbrev}|${Package}\n' $III_PACKAGES 2>/dev/null \
+      | awk -F'|' '$1 == "ii " { print "installed " $2 }'
+    # Ubuntu components per suite, from the configured apt index targets.
+    apt-get indextargets --format '$(ORIGIN)|$(RELEASE)|$(COMPONENT)' 'Identifier: Packages' 2>/dev/null \
+      | awk -F'|' '$1 == "Ubuntu" { print "ubuntu-" $3 " " $2 }'
+    if [ -r "$III_ROS_SOURCES" ]; then echo ros-source; fi
+    exit 0
+  args:
+    executable: /bin/sh
+  environment:
+    III_PACKAGES: "{{ iii_apt_required_packages | join(' ') }}"
+    III_ROS_SOURCES: "{{ iii_ros_apt_sources_file }}"
+  register: iii_package_probe
+  changed_when: false
+  check_mode: false
+
+- name: Decide which package work this run needs
+  ansible.builtin.set_fact:
+    iii_packages_installed: "{{ iii_probe_lines | select('match', '^installed ') | map('regex_replace', '^installed ', '') | list }}"
+    iii_ubuntu_main_suites: "{{ iii_probe_lines | select('match', '^ubuntu-main ') | map('regex_replace', '^ubuntu-main ', '') | list }}"
+    iii_ubuntu_universe_suites: "{{ iii_probe_lines | select('match', '^ubuntu-universe ') | map('regex_replace', '^ubuntu-universe ', '') | list }}"
+    iii_ros_source_file: "{{ 'ros-source' in iii_probe_lines }}"
+  vars:
+    iii_probe_lines: "{{ iii_package_probe.stdout_lines | default([]) }}"
+
+# Universe counts as enabled only when every configured Ubuntu suite carries
+# it; the ROS source only when its package is installed and its sources file
+# is in place. Anything unproven runs.
+- name: Summarize the package state
+  ansible.builtin.set_fact:
+    iii_packages_missing: "{{ iii_apt_required_packages | difference(iii_packages_installed) }}"
+    iii_universe_enabled: >-
+      {{ (iii_ubuntu_main_suites | length) > 0
+         and (iii_ubuntu_main_suites | difference(iii_ubuntu_universe_suites) | length) == 0 }}
+    iii_ros_source_present: "{{ iii_ros_source_file | bool and 'ros2-apt-source' in iii_packages_installed }}"

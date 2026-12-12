@@ -1,0 +1,24 @@
+---
+- name: Install developer hardware utilities
+  ansible.builtin.apt:
+    name: "{{ iii_hardware_packages }}"
+    state: present
+    install_recommends: false
+    update_cache: false
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+  # Skipped when roles/apt_baseline proved them installed; runs when that role
+  # did not run (for example --tags hardware) or on --full.
+  when: >-
+    iii_provision_full | bool
+    or iii_packages_missing is not defined
+    or iii_hardware_packages | intersect(iii_packages_missing) | length > 0
+
+- name: Install stable local hardware aliases
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../hardware/90-iii-hardware-roles.rules"
+    dest: /etc/udev/rules.d/90-iii-hardware-roles.rules
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reconcile III hardware udev

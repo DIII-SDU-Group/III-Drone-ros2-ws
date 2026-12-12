@@ -1,0 +1,214 @@
+---
+- name: Create direct-runtime configuration directory
+  ansible.builtin.file:
+    path: /etc/iii
+    state: directory
+    owner: "{{ iii_runtime_owner_effective }}"
+    group: "{{ iii_runtime_group_effective }}"
+    mode: "0755"
+
+- name: Install developer runtime environment
+  ansible.builtin.template:
+    src: runtime.env.j2
+    dest: /etc/iii/runtime.env
+    owner: "{{ iii_runtime_owner_effective }}"
+    group: "{{ iii_runtime_group_effective }}"
+    mode: "0644"
+  register: iii_runtime_env_file
+
+# The OptiTrack pose relay's rigid body (iii_opti_track_env_file): set only
+# when given, so later runs keep it; other III_OPTI_TRACK_* lines are kept.
+- name: Store the OptiTrack rigid-body ID
+  ansible.builtin.lineinfile:
+    path: "{{ iii_opti_track_env_file }}"
+    regexp: '^III_OPTI_TRACK_RIGID_BODY_ID='
+    line: "III_OPTI_TRACK_RIGID_BODY_ID={{ iii_opti_track_rigid_body_id }}"
+    create: true
+    owner: "{{ iii_runtime_owner_effective }}"
+    group: "{{ iii_runtime_group_effective }}"
+    mode: "0644"
+  when: (iii_opti_track_rigid_body_id | default('') | string | length) > 0
+
+- name: Create logind drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/logind.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Keep the runtime user's shared memory across logouts
+  ansible.builtin.copy:
+    dest: /etc/systemd/logind.conf.d/50-iii-keep-ipc.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Login]
+      # The III services run as a regular user. With RemoveIPC=yes (the
+      # default) logind deletes that user's POSIX shared memory about 10 s
+      # after its last login session ends, e.g. an SSH logout. Fast DDS opens
+      # its peers' shared-memory segments by name, so every participant
+      # created afterwards (a respawned node, a mission's bag recorder) loses
+      # shared-memory delivery from the running ones (found 2026-10-05).
+      RemoveIPC=no
+  notify: Restart systemd-logind
+
+- name: Install direct workspace runtime units
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../../systemd/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - iii-px4-link.service
+    - iii-system-daemon.service
+    - iii-runtime-api.service
+    - iii.target
+  register: iii_control_plane_units
+  notify: Reload systemd for III control plane
+
+- name: Create aircraft middleware override directories
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - iii-system-daemon
+    - iii-runtime-api
+
+# Every aircraft profile (hil, real, opti_track) runs the HIL-qualified Fast
+# DDS stack in the provisioned domain; runtime.env carries the same values.
+- name: Install aircraft Fast DDS middleware overrides
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.service.d/30-iii-fastdds.conf"
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      Environment=ROS_DOMAIN_ID={{ iii_ros_domain_id }}
+      Environment=ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
+      Environment=RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+      Environment=FASTDDS_BUILTIN_TRANSPORTS=DEFAULT
+      UnsetEnvironment=CYCLONEDDS_URI
+      UnsetEnvironment=ROS_LOCALHOST_ONLY
+  loop:
+    - iii-system-daemon
+    - iii-runtime-api
+  notify: Reload systemd for III control plane
+
+# Stopped and disabled only while still enabled or running; a unit that does
+# not exist is left alone. Before the unit files go, so that disable still
+# finds them.
+- name: Disable no-longer-used receiver and firewall services
+  ansible.builtin.shell: |
+    for unit in iii-deployment-receiver.service iii-log-maintenance.timer nftables.service; do
+      state=$(systemctl is-enabled "$unit" 2>/dev/null || true)
+      case "$state" in
+        enabled|enabled-runtime|linked|linked-runtime|alias)
+          systemctl disable "$unit" >/dev/null 2>&1 && printf 'disabled %s\n' "$unit" ;;
+      esac
+      if systemctl is-active --quiet "$unit"; then
+        systemctl stop "$unit" && printf 'stopped %s\n' "$unit"
+      fi
+    done
+    exit 0
+  args:
+    executable: /bin/sh
+  register: iii_retired_services
+  changed_when: iii_retired_services.stdout | length > 0
+  when: not ansible_check_mode
+
+# Files of retired designs (split-host Cyclone DDS overrides, the shared-memory
+# trial, the HIL-only middleware overrides, the release receiver and its
+# security gates) go in one round trip; each path that existed is printed and
+# counts as a change.
+- name: Remove retired III units and overrides
+  ansible.builtin.shell: |
+    for path in $III_RETIRED_PATHS; do
+      if [ -e "$path" ] || [ -L "$path" ]; then
+        rm -f -- "$path" && printf '%s\n' "$path"
+      fi
+    done
+    # Enablement links left behind by a unit file removed while enabled.
+    for unit in $III_RETIRED_UNITS; do
+      for link in /etc/systemd/system/*.wants/"$unit" /etc/systemd/system/*.requires/"$unit"; do
+        if [ -L "$link" ]; then rm -f -- "$link" && printf '%s\n' "$link"; fi
+      done
+    done
+  args:
+    executable: /bin/sh
+  environment:
+    III_RETIRED_PATHS: "{{ iii_retired_control_plane_paths | join(' ') }}"
+    III_RETIRED_UNITS: "{{ iii_retired_control_plane_units | join(' ') }}"
+  vars:
+    iii_retired_control_plane_paths: >-
+      {{ (['iii-system-daemon', 'iii-runtime-api']
+          | product(['20-hil-split-domain.conf', '21-hil-cyclone-peer.conf', '40-shm-trial.conf', '30-hil-fastdds.conf'])
+          | map('join', '.service.d/') | map('regex_replace', '^', '/etc/systemd/system/') | list)
+         + ['/etc/iii/shm-trial.env']
+         + (iii_retired_control_plane_units | map('regex_replace', '^', '/etc/systemd/system/') | list) }}
+    iii_retired_control_plane_units:
+      - iii-deployment-receiver.service
+      - iii-deployment-receiver-candidate.service
+      - iii-deployment-receiver-reconcile.service
+      - iii-receiver-bootstrap-apply.service
+      - iii-receiver-bootstrap-apply.timer
+      - iii-receiver-bootstrap-prepare.service
+      - iii-receiver-bootstrap-reconcile.service
+      - iii-host-maintenance@.service
+      - iii-network-apply@.service
+      - iii-network-revert@.service
+      - iii-network-revert@.timer
+      - iii-network-timeout@.service
+  register: iii_retired_control_plane_files
+  changed_when: iii_retired_control_plane_files.stdout | length > 0
+  when: not ansible_check_mode
+  notify: Reload systemd for III control plane
+
+- name: Enable direct workspace runtime units
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+  loop:
+    - iii-px4-link.service
+    - iii-system-daemon.service
+    - iii-runtime-api.service
+    - iii.target
+  when: not ansible_check_mode
+
+# The profile, domain and units above take effect only in freshly started
+# services. `iii host provision` has already checked that the aircraft is
+# disarmed and landed. A Pi without a deployed workspace skips the units'
+# start conditions, so this is harmless before the first deployment.
+- name: Apply control-plane unit changes before the restart
+  ansible.builtin.meta: flush_handlers
+
+# The PX4 link (mavsdk_server) keeps running through daemon and Runtime API
+# restarts; it restarts only when its endpoint (runtime.env) or unit changed.
+- name: Start the PX4 link, restarting it when its environment or unit changed
+  ansible.builtin.systemd_service:
+    name: iii-px4-link.service
+    state: >-
+      {{ 'restarted'
+         if (iii_runtime_env_file is changed
+             or (iii_control_plane_units.results | default([])
+                 | selectattr('item', 'equalto', 'iii-px4-link.service')
+                 | selectattr('changed') | list | length > 0))
+         else 'started' }}
+    daemon_reload: true
+  when: not ansible_check_mode
+
+- name: Restart the system daemon and the Runtime API
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: restarted
+    daemon_reload: true
+  loop:
+    - iii-system-daemon.service
+    - iii-runtime-api.service
+  when: not ansible_check_mode

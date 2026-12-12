@@ -1,0 +1,65 @@
+---
+- name: Create writable developer runtime paths
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ iii_runtime_owner_effective }}"
+    group: "{{ iii_runtime_group_effective }}"
+    mode: "0755"
+  loop:
+    - /home/iii/ws
+    - /home/iii/.config/iii_drone
+    - /home/iii/.ros/log
+    - /var/log/iii
+    - /run/iii
+
+- name: Recreate the writable runtime directory at boot
+  ansible.builtin.copy:
+    dest: /etc/tmpfiles.d/iii.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      d /run/iii 0755 iii iii -
+
+# One round trip; each path that existed is printed and counts as a change.
+- name: Remove immutable release and receiver directories
+  ansible.builtin.shell: |
+    for path in /opt/iii /var/lib/iii/deployment /var/lib/iii/incoming /etc/iii/trust /etc/iii/secrets; do
+      if [ -e "$path" ] || [ -L "$path" ]; then
+        rm -rf -- "$path" && printf '%s\n' "$path"
+      fi
+    done
+  args:
+    executable: /bin/sh
+  register: iii_retired_release_paths
+  changed_when: iii_retired_release_paths.stdout | length > 0
+  when: not ansible_check_mode
+
+- name: Keep ordinary III logs bounded for development
+  ansible.builtin.copy:
+    dest: /etc/logrotate.d/iii
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      /var/log/iii/*.log /home/iii/.ros/log/*.log {
+          weekly
+          rotate 4
+          missingok
+          notifempty
+          compress
+          copytruncate
+      }
+      # ROS launch directories (the daemon's launch writes one per boot) and
+      # the Runtime API's own logs: kept two weeks. The Runtime API prunes its
+      # session JSONL itself (iii_drone_runtime/api/session_logs.py).
+      /home/iii/.ros/log/*/*.log {
+          weekly
+          rotate 2
+          maxage 14
+          missingok
+          notifempty
+          compress
+          copytruncate
+      }

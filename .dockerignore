@@ -3,22 +3,26 @@ build/
 install/
 log/
 runtime/
+# Legacy per-node logs: nothing writes them since flight data moved to
+# flight-data/ (2026-12-01), but old local copies may remain.
 runtime_logs/
 
-# Cross-compilation workspace outputs. Keep cc_ws helper scripts available for
-# Dockerfile.cc.
+# Outputs and copies of the old cross-compilation workspace that remain in
+# existing checkouts. Dockerfile.cc copies only cc_ws's three tracked files.
 cc_ws/build/
 cc_ws/install/
 cc_ws/log/
 cc_ws/src/
+cc_ws/setup/
+deployment/build/
 
 # PX4 is mounted from the workspace at runtime and is not copied into images.
 PX4-Autopilot/
 
 # Runtime/analysis datasets are mounted at runtime, not baked into images.
-rosbags/
 testing/
 data_analysis/
+rosbags/
 
 # VCS and agent-local state are not needed in image layers.
 .git/
@@ -32,6 +36,7 @@ data_analysis/
 
 # Common editor and OS noise
 node_modules/
+**/node_modules/
 .vscode/
 .idea/
 .DS_Store

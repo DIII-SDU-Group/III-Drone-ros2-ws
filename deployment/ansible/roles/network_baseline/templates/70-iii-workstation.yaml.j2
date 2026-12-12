@@ -1,0 +1,21 @@
+# Managed by `iii host provision`: the direct workstation link over the Pi's
+# USB Ethernet adapter. Exactly one IPv4 address, static, no DHCP. It replaces
+# the first-boot /etc/netplan/50-cloud-init.yaml (same netplan ID).
+network:
+  version: 2
+  ethernets:
+    workstation-usb-ethernet:
+      match:
+        name: {{ iii_workstation_interface_name | to_json }}
+      addresses: [{{ iii_workstation_host_address | to_json }}]
+      dhcp4: false
+      link-local: []
+{% if iii_workstation_gateway %}
+      routes:
+        - to: default
+          via: {{ iii_workstation_gateway | to_json }}
+          metric: {{ iii_workstation_route_metric | int }}
+      nameservers:
+        addresses: [{{ iii_workstation_gateway | to_json }}]
+{% endif %}
+      optional: true

@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import signal
-import sys
 import time
 from typing import Any, Callable
 
@@ -29,6 +28,9 @@ GEOMETRY_POSITION_SECTIONS = ("mission_start_positions", "drone_positions", "dem
 DEMO_POS_OVER_CORRIDOR_ID = "pos_over_corridor"
 DEMO_POS_PYLON_1_ID = "pos_pylon_1"
 DEMO_POS_PYLON_2_ID = "pos_pylon_2"
+# The low corridor-side position the return from the pylon survey flies to cable-aware before the
+# short straight leg in to the powerline staging (outside the cable clearance, below the conductors).
+DEFAULT_PYLON_RETURN_WAYPOINT_ID = DEFAULT_INSPECTION_MISSION_START_POSITION_ID
 DEFAULT_TARGET = {
     "position_id": "mid_corridor_taken_off_conductors_visible",
     "frame_id": "world",
@@ -52,14 +54,20 @@ class MissionDeployWorkflow:
         self.steps: list[dict[str, Any]] = []
         self.cancel_requested = False
         self._manual_input_mode_restore: dict[str, Any] | None = None
-        self._mission_specification_overridden = False
-        self._last_cable_aware_fallback_reason: dict[str, str] | None = None
+        self._mission_catalog_selected = False
+        self._last_cable_aware_failure_reason: dict[str, str] | None = None
 
     def run(self) -> int:
         signal.signal(signal.SIGTERM, self._request_cancel)
         signal.signal(signal.SIGINT, self._request_cancel)
+        if self.args.runtime_api_url:
+            os.environ["III_RUNTIME_API_URL"] = self.args.runtime_api_url
+            os.environ["CLI_CONFIGURATION"] = "remote"
         self._write_status("running", "workflow starting")
-        tools = DroneAgentTools(artifact_dir=self.artifact_dir / "tools")
+        tools = DroneAgentTools(
+            artifact_dir=self.artifact_dir / "tools",
+            px4_system_address=self.args.px4_system_address,
+        )
         try:
             target = self._target(tools)
             self._write_status("running", "target resolved", target=target)
@@ -67,7 +75,7 @@ class MissionDeployWorkflow:
             status = self._step("px4_status_before", lambda: self._px4_status_resilient(tools))
             telemetry = status.data if isinstance(status.data, dict) else {}
             self._configure_px4_automation_input(tools)
-            self._override_mission_specification_if_requested(tools)
+            self._select_mission_catalog_if_requested(tools)
             requires_pylon_overview = self._requires_pylon_overview()
 
             overview = self._step(
@@ -114,6 +122,11 @@ class MissionDeployWorkflow:
                         {"reason": "stored pylon overview already available", "data": pylon_overview.data if pylon_overview else None},
                     )
                 self._prepare_custom_operation_slot(tools)
+                # PX4 holds external-mode registration in its own runtime
+                # session. Verify the registration before arming so a newly
+                # recreated SITL/PX4 instance fails safely on the ground
+                # instead of discovering stale registration after takeoff.
+                self._ensure_custom_operation_mode_settable(tools, "prearm")
                 self._takeoff_if_needed(tools, telemetry)
                 self._move_to_mission_start_if_requested(tools)
                 self._prepare_mission_executor_slot(tools)
@@ -128,6 +141,9 @@ class MissionDeployWorkflow:
                 )
 
             self._prepare_custom_operation_slot(tools)
+            # See the equivalent reused-overview path above. This is also the
+            # recovery boundary after any PX4/uXRCE session recreation.
+            self._ensure_custom_operation_mode_settable(tools, "prearm")
             self._takeoff_if_needed(tools, telemetry)
             self._activate_custom_operation_for_staging(tools)
             target = self._adjust_target_altitude_for_ground_estimate(tools, target, label="staging")
@@ -146,7 +162,6 @@ class MissionDeployWorkflow:
                     else "wait_fly_to_staging_position"
                 ),
                 pose_step_name="wait_pose_at_staging_position",
-                fallback_operation_name="fly_to_position" if overview.success else None,
                 ignore_altitude=True,
             )
 
@@ -161,7 +176,7 @@ class MissionDeployWorkflow:
             )
 
             if requires_pylon_overview:
-                self._store_demo_pylon_overviews(tools)
+                self._store_demo_pylon_overviews(tools, target)
 
             self._move_to_mission_start_if_requested(tools)
             self._validate_pylon_overview_if_required(tools)
@@ -186,6 +201,7 @@ class MissionDeployWorkflow:
 
     def _takeoff_if_needed(self, tools: DroneAgentTools, telemetry: dict[str, Any]) -> None:
         if not bool(telemetry.get("in_air")):
+            armed_here = not bool(telemetry.get("armed"))
             if not bool(telemetry.get("armed")):
                 self._step(
                     "restore_hold_before_arm",
@@ -203,7 +219,7 @@ class MissionDeployWorkflow:
                     "arm_if_needed",
                     lambda: self._px4_command_with_retries(
                         tools,
-                        "arm",
+                        "arm_direct",
                         timeout_sec=self.args.px4_timeout_sec,
                         postcondition_timeout_sec=self.args.px4_timeout_sec,
                         health_stable_sec=self.args.arm_health_stable_sec,
@@ -213,10 +229,13 @@ class MissionDeployWorkflow:
                 "takeoff_if_needed",
                 lambda: self._px4_command_with_retries(
                     tools,
-                    "takeoff",
+                    "takeoff_direct",
                     timeout_sec=self.args.px4_timeout_sec,
                     postcondition_timeout_sec=self.args.px4_timeout_sec,
-                    min_altitude_m=0.0,
+                    takeoff_altitude_m=self.args.takeoff_altitude,
+                    # This workflow armed the vehicle: an automatic landed
+                    # disarm before the take-off arrives is re-armed.
+                    rearm_after_auto_disarm=armed_here,
                 ),
             )
             self._step("wait_takeoff_mode_exit", lambda: self._wait_takeoff_mode_exit(tools))
@@ -231,6 +250,8 @@ class MissionDeployWorkflow:
             self._append_step("takeoff_if_needed", "skipped", {"reason": "PX4 already reports in_air"})
 
     def _px4_command_with_retries(self, tools: DroneAgentTools, command: str, **kwargs: Any) -> ToolResult:
+        kwargs.setdefault("target_system", self.args.px4_target_system)
+        kwargs.setdefault("target_component", self.args.px4_target_component)
         attempts: list[dict[str, Any]] = []
         last_error: str | None = None
         for attempt in range(1, self.args.px4_command_attempts + 1):
@@ -281,51 +302,48 @@ class MissionDeployWorkflow:
         return ToolResult(False, {"attempts": attempts, "last_error": last_error}, f"{command} command failed after retries")
 
     def _px4_status_resilient(self, tools: DroneAgentTools) -> ToolResult:
-        try:
-            status = tools.px4("status", timeout_sec=self.args.px4_timeout_sec)
-            if status.success:
-                return status
-            direct_failure: dict[str, Any] = {
-                "success": False,
-                "message": status.message,
-                "data": status.data,
-            }
-        except Exception as exc:
-            direct_failure = {"success": False, "exception": repr(exc)}
-
+        # px4_safety combines MAVSDK with ROS/uXRCE telemetry and gives ROS
+        # arming/land detection precedence.  A plain MAVSDK status response can
+        # be internally successful yet stale after cancelling an external-mode
+        # action; that exact case previously caused an airborne vehicle to be
+        # armed/taken off again during fallback.
         safety = tools.px4_safety(timeout_sec=self.args.px4_timeout_sec)
         if not safety.success:
             return ToolResult(
                 False,
-                {"direct_status": direct_failure, "safety": safety.data},
-                f"PX4 status unavailable and safety fallback failed: {safety.message}",
+                {"safety": safety.data},
+                f"PX4 reconciled safety status failed: {safety.message}",
             )
 
         data = safety.data if isinstance(safety.data, dict) else {}
         derived = data.get("derived") if isinstance(data.get("derived"), dict) else {}
+        ros = data.get("ros") if isinstance(data.get("ros"), dict) else {}
+        vehicle_status = ros.get("vehicle_status") if isinstance(ros.get("vehicle_status"), dict) else {}
+        land_detected = ros.get("land_detected") if isinstance(ros.get("land_detected"), dict) else {}
         telemetry = {
             "armed": bool(derived.get("armed", False)),
             "in_air": bool(derived.get("in_air", False)),
             "flight_mode": derived.get("flight_mode"),
             "nav_state": derived.get("nav_state"),
+            "arming_state": vehicle_status.get("arming_state"),
+            "landed": land_detected.get("landed"),
             "failsafe": bool(derived.get("failsafe", False)),
             "unexpected_recovery": bool(derived.get("unexpected_recovery", False)),
-            "source": "px4_safety_fallback",
-            "direct_status": direct_failure,
+            "source": "px4_safety_reconciled",
             "safety": safety.data,
         }
         if telemetry["failsafe"] or telemetry["unexpected_recovery"]:
             return ToolResult(False, telemetry, "PX4 status fallback reports unsafe state")
-        return ToolResult(True, telemetry, "PX4 status derived from safety fallback")
+        return ToolResult(True, telemetry, "PX4 status reconciled from ROS and MAVSDK safety sources")
 
     def _px4_command_postcondition_met(self, command: str, safety: ToolResult) -> bool:
         if not safety.success:
             return False
         data = safety.data if isinstance(safety.data, dict) else {}
         derived = data.get("derived") if isinstance(data.get("derived"), dict) else {}
-        if command == "arm":
+        if command in {"arm", "arm_direct"}:
             return bool(derived.get("armed", False))
-        if command == "takeoff":
+        if command in {"takeoff", "takeoff_direct"}:
             return bool(derived.get("in_air", False))
         return False
 
@@ -338,7 +356,13 @@ class MissionDeployWorkflow:
 
     def _restore_hold_before_arm(self, tools: DroneAgentTools) -> ToolResult:
         try:
-            return tools.px4("hold", timeout_sec=self.args.px4_timeout_sec)
+            return tools.px4(
+                "hold_direct",
+                timeout_sec=self.args.px4_timeout_sec,
+                postcondition_timeout_sec=self.args.px4_timeout_sec,
+                target_system=self.args.px4_target_system,
+                target_component=self.args.px4_target_component,
+            )
         except Exception as exc:
             safety = tools.px4_safety(timeout_sec=self.args.px4_timeout_sec)
             if not safety.success:
@@ -527,7 +551,7 @@ class MissionDeployWorkflow:
             return
         self._activate_custom_operation_for_mission_start(tools)
         start = self._adjust_target_altitude_for_ground_estimate(tools, start, label="mission_start")
-        operation_name, start_step_name, wait_step_name, fallback_operation_name = self._mission_start_fly_operation()
+        operation_name, start_step_name, wait_step_name = self._mission_start_fly_operation()
         self._fly_to_target(
             tools,
             start,
@@ -535,24 +559,16 @@ class MissionDeployWorkflow:
             start_step_name=start_step_name,
             wait_step_name=wait_step_name,
             pose_step_name="wait_pose_at_mission_start_position",
-            fallback_operation_name=fallback_operation_name,
             ignore_altitude=True,
         )
 
-    def _mission_start_fly_operation(self) -> tuple[str, str, str, str | None]:
-        mission_mode = self._normalize_mission_mode_key(str(getattr(self.args, "mission_mode", "") or ""))
-        if mission_mode == "inspection_demo":
-            return (
-                "cable_aware_fly_to_position",
-                "start_cable_aware_fly_to_mission_start_position",
-                "wait_cable_aware_fly_to_mission_start_position",
-                None,
-            )
+    def _mission_start_fly_operation(self) -> tuple[str, str, str]:
+        # Cable-aware for every mission: a refused or failed cable-aware flight fails the
+        # step; it never falls back to a FlyToPosition that ignores the conductors.
         return (
             "cable_aware_fly_to_position",
             "start_cable_aware_fly_to_mission_start_position",
             "wait_cable_aware_fly_to_mission_start_position",
-            "fly_to_position",
         )
 
     def _activate_custom_operation_for_mission_start(self, tools: DroneAgentTools) -> None:
@@ -566,31 +582,50 @@ class MissionDeployWorkflow:
         )
 
     def _prepare_custom_operation_slot(self, tools: DroneAgentTools) -> None:
-        if self._mission_specification_overridden:
+        if self._mission_catalog_selected:
             self._append_step(
-                "restart_custom_operation_after_mission_specification_override",
+                "restart_custom_operation_after_mission_catalog_selection",
                 "skipped",
                 {
                     "reason": (
-                        "CustomOperation is standalone and remains registered across mission specification overrides; "
+                        "CustomOperation is standalone and remains registered across mission catalog selections; "
                         "restarting it can leave stale PX4 arming-check components"
                     )
                 },
             )
-            self._mission_specification_overridden = False
+            self._mission_catalog_selected = False
         self._step(
             "ensure_custom_operation_started_for_external_mode_replies",
-            lambda: tools.system("start", entity_id="custom_operation", include_dependencies=False, timeout_sec=180.0),
+            lambda: self._ensure_system_entity_active(tools, "custom_operation"),
         )
 
     def _ensure_custom_operation_mode_settable(self, tools: DroneAgentTools, label: str) -> None:
         step_name = f"ensure_custom_operation_mode_settable_{label}"
 
         def check_and_recover() -> ToolResult:
-            deadline = time.monotonic() + max(10.0, float(self.args.custom_mode_timeout_sec))
+            # The CustomOperation process deliberately waits for DDS discovery
+            # before registering with PX4.  A restarted process therefore has
+            # a normal, bounded ~10 s discovery phase before it can publish its
+            # status or contribute its external-mode bit.  Do not race that
+            # protocol with the short command timeout used for individual
+            # PX4 requests.
+            # PX4 external-mode registration is asynchronous across the
+            # split-host uXRCE link.  A freshly restarted virtual PX4 can
+            # require several registration retries before it advertises the
+            # CustomOperation bit in VehicleStatus.  Keep polling the actual
+            # readiness predicate rather than racing that legitimate recovery.
+            readiness_timeout_sec = max(90.0, float(self.args.custom_mode_timeout_sec))
+            deadline = time.monotonic() + readiness_timeout_sec
             attempts: list[dict[str, Any]] = []
+            registration_refresh_attempted = False
             while time.monotonic() < deadline:
-                status = tools.operation_status(timeout_sec=3.0)
+                # The retained status publisher is BEST_EFFORT.  Use the
+                # ROS-native readiness helper rather than the CLI probe, whose
+                # default RELIABLE QoS cannot match it.
+                status = tools._wait_custom_operation_status(
+                    timeout_sec=3.0,
+                    auto_recover=False,
+                )
                 mode_id = self._custom_operation_mode_id_from_status(status)
                 safety = tools.px4_safety(timeout_sec=min(5.0, float(self.args.px4_timeout_sec)))
                 mask = self._can_set_nav_states_mask(safety)
@@ -620,6 +655,41 @@ class MissionDeployWorkflow:
                         "CustomOperation mode is settable",
                     )
 
+                # PX4 owns external-mode registration.  Recreating PX4 (as is
+                # normal for a HIL simulator restart) leaves an otherwise
+                # healthy CustomOperation process registered against the old
+                # PX4 session.  Refresh just that node once so it performs the
+                # library registration handshake and resumes the required
+                # arming-check replies; do not restart the Pi or its complete
+                # runtime graph.
+                if not registration_refresh_attempted:
+                    registration_refresh_attempted = True
+                    refresh = tools.system(
+                        "restart",
+                        entity_id="custom_operation",
+                        include_dependencies=False,
+                        cold=False,
+                        timeout_sec=180.0,
+                    )
+                    attempts.append(
+                        {
+                            "registration_refresh": True,
+                            "refresh_success": bool(refresh.success),
+                            "refresh_message": refresh.message,
+                        }
+                    )
+                    if not refresh.success:
+                        return ToolResult(
+                            False,
+                            {"attempts": attempts},
+                            f"CustomOperation registration refresh failed: {refresh.message}",
+                        )
+                    # A restarted CustomOperation node deliberately waits for
+                    # DDS discovery before registering.  Give that new
+                    # handshake its full bounded readiness window.
+                    deadline = time.monotonic() + readiness_timeout_sec
+                    continue
+
                 time.sleep(1.0)
 
             return ToolResult(
@@ -634,13 +704,19 @@ class MissionDeployWorkflow:
     def _custom_operation_mode_id_from_status(status: ToolResult) -> int | None:
         if not status.success or not isinstance(status.data, dict):
             return None
-        status_data = status.data.get("status") if isinstance(status.data.get("status"), dict) else {}
-        stdout = str(status_data.get("stdout") or "")
-        match = re.search(r"data:\s*'([^']+)'", stdout)
-        if not match:
+        status_data = status.data.get("status")
+        if hasattr(status_data, "data"):
+            payload_text = str(status_data.data)
+        elif isinstance(status_data, dict):
+            stdout = str(status_data.get("stdout") or "")
+            match = re.search(r"data:\s*'([^']+)'", stdout)
+            if not match:
+                return None
+            payload_text = match.group(1)
+        else:
             return None
         try:
-            payload = json.loads(match.group(1))
+            payload = json.loads(payload_text)
             return int(payload["mode_id"])
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
             return None
@@ -663,76 +739,72 @@ class MissionDeployWorkflow:
         value = vehicle_status.get("nav_state")
         return int(value) if value is not None else None
 
-    def _override_mission_specification_if_requested(self, tools: DroneAgentTools) -> None:
-        requested_file = str(getattr(self.args, "mission_specification_file", "") or "")
-        use_default = bool(getattr(self.args, "use_default_mission_specification", False))
-        explicit_override = bool(requested_file) or use_default
+    def _select_mission_catalog_if_requested(self, tools: DroneAgentTools) -> None:
+        requested_id = str(getattr(self.args, "mission_catalog_id", "") or "")
+        use_default = bool(getattr(self.args, "use_default_mission_catalog", False))
+        explicit_override = bool(requested_id) or use_default
         if not explicit_override and self.args.skip_mission_activation:
             self._append_step(
-                "override_mission_specification",
+                "select_mission_catalog_entry",
                 "skipped",
-                {"reason": "skip_mission_activation requested and no explicit mission specification override was supplied"},
+                {"reason": "skip_mission_activation requested and no explicit mission catalog selection was supplied"},
             )
             return
         if not explicit_override:
             mission_mode = self._normalize_mission_mode_key(str(getattr(self.args, "mission_mode", "") or ""))
             if mission_mode == "reach_cable":
-                requested_file = "mission_specification_reach_charge_leave.yaml"
+                requested_id = "reach-charge-leave-experimental"
             elif mission_mode == "inspection_demo":
-                requested_file = "mission_specification.yaml"
-        if not requested_file and not use_default:
+                requested_id = "inspection-production"
+        if not requested_id and not use_default:
             self._append_step(
-                "override_mission_specification",
+                "select_mission_catalog_entry",
                 "skipped",
-                {"reason": f"no mission specification override configured for mission_mode={self.args.mission_mode!r}"},
+                {"reason": f"no mission catalog selection configured for mission_mode={self.args.mission_mode!r}"},
             )
             return
 
         self._step(
-            "ensure_mission_executor_started_for_mission_specification_override",
-            lambda: tools.system("start", entity_id="mission_executor", include_dependencies=False, timeout_sec=180.0),
+            "ensure_mission_executor_started_for_mission_catalog_selection",
+            lambda: self._ensure_mission_executor_active(tools),
         )
         if not use_default:
             status = self._step(
-                "check_active_mission_specification_before_override",
+                "check_active_mission_catalog_before_selection",
                 lambda: tools.mission_status(timeout_sec=3.0),
                 required=False,
             )
-            if self._active_mission_specification_matches(status, requested_file):
+            if self._active_mission_catalog_matches(status, requested_id):
                 self._append_step(
-                    "override_mission_specification",
+                    "select_mission_catalog_entry",
                     "skipped",
                     {
                         "reason": (
-                            "requested mission specification already active; skipping service call to preserve "
+                            "requested mission catalog entry already active; skipping service call to preserve "
                             "PX4 external-mode registrations"
                         ),
-                        "requested_file": requested_file,
+                        "requested_id": requested_id,
                         "mission_status": status.data,
                     },
                 )
                 return
         self._step(
-            "override_mission_specification",
-            lambda: tools.override_mission_specification(
-                mission_specification_file=requested_file,
+            "select_mission_catalog_entry",
+            lambda: tools.select_mission_catalog_entry(
+                catalog_id=requested_id,
                 use_default=use_default,
-                timeout_sec=10.0,
+                timeout_sec=30.0,
             ),
         )
-        self._mission_specification_overridden = True
+        self._mission_catalog_selected = True
 
     @staticmethod
-    def _active_mission_specification_matches(status: ToolResult, requested_file: str) -> bool:
+    def _active_mission_catalog_matches(status: ToolResult, requested_id: str) -> bool:
         if not status.success or not isinstance(status.data, dict):
             return False
-        active = str(status.data.get("active_mission_specification") or "")
-        requested = str(requested_file or "")
-        if not active or not requested:
-            return False
-        if active == requested:
-            return True
-        return Path(active).name == Path(requested).name
+        active = str(status.data.get("active_catalog_id") or "")
+        requested = str(requested_id or "")
+        return bool(active and requested and active == requested)
 
     @staticmethod
     def _normalize_mission_mode_key(value: str) -> str:
@@ -742,13 +814,47 @@ class MissionDeployWorkflow:
     def _prepare_mission_executor_slot(self, tools: DroneAgentTools) -> None:
         self._step(
             "ensure_mission_executor_started_for_mission_activation",
-            lambda: tools.system("start", entity_id="mission_executor", include_dependencies=False, timeout_sec=180.0),
+            lambda: self._ensure_mission_executor_active(tools),
+        )
+
+    @staticmethod
+    def _ensure_mission_executor_active(tools: DroneAgentTools) -> ToolResult:
+        return MissionDeployWorkflow._ensure_system_entity_active(tools, "mission_executor")
+
+    @staticmethod
+    def _ensure_system_entity_active(tools: DroneAgentTools, entity_id: str) -> ToolResult:
+        """Avoid a redundant selected-node start after a healthy remote boot.
+
+        The split-host runtime can already have an active managed entity when
+        a mission workflow begins. Asking the daemon to start that one selected
+        entity is not idempotent in every runtime version and can wait for the
+        full selected-node timeout despite authoritative status being active.
+        Read the same status surface first; only request a selective start when
+        the entity is genuinely inactive or unavailable.
+        """
+        status = tools.system("status", timeout_sec=10.0)
+        data = status.data if isinstance(status.data, dict) else {}
+        output = "\n".join(
+            str(data.get(key, "")) for key in ("stdout", "display", "message")
+        )
+        if status.success and f"{entity_id}: active" in output:
+            return ToolResult(
+                True,
+                {"already_active": True, "entity_id": entity_id, "system_status": data},
+                f"{entity_id} already active",
+            )
+        return tools.system(
+            "start",
+            entity_id=entity_id,
+            include_dependencies=False,
+            timeout_sec=180.0,
         )
 
     def _activate_mission(self, tools: DroneAgentTools) -> None:
         if self.args.skip_mission_activation:
             self._append_step("activate_mission_mode", "skipped", {"reason": "skip_mission_activation requested"})
             return
+        self._ensure_mission_mode_settable(tools)
         self._step(
             "activate_mission_mode",
             lambda: tools.activate_mission_mode(
@@ -757,6 +863,85 @@ class MissionDeployWorkflow:
                 postcondition_timeout_sec=10.0,
             ),
         )
+
+    def _ensure_mission_mode_settable(self, tools: DroneAgentTools) -> None:
+        """Refresh mission-mode registration when PX4 has been recreated.
+
+        PX4 owns the external-mode registry.  The mission executor can remain
+        healthy across a workstation PX4 restart while its previously assigned
+        mode IDs disappear from the new PX4 session.  Read the advertised bit
+        before activation and selectively restart only the mission executor
+        once when re-registration is required.
+        """
+        readiness_timeout_sec = max(90.0, float(self.args.custom_mode_timeout_sec))
+
+        def check_and_recover() -> ToolResult:
+            attempts: list[dict[str, Any]] = []
+            refreshed = False
+            deadline = time.monotonic() + readiness_timeout_sec
+            while time.monotonic() < deadline:
+                readiness = tools.mission_mode_readiness(
+                    mode_key=self.args.mission_mode,
+                    timeout_sec=min(5.0, max(1.0, deadline - time.monotonic())),
+                )
+                attempts.append(
+                    {
+                        "readiness_success": bool(readiness.success),
+                        "readiness_message": readiness.message,
+                        "readiness_data": readiness.data,
+                    }
+                )
+                if readiness.success:
+                    return ToolResult(
+                        True,
+                        {
+                            "attempts": attempts,
+                            "registration_refresh_attempted": refreshed,
+                            "readiness": readiness.data,
+                        },
+                        "mission mode is settable",
+                    )
+
+                if not refreshed:
+                    refreshed = True
+                    refresh = tools.system(
+                        "restart",
+                        entity_id="mission_executor",
+                        include_dependencies=False,
+                        cold=False,
+                        timeout_sec=180.0,
+                    )
+                    attempts.append(
+                        {
+                            "registration_refresh": True,
+                            "refresh_success": bool(refresh.success),
+                            "refresh_message": refresh.message,
+                            "refresh_data": refresh.data,
+                        }
+                    )
+                    if not refresh.success:
+                        return ToolResult(
+                            False,
+                            {"attempts": attempts},
+                            f"mission executor registration refresh failed: {refresh.message}",
+                        )
+                    deadline = time.monotonic() + readiness_timeout_sec
+                    continue
+                time.sleep(1.0)
+
+            return ToolResult(
+                False,
+                {"attempts": attempts},
+                "mission mode did not become settable after registration refresh",
+            )
+
+        result = self._step("ensure_mission_mode_settable", check_and_recover)
+        if bool(result.data.get("registration_refresh_attempted")):
+            # A mission-executor restart restores the selection stored on the
+            # vehicle; reassert the requested catalog only when it did not
+            # (a fallback). The executor refuses a selection while PX4 reports
+            # the vehicle armed or in the air.
+            self._select_mission_catalog_if_requested(tools)
 
     def _requires_pylon_overview(self) -> bool:
         return bool(self.args.require_pylon_overview) or self._normalize_mission_mode_key(self.args.mission_mode) == "inspection_demo"
@@ -800,7 +985,11 @@ class MissionDeployWorkflow:
     def _validate_pylon_overview_if_required(self, tools: DroneAgentTools) -> None:
         self._check_stored_pylon_overview(tools, required=True)
 
-    def _store_demo_pylon_overviews(self, tools: DroneAgentTools) -> None:
+    def _store_demo_pylon_overviews(
+        self,
+        tools: DroneAgentTools,
+        powerline_staging: dict[str, Any],
+    ) -> None:
         self._append_step(
             "prepare_pylon_overview",
             "running",
@@ -825,7 +1014,6 @@ class MissionDeployWorkflow:
             start_step_name="start_cable_aware_fly_to_demo_over_corridor",
             wait_step_name="wait_cable_aware_fly_to_demo_over_corridor",
             pose_step_name="wait_pose_at_demo_over_corridor",
-            fallback_operation_name="fly_to_position",
             ignore_altitude=True,
         )
         self._fly_to_target(
@@ -857,11 +1045,130 @@ class MissionDeployWorkflow:
             pose_step_name="wait_pose_at_demo_over_corridor_after_pylons",
             ignore_altitude=True,
         )
+        self._stabilize_after_pylon_survey(tools, over_corridor)
         self._step("replace_demo_pylon_overview", lambda: self._replace_demo_pylon_overview(tools, pylon_1, pylon_2))
+        self._return_to_powerline_staging_after_pylon_survey(tools, powerline_staging)
+        self._refresh_powerline_overview_after_pylon_survey(tools)
         self._append_step(
             "prepare_pylon_overview",
             "succeeded",
             {"message": "stored demo pylon overview from fixture positions"},
+        )
+
+    def _stabilize_after_pylon_survey(
+        self,
+        tools: DroneAgentTools,
+        over_corridor: dict[str, Any],
+    ) -> None:
+        """Hand idle-flight control back to PX4 before perception waits.
+
+        A completed CustomOperation goal no longer publishes trajectory
+        setpoints. Leaving PX4 in the external mode while the mapper gathers a
+        fresh overview therefore lets the simulated aircraft lose altitude.
+        AUTO_LOITER owns the hover during that gap; independently rechecking
+        both the PX4 and Gazebo poses prevents storing geometry from a falling
+        or already-landed vehicle.
+        """
+        self._step(
+            "select_hold_after_pylon_survey",
+            lambda: tools.px4(
+                "hold_direct",
+                timeout_sec=self.args.px4_timeout_sec,
+                postcondition_timeout_sec=self.args.px4_timeout_sec,
+                target_system=self.args.px4_target_system,
+                target_component=self.args.px4_target_component,
+            ),
+        )
+        self._step(
+            "verify_over_corridor_pose_in_hold",
+            lambda: self._wait_pose_at_target(tools, over_corridor),
+        )
+
+    def _return_to_powerline_staging_after_pylon_survey(
+        self,
+        tools: DroneAgentTools,
+        powerline_staging: dict[str, Any],
+    ) -> None:
+        """Return below the conductors before capturing their overview.
+
+        The simulated mmWave sensor's forward axis points upward. The high
+        over-corridor pylon-survey pose therefore cannot observe the
+        conductors; the canonical low staging pose can. Keep the high pose in
+        PX4 Hold while external-mode readiness is restored, fly back to the
+        observation pose, then hand control to Hold again for the mapper wait.
+
+        The way down never flies straight from over the corridor: that line
+        passes about 0.4 m from the top conductor, and Core's straight-path
+        conductor guard refuses it at goal admission (W7 n76-staging,
+        2026-12-12; before the guard it flew through). The staging itself lies
+        inside the cable clearance, so the cable-aware flight cannot end
+        there either. The return therefore flies cable-aware to the low
+        corridor-side waypoint (--pylon-return-waypoint-id), then the short
+        straight leg in to the staging, which the guard still checks (SIM:
+        3.2 m from the nearest conductor).
+        """
+        self._ensure_custom_operation_mode_settable(tools, "powerline_refresh")
+        self._step(
+            "activate_custom_operation_for_powerline_refresh",
+            lambda: tools.activate_custom_operation(
+                timeout_sec=self.args.custom_mode_timeout_sec,
+                postcondition_timeout_sec=self.args.custom_mode_timeout_sec,
+            ),
+        )
+        waypoint = self._required_geometry_target(self.args.pylon_return_waypoint_id, tools)
+        self._fly_to_target(
+            tools,
+            waypoint,
+            operation_name="cable_aware_fly_to_position",
+            start_step_name="start_cable_aware_return_to_corridor_side_after_pylons",
+            wait_step_name="wait_cable_aware_return_to_corridor_side_after_pylons",
+            pose_step_name="wait_pose_at_corridor_side_after_pylons",
+            ignore_altitude=True,
+        )
+        self._fly_to_target(
+            tools,
+            powerline_staging,
+            operation_name="fly_to_position",
+            start_step_name="start_return_to_powerline_staging_after_pylons",
+            wait_step_name="wait_return_to_powerline_staging_after_pylons",
+            pose_step_name="wait_pose_at_powerline_staging_after_pylons",
+            ignore_altitude=True,
+        )
+        self._step(
+            "select_hold_at_powerline_staging_after_pylons",
+            lambda: tools.px4(
+                "hold_direct",
+                timeout_sec=self.args.px4_timeout_sec,
+                postcondition_timeout_sec=self.args.px4_timeout_sec,
+                target_system=self.args.px4_target_system,
+                target_component=self.args.px4_target_component,
+            ),
+        )
+        self._step(
+            "verify_powerline_staging_pose_in_hold",
+            lambda: self._wait_pose_at_target(tools, powerline_staging),
+        )
+
+    def _refresh_powerline_overview_after_pylon_survey(self, tools: DroneAgentTools) -> None:
+        """Replace the pre-survey snapshot after returning to the corridor.
+
+        The two-pylon capture is intentionally a long flight. Reusing the
+        powerline snapshot taken before that flight makes the cable-aware
+        mission-start validation sensitive to estimator drift accumulated
+        during the survey. The aircraft is back at the canonical overview pose
+        here, so collect the authoritative snapshot that the mission will use.
+        """
+        self._step(
+            "restart_pl_mapper_after_pylon_survey",
+            lambda: tools.pl_mapper("start", reset=True, timeout_sec=3.0),
+        )
+        self._step(
+            "wait_powerline_lines_after_pylon_survey",
+            lambda: self._wait_powerline_lines_with_retries(tools),
+        )
+        self._step(
+            "refresh_powerline_overview_after_pylon_survey",
+            lambda: self._store_powerline_overview_with_retries(tools),
         )
 
     def _replace_demo_pylon_overview(
@@ -933,7 +1240,12 @@ class MissionDeployWorkflow:
         self._append_step(name, "running", {})
         self._write_status("running", f"{name} running")
         started = time.monotonic()
-        result = callback()
+        try:
+            result = callback()
+        except Exception as exc:
+            if required:
+                raise
+            result = ToolResult(False, {"exception": repr(exc)}, str(exc))
         payload = {
             "success": bool(result.success),
             "message": result.message,
@@ -1052,10 +1364,19 @@ class MissionDeployWorkflow:
         wait_step_name: str,
         pose_step_name: str,
         ignore_altitude: bool,
-        fallback_operation_name: str | None = None,
         verify_pose: bool = True,
     ) -> None:
-        if operation_name == "cable_aware_fly_to_position" and fallback_operation_name is not None:
+        # A cable-aware flight that its precheck refuses, or that fails, fails this step with
+        # its reason. It never falls back to a plain FlyToPosition that ignores the conductors:
+        # one climbed through the corridor (W7 n48-tf 2026-12-11: a staging target on the
+        # 2.0 m clearance was refused; the fallback ended 2.27 m off target). The one
+        # validated alternative: a target the clearance precheck refuses because it lies
+        # inside the clearance on purpose (a sensing position under the conductors) is flown
+        # straight only when Core's straight-path conductor guard admits that leg: it passes no
+        # conductor closer than straight_path_min_cable_distance_m, or than its nearer end when
+        # an end is nearer (validate_direct_path_clearance mirrors the rule before the goal is
+        # sent; Core checks it again at admission and its refusal fails the step with its reason).
+        if operation_name == "cable_aware_fly_to_position":
             if self._try_cable_aware_fly_to_target_with_retries(
                 tools,
                 target,
@@ -1065,19 +1386,33 @@ class MissionDeployWorkflow:
             ):
                 self._verify_or_skip_pose(tools, target, pose_step_name, verify_pose)
                 return
-            self._run_fly_to_target_fallback(
-                tools,
-                target,
-                failed_operation_name=operation_name,
-                fallback_operation_name=fallback_operation_name,
-                wait_step_name=wait_step_name,
-                pose_step_name=pose_step_name,
-                verify_pose=verify_pose,
-                ignore_altitude=ignore_altitude,
-                failed_result=self._last_cable_aware_fallback_reason
-                or {"reason": "cable-aware fly-to-position failed before goal acceptance/completion"},
-            )
-            return
+            failure = self._last_cable_aware_failure_reason or {
+                "reason": "cable-aware fly-to-position failed before goal acceptance/completion"
+            }
+            if failure.get("kind") == "cable_aware_target_clearance_refused":
+                path = self._step(
+                    f"{start_step_name}_validate_direct_path",
+                    lambda: tools.validate_direct_path_clearance(
+                        start=tools._lookup_world_drone_pose(timeout_sec=2.0),
+                        target=target,
+                        timeout_sec=self.args.overview_query_timeout_sec,
+                    ),
+                    required=False,
+                )
+                if path.success:
+                    self._fly_to_target(
+                        tools,
+                        target,
+                        operation_name="fly_to_position",
+                        start_step_name=f"{start_step_name}_direct_path",
+                        wait_step_name=f"{wait_step_name}_direct_path",
+                        pose_step_name=pose_step_name,
+                        ignore_altitude=ignore_altitude,
+                        verify_pose=verify_pose,
+                    )
+                    return
+                raise RuntimeError(f"{start_step_name} failed: {failure['reason']}; {path.message}")
+            raise RuntimeError(f"{start_step_name} failed: {failure['reason']}")
 
         fly = self._step(
             start_step_name,
@@ -1097,87 +1432,11 @@ class MissionDeployWorkflow:
         goal_id = (fly.data or {}).get("goal_id")
         if not goal_id:
             raise RuntimeError(f"{operation_name} did not return a goal_id")
-        wait_result = self._step(
+        self._step(
             wait_step_name,
-            lambda: self._wait_fly_goal_resilient(tools, goal_id, target),
-            required=fallback_operation_name is None,
+            lambda: self._wait_fly_goal_resilient(tools, goal_id, target, operation_name=operation_name),
         )
-        if not wait_result.success:
-            if fallback_operation_name is None:
-                raise RuntimeError(f"{wait_step_name} failed: {wait_result.message}")
-            self._run_fly_to_target_fallback(
-                tools,
-                target,
-                failed_operation_name=operation_name,
-                fallback_operation_name=fallback_operation_name,
-                wait_step_name=wait_step_name,
-                pose_step_name=pose_step_name,
-                verify_pose=verify_pose,
-                ignore_altitude=ignore_altitude,
-                failed_result=wait_result.data,
-            )
-            return
         self._verify_or_skip_pose(tools, target, pose_step_name, verify_pose)
-
-    def _run_fly_to_target_fallback(
-        self,
-        tools: DroneAgentTools,
-        target: dict[str, Any],
-        *,
-        failed_operation_name: str,
-        fallback_operation_name: str,
-        wait_step_name: str,
-        pose_step_name: str,
-        verify_pose: bool,
-        ignore_altitude: bool,
-        failed_result: Any,
-    ) -> None:
-        self._step(
-            f"wait_idle_before_{fallback_operation_name}_fallback",
-            lambda: self._wait_maneuver_idle(
-                tools,
-                timeout_sec=self.args.fly_fallback_idle_timeout_sec,
-                stable_sec=self.args.fly_fallback_idle_stable_sec,
-            ),
-        )
-        self._append_step(
-            f"{wait_step_name}_fallback",
-            "succeeded",
-            {
-                "reason": (
-                    f"{failed_operation_name} failed during scenario setup; falling back to "
-                    f"{fallback_operation_name} so intentionally close or stale-overview "
-                    "simulation fixtures can still be reached"
-                ),
-                "failed_operation": failed_operation_name,
-                "fallback_operation": fallback_operation_name,
-                "failed_result": failed_result,
-            },
-        )
-        fallback_status = self._step(
-            f"px4_status_before_{fallback_operation_name}_fallback",
-            lambda: self._px4_status_resilient(tools),
-        )
-        fallback_telemetry = fallback_status.data if isinstance(fallback_status.data, dict) else {}
-        self._takeoff_if_needed(tools, fallback_telemetry)
-        self._step(
-            f"reactivate_custom_operation_before_{fallback_operation_name}_fallback",
-            lambda: tools.activate_custom_operation(
-                timeout_sec=self.args.custom_mode_timeout_sec,
-                postcondition_timeout_sec=self.args.custom_mode_timeout_sec,
-            ),
-        )
-        self._fly_to_target(
-            tools,
-            target,
-            operation_name=fallback_operation_name,
-            start_step_name=f"start_{fallback_operation_name}_fallback",
-            wait_step_name=f"wait_{fallback_operation_name}_fallback",
-            pose_step_name=pose_step_name,
-            fallback_operation_name=None,
-            verify_pose=verify_pose,
-            ignore_altitude=ignore_altitude,
-        )
 
     def _verify_or_skip_pose(
         self,
@@ -1224,7 +1483,7 @@ class MissionDeployWorkflow:
                 f"{start_step_name}_validate_powerline_overview_attempt_{attempt_index}",
                 lambda: self._tool_call_with_deadline(
                     lambda: tools.validate_stored_powerline_overview_against_sim_geometry(
-                        max_line_error_m=1.5,
+                        max_line_error_m=self.args.max_sim_powerline_overview_line_error_m,
                         timeout_sec=self.args.overview_query_timeout_sec,
                     ),
                     timeout_sec=max(2.0, self.args.overview_query_timeout_sec + 3.0),
@@ -1301,7 +1560,8 @@ class MissionDeployWorkflow:
             attempts.append(attempt_record)
             goal_id = (fly.data or {}).get("goal_id") if isinstance(fly.data, dict) else None
             if fly.success and goal_id:
-                wait = self._wait_fly_goal_resilient(tools, goal_id, target)
+                wait = self._wait_fly_goal_resilient(
+                    tools, goal_id, target, operation_name="cable_aware_fly_to_position")
                 attempt_record.update(
                     {
                         "wait_success": bool(wait.success),
@@ -1340,7 +1600,7 @@ class MissionDeployWorkflow:
                 cleanup = self._cancel_failed_fly_attempt(tools, None, attempt_index)
                 attempt_record["cleanup"] = cleanup.data
 
-            if attempt_index < max_attempts and not self._cable_aware_failure_should_fallback_immediately(attempt_record):
+            if attempt_index < max_attempts and not self._cable_aware_failure_should_stop_retrying(attempt_record):
                 self._wait_maneuver_idle(
                     tools,
                     timeout_sec=self.args.fly_fallback_idle_timeout_sec,
@@ -1354,14 +1614,15 @@ class MissionDeployWorkflow:
             else:
                 break
 
-        fallback_reason = self._cable_aware_fallback_reason(attempts)
-        self._last_cable_aware_fallback_reason = {"reason": fallback_reason["message"]}
+        failure_reason = self._cable_aware_failure_reason(attempts)
+        self._last_cable_aware_failure_reason = {
+            "reason": failure_reason["message"], "kind": failure_reason["step_suffix"]}
         self._append_step(
-            f"{wait_step_name}_{fallback_reason['step_suffix']}",
-            "unavailable",
+            f"{wait_step_name}_{failure_reason['step_suffix']}",
+            "failed",
             {
                 "success": False,
-                "message": fallback_reason["message"],
+                "message": failure_reason["message"],
                 "attempt_count": len(attempts),
                 "internal_attempts": attempts,
             },
@@ -1369,25 +1630,29 @@ class MissionDeployWorkflow:
         return False
 
     @staticmethod
-    def _cable_aware_fallback_reason(attempts: list[dict[str, Any]]) -> dict[str, str]:
+    def _cable_aware_failure_reason(attempts: list[dict[str, Any]]) -> dict[str, str]:
+        """Why the cable-aware flight did not fly or did not arrive: the step fails with it."""
         last = attempts[-1] if attempts else {}
         if last.get("target_clearance_success") is False:
             return {
-                "step_suffix": "cable_aware_target_clearance_fallback",
-                "message": "cable-aware fly-to-position skipped by target clearance precheck; fallback required",
+                "step_suffix": "cable_aware_target_clearance_refused",
+                "message": "cable-aware fly-to-position refused by the target clearance precheck: "
+                           f"{last.get('target_clearance_message') or 'no reason given'}",
             }
         if last.get("validation_success") is False:
             return {
-                "step_suffix": "cable_aware_overview_validation_fallback",
-                "message": "cable-aware fly-to-position skipped by overview validation; fallback required",
+                "step_suffix": "cable_aware_overview_validation_refused",
+                "message": "cable-aware fly-to-position refused by the stored overview validation: "
+                           f"{last.get('validation_message') or 'no reason given'}",
             }
+        detail = last.get("wait_message") or last.get("start_message") or "no reason given"
         return {
             "step_suffix": "cable_aware_retries_exhausted",
-            "message": "cable-aware fly-to-position retries exhausted; fallback required",
+            "message": f"cable-aware fly-to-position retries exhausted: {detail}",
         }
 
     @staticmethod
-    def _cable_aware_failure_should_fallback_immediately(attempt_record: dict[str, Any]) -> bool:
+    def _cable_aware_failure_should_stop_retrying(attempt_record: dict[str, Any]) -> bool:
         text = json.dumps(attempt_record, default=str).lower()
         planner_failure_markers = (
             "a* failed",
@@ -1459,33 +1724,157 @@ class MissionDeployWorkflow:
         )
         return result
 
-    def _wait_fly_goal_resilient(self, tools: DroneAgentTools, goal_id: str, target: dict[str, Any]) -> ToolResult:
-        started = time.monotonic()
-        max_wait_sec = self.args.fly_wait_timeout_sec if self.args.fly_wait_timeout_sec > 0.0 else None
-        last_feedback_at: float | None = None
-        latest_wait: ToolResult | None = None
+    # Core's FlyToPosition timing (trajectory_interpolator.cpp, a rest-to-rest quintic): the leg
+    # lasts the longest of distance / average speed, 1.875 distance / directional top speed,
+    # sqrt(5.77 distance / acceleration) and cbrt(60 distance / jerk).
+    INTERPOLATION = "/control/trajectory_interpolator/interpolation_"
+    LEG_TIMING_FALLBACKS = {
+        INTERPOLATION + "avg_velocity_m_s": 0.45,
+        INTERPOLATION + "max_velocity_m_s": 0.45,
+        INTERPOLATION + "max_up_velocity_m_s": 0.5,
+        INTERPOLATION + "max_down_velocity_m_s": 0.5,
+        INTERPOLATION + "max_acceleration_m_s2": 0.5,
+        INTERPOLATION + "max_jerk_m_s3": 1.0,
+    }
+
+    @classmethod
+    def fly_leg_budget(
+        cls,
+        start: dict[str, float],
+        target: dict[str, float],
+        limits: dict[str, float],
+        *,
+        operation_name: str,
+        factor: float,
+        allowance_sec: float,
+        cable_aware_path_length_factor: float,
+    ) -> dict[str, Any]:
+        """How long a healthy leg may take, in vehicle time: the factor times the duration Core
+        plans for it, plus a fixed allowance (planning, terminal tracking, the result's way back).
+
+        The planned duration follows Core's interpolator from the straight distance and the
+        configured limits. A cable-aware leg flies an A* path around the conductors that is
+        longer than the straight line; its distance is scaled by the path length factor. The
+        profile caps (opti_track 1.35 m/s against 2.1 m/s configured) slow a leg by up to 1.6x,
+        which the factor covers."""
+        delta = {k: float(target[k]) - float(start[k]) for k in ("x", "y", "z")}
+        straight_m = math.sqrt(sum(v * v for v in delta.values()))
+        distance_m = straight_m * (
+            cable_aware_path_length_factor if operation_name == "cable_aware_fly_to_position" else 1.0)
+        speed = limits[cls.INTERPOLATION + "max_velocity_m_s"]
+        up = limits[cls.INTERPOLATION + "max_up_velocity_m_s"]
+        down = limits[cls.INTERPOLATION + "max_down_velocity_m_s"]
+        if straight_m > 1.0e-9:
+            vertical = delta["z"] / straight_m
+            ratio = max(1.0 / speed, max(vertical, 0.0) / up, max(-vertical, 0.0) / down)
+            directional_speed = 1.0 / ratio
+        else:
+            directional_speed = speed
+        planned_sec = max(
+            distance_m / limits[cls.INTERPOLATION + "avg_velocity_m_s"],
+            1.875 * distance_m / directional_speed,
+            math.sqrt(5.773502691896258 * distance_m / limits[cls.INTERPOLATION + "max_acceleration_m_s2"]),
+            (60.0 * distance_m / limits[cls.INTERPOLATION + "max_jerk_m_s3"]) ** (1.0 / 3.0),
+        )
+        return {
+            "operation": operation_name,
+            "straight_distance_m": straight_m,
+            "budget_distance_m": distance_m,
+            "directional_speed_m_s": directional_speed,
+            "planned_sec": planned_sec,
+            "factor": float(factor),
+            "allowance_sec": float(allowance_sec),
+            "budget_sec": float(factor) * planned_sec + float(allowance_sec),
+        }
+
+    def _leg_budget_for(
+        self,
+        tools: DroneAgentTools,
+        target: dict[str, Any],
+        operation_name: str,
+    ) -> dict[str, Any] | None:
+        """The leg budget: a fixed --fly-wait-timeout-sec when given, else derived from the leg
+        (fly_leg_budget) with the limits in force; None when no budget applies."""
+        if self.args.fly_wait_timeout_sec > 0.0:
+            return {"budget_sec": float(self.args.fly_wait_timeout_sec), "source": "--fly-wait-timeout-sec"}
+        if self.args.fly_leg_budget_factor <= 0.0:
+            return None
+        try:
+            start = tools._lookup_world_drone_pose(timeout_sec=2.0)
+        except Exception as exc:
+            start = None
+            start_error = str(exc)
+        if start is None:
+            # No start pose, no distance: only the feedback staleness ends this wait.
+            return {"budget_sec": None, "source": "no start pose", "error": start_error}
+        limits, sources = tools.configured_parameters(
+            self.LEG_TIMING_FALLBACKS, timeout_sec=max(2.0, self.args.overview_query_timeout_sec))
+        budget = self.fly_leg_budget(
+            start,
+            target,
+            limits,
+            operation_name=operation_name,
+            factor=self.args.fly_leg_budget_factor,
+            allowance_sec=self.args.fly_leg_budget_allowance_sec,
+            cable_aware_path_length_factor=self.args.cable_aware_path_length_factor,
+        )
+        budget.update({"source": "derived", "start": start, "limits": limits, "limit_sources": sources})
+        return budget
+
+    def _wait_fly_goal_resilient(
+        self,
+        tools: DroneAgentTools,
+        goal_id: str,
+        target: dict[str, Any],
+        *,
+        operation_name: str = "fly_to_position",
+    ) -> ToolResult:
+        """Wait for one fly goal. Two separate limits end a wait that is not healthy:
+
+        - feedback staleness: no goal feedback for --fly-feedback-stale-timeout-sec (wall time),
+          counted from the goal's acceptance until its first feedback. Core publishes feedback
+          about every 0.1 s while a maneuver runs, so this means its maneuver controller or the
+          Custom Operation stopped (N76 int1 2026-12-12: a system shutdown 121 s into the 145 s
+          pylon_2 leg);
+        - the leg budget (_leg_budget_for), in vehicle time: a leg whose feedback keeps coming
+          but that does not end. It is derived from the leg's distance and the configured speed
+          limits with a wide margin, so a long healthy leg on a slow host never reaches it.
+        """
+        budget = self._leg_budget_for(tools, target, operation_name)
+        budget_sec = (budget or {}).get("budget_sec")
+        # The vehicle's flight: vehicle time (simulation time in SIM/HIL).
+        wait_deadline = tools._vehicle_deadline(float(budget_sec) if budget_sec is not None else 0.0)
+        stale_limit_sec = float(self.args.fly_feedback_stale_timeout_sec)
+        waiting_since = time.time()
         latest_pose: ToolResult | None = None
         latest_idle: ToolResult | None = None
 
         while True:
             wait = tools.operation_goal_status(goal_id)
-            latest_wait = wait
             data = wait.data if isinstance(wait.data, dict) else {}
             state = str(data.get("state") or wait.message or "")
             if state in {"succeeded", "failed", "cancelled", "rejected"}:
-                return ToolResult(state == "succeeded", data, state)
+                return ToolResult(state == "succeeded", {**data, "leg_budget": budget},
+                                  self._terminal_goal_message(state, data))
 
-            now = time.monotonic()
-            if max_wait_sec is not None and now - started >= float(max_wait_sec):
-                return ToolResult(False, data, "goal still active after wait timeout")
+            if budget_sec is not None and wait_deadline.expired():
+                return ToolResult(
+                    False,
+                    {"wait": data, "leg_budget": budget, "vehicle": self._vehicle_progress(tools, target)},
+                    self._leg_budget_message(budget, tools, target),
+                )
 
+            # Feedback absent for the limit: since the last feedback, or since acceptance.
             feedback_at = data.get("last_feedback_at")
+            accepted_at = data.get("accepted_at")
             if isinstance(feedback_at, (int, float)):
-                last_feedback_at = float(feedback_at)
-            feedback_stale = (
-                last_feedback_at is not None
-                and time.time() - last_feedback_at > float(self.args.fly_feedback_stale_timeout_sec)
-            )
+                last_sign_of_life = float(feedback_at)
+            elif isinstance(accepted_at, (int, float)):
+                last_sign_of_life = float(accepted_at)
+            else:
+                last_sign_of_life = waiting_since
+            feedback_age_sec = time.time() - last_sign_of_life
+            feedback_stale = feedback_age_sec > stale_limit_sec
 
             latest_idle = self._wait_maneuver_idle(
                 tools,
@@ -1503,22 +1892,94 @@ class MissionDeployWorkflow:
                             "idle": latest_idle.data,
                             "pose": latest_pose.data,
                             "cleanup": cleanup.data,
+                            "leg_budget": budget,
                             "recovered_from": "maneuver idle while operation action remained active",
                         },
                         "maneuver idle and target pose reached while operation action remained active",
                     )
 
             if feedback_stale:
+                context = self._feedback_stale_context(tools, target)
                 return ToolResult(
                     False,
                     {
                         "wait": data,
                         "idle": latest_idle.data if latest_idle else None,
                         "pose": latest_pose.data if latest_pose else None,
+                        "leg_budget": budget,
+                        "feedback_age_sec": feedback_age_sec,
+                        "feedback_stale_timeout_sec": stale_limit_sec,
+                        "context": context,
                     },
-                    "goal feedback stale",
+                    self._feedback_stale_message(data, feedback_age_sec, stale_limit_sec, context),
                 )
             time.sleep(0.1)
+
+    @staticmethod
+    def _terminal_goal_message(state: str, data: dict[str, Any]) -> str:
+        """The goal's end with its cause: a refusal or failure carries the Custom Operation's error
+        (Core's goal rejection reason, e.g. its straight-path conductor guard), never only "failed"
+        (W7 n76-staging 2026-12-12: "wait_return_to_powerline_staging_after_pylons failed: failed")."""
+        if state == "succeeded":
+            return state
+        result = data.get("result") if isinstance(data.get("result"), dict) else {}
+        cause = str(result.get("error") or data.get("error") or "").strip()
+        return f"{state}: {cause}" if cause else state
+
+    @staticmethod
+    def _vehicle_progress(tools: DroneAgentTools, target: dict[str, Any]) -> dict[str, Any]:
+        try:
+            pose = tools._lookup_world_drone_pose(timeout_sec=1.0)
+        except Exception as exc:
+            return {"error": str(exc)}
+        remaining = math.sqrt(sum((float(pose[k]) - float(target[k])) ** 2 for k in ("x", "y", "z")))
+        return {"pose": pose, "distance_to_target_m": remaining}
+
+    def _feedback_stale_context(self, tools: DroneAgentTools, target: dict[str, Any]) -> dict[str, Any]:
+        """What a stale feedback stream means: whether the Core maneuver controller and the Custom
+        Operation still run (a system stop or shutdown ends both), and how far the vehicle is from
+        the target."""
+        context: dict[str, Any] = {"vehicle": self._vehicle_progress(tools, target)}
+        try:
+            status = tools.system("status", timeout_sec=10.0)
+            payload = status.data if isinstance(status.data, dict) else {}
+            text = "\n".join(str(payload.get(key, "")) for key in ("stdout", "display", "message"))
+            entities = {}
+            for entity in ("maneuver_controller", "custom_operation"):
+                match = re.search(rf"\b{entity}\s*:\s*([A-Za-z_]+)", text)
+                entities[entity] = match.group(1) if match else ("unknown" if status.success else "status unavailable")
+            context["entities"] = entities
+        except Exception as exc:
+            context["entities_error"] = str(exc)
+        return context
+
+    @staticmethod
+    def _feedback_stale_message(
+        data: dict[str, Any], age_sec: float, limit_sec: float, context: dict[str, Any]
+    ) -> str:
+        count = int(data.get("feedback_count") or 0)
+        received = f"{count} received before" if count else "none received since the goal was accepted"
+        parts = [f"goal feedback stale: no feedback for {age_sec:.1f} s (limit {limit_sec:.1f} s; {received})"]
+        entities = context.get("entities")
+        if isinstance(entities, dict):
+            parts.append(", ".join(f"{name} {state}" for name, state in entities.items()))
+        distance = (context.get("vehicle") or {}).get("distance_to_target_m")
+        if isinstance(distance, (int, float)):
+            parts.append(f"vehicle {distance:.2f} m from the target")
+        return "; ".join(parts)
+
+    def _leg_budget_message(self, budget: dict[str, Any], tools: DroneAgentTools, target: dict[str, Any]) -> str:
+        progress = self._vehicle_progress(tools, target)
+        where = (f"; vehicle {progress['distance_to_target_m']:.2f} m from the target"
+                 if isinstance(progress.get("distance_to_target_m"), (int, float)) else "")
+        if budget.get("source") == "derived":
+            return (
+                f"leg budget exceeded: the goal is still active after {budget['budget_sec']:.0f} s vehicle time "
+                f"({budget['factor']:g} x the {budget['planned_sec']:.0f} s Core plans for "
+                f"{budget['budget_distance_m']:.1f} m at {budget['directional_speed_m_s']:.2f} m/s, "
+                f"+ {budget['allowance_sec']:.0f} s){where}"
+            )
+        return f"leg budget exceeded: the goal is still active after {budget['budget_sec']:.0f} s ({budget.get('source')}){where}"
 
     def _cleanup_recovered_operation_goal(self, tools: DroneAgentTools, goal_id: str) -> ToolResult:
         cancel = tools.cancel_operation_goal(goal_id, timeout_sec=2.0)
@@ -1946,17 +2407,40 @@ class MissionDeployWorkflow:
         }
 
     def _current_gazebo_drone_pose(self, tools: DroneAgentTools) -> dict[str, float]:
-        result = tools.gazebo(
-            "topic_once",
-            topic=f"/world/{DEFAULT_GAZEBO_WORLD}/dynamic_pose/info",
-            timeout_sec=5.0,
-            filename="gz_dynamic_pose_for_target_mapping.txt",
-        )
-        stdout = ((result.data or {}).get("stdout") if isinstance(result.data, dict) else "") or ""
-        pose = self._parse_gazebo_named_pose(stdout, DEFAULT_GAZEBO_DRONE_MODEL)
-        if pose is None:
-            raise RuntimeError(f"Gazebo pose for model {DEFAULT_GAZEBO_DRONE_MODEL!r} not found")
-        return pose
+        local_gazebo_error = ""
+        model_name = DEFAULT_GAZEBO_DRONE_MODEL
+        resolve_model = getattr(tools, "_gazebo_drone_model", None)
+        if resolve_model is not None:
+            model_name = resolve_model()
+        try:
+            result = tools.gazebo(
+                "topic_once",
+                topic=f"/world/{DEFAULT_GAZEBO_WORLD}/dynamic_pose/info",
+                timeout_sec=5.0,
+                filename="gz_dynamic_pose_for_target_mapping.txt",
+            )
+            stdout = ((result.data or {}).get("stdout") if isinstance(result.data, dict) else "") or ""
+            pose = self._parse_gazebo_named_pose(stdout, model_name)
+            if pose is not None:
+                return pose
+            local_gazebo_error = result.message or f"Gazebo pose for model {model_name!r} not found"
+        except Exception as exc:
+            local_gazebo_error = str(exc)
+
+        # The Pi is the canonical ROS and mission host in split-host HIL, but
+        # intentionally has no Gazebo installation. Its workstation bridge
+        # supplies the untransformed Gazebo pose as ROS ground-truth odometry.
+        # Use that contract when the local ``gz`` query is unavailable.
+        fallback = getattr(tools, "_lookup_simulation_ground_truth_drone_pose", None)
+        if callable(fallback):
+            try:
+                return fallback(timeout_sec=5.0)
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Gazebo pose for model {model_name!r} unavailable; "
+                    f"local query failed: {local_gazebo_error}; bridged ground-truth fallback failed: {exc}"
+                ) from exc
+        raise RuntimeError(local_gazebo_error or f"Gazebo pose for model {model_name!r} not found")
 
     def _parse_gazebo_named_pose(self, stdout: str, model_name: str) -> dict[str, float] | None:
         for block in re.findall(r"pose\s*\{(.*?)(?=\npose\s*\{|\Z)", stdout, flags=re.S):
@@ -2000,7 +2484,8 @@ class MissionDeployWorkflow:
         return normalize_fixture_id(value)
 
     def _wait_pose_at_target(self, tools: DroneAgentTools, target: dict[str, Any]) -> ToolResult:
-        deadline = time.monotonic() + self.args.position_timeout_sec
+        # The vehicle reaching and holding a pose: vehicle time.
+        deadline = tools._vehicle_deadline(self.args.position_timeout_sec)
         stable_since: float | None = None
         latest_pose: dict[str, float] | None = None
         latest_gazebo_pose: dict[str, float] | None = None
@@ -2009,7 +2494,7 @@ class MissionDeployWorkflow:
         latest_gazebo_error = float("inf")
         last_progress_log = 0.0
         gazebo_target = target.get("gazebo_ground_truth_pose") if isinstance(target.get("gazebo_ground_truth_pose"), dict) else None
-        while time.monotonic() < deadline:
+        while not deadline.expired():
             latest_pose = tools._lookup_world_drone_pose(timeout_sec=1.0)
             latest_error = (
                 (latest_pose["x"] - target["x"]) ** 2
@@ -2034,8 +2519,8 @@ class MissionDeployWorkflow:
                     gazebo_ok = False
             if latest_error <= self.args.position_tolerance_m and gazebo_ok:
                 if stable_since is None:
-                    stable_since = time.monotonic()
-                if time.monotonic() - stable_since >= self.args.position_settle_sec:
+                    stable_since = deadline.now()
+                if deadline.now() - stable_since >= self.args.position_settle_sec:
                     return ToolResult(
                         True,
                         {
@@ -2095,10 +2580,11 @@ class MissionDeployWorkflow:
         except ImportError as exc:
             return ToolResult(False, {"error": repr(exc)}, "px4_msgs is required for takeoff-mode inspection")
 
-        deadline = time.monotonic() + self.args.takeoff_mode_exit_timeout_sec
+        # PX4 leaving its takeoff mode: vehicle time.
+        deadline = tools._vehicle_deadline(self.args.takeoff_mode_exit_timeout_sec)
         latest: dict[str, Any] = {}
-        while time.monotonic() < deadline:
-            remaining = max(0.1, deadline - time.monotonic())
+        while not deadline.expired():
+            remaining = max(0.1, deadline.remaining())
             vehicle_status = tools._take_message(
                 "/fmu/out/vehicle_status_v1",
                 VehicleStatus,
@@ -2149,6 +2635,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workflow-id", default="mission_deploy_manual")
     parser.add_argument("--artifact-dir", default="/tmp/iii_drone/mission_deploy/manual")
     parser.add_argument("--status-path", default="")
+    parser.add_argument(
+        "--px4-system-address",
+        default=os.environ.get("III_PX4_SYSTEM_ADDRESS", "udpin://0.0.0.0:14540"),
+        help="MAVLink endpoint used for PX4 command operations.",
+    )
+    parser.add_argument(
+        "--runtime-api-url",
+        default="",
+        help="Optional remote Pi runtime API endpoint for split-host HIL lifecycle commands.",
+    )
     parser.add_argument("--position-id", default=DEFAULT_POSITION_ID)
     parser.add_argument("--frame-id", default="world")
     parser.add_argument("--x", type=float)
@@ -2179,15 +2675,30 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--overview-timeout-s", type=int, default=8)
     parser.add_argument("--overview-service-timeout-sec", type=float, default=15.0)
     parser.add_argument("--overview-query-timeout-sec", type=float, default=2.0)
+    parser.add_argument(
+        "--max-sim-powerline-overview-line-error-m",
+        type=float,
+        default=0.75,
+        help=(
+            "Maximum stored-line distance from simulator truth. This gate "
+            "rejects direction-initialization and frame errors before any "
+            "cable-aware motion begins."
+        ),
+    )
     parser.add_argument("--overview-store-attempts", type=int, default=3)
     parser.add_argument("--overview-retry-delay-sec", type=float, default=1.0)
     parser.add_argument("--min-pylons", type=int, default=2)
     parser.add_argument("--pylon-overview-timeout-sec", type=float, default=2.0)
-    parser.add_argument("--mission-specification-file", default="")
-    parser.add_argument("--use-default-mission-specification", action="store_true")
+    parser.add_argument("--mission-catalog-id", default="")
+    parser.add_argument("--use-default-mission-catalog", action="store_true")
     parser.add_argument("--demo-pos-over-corridor-id", default=DEMO_POS_OVER_CORRIDOR_ID)
     parser.add_argument("--demo-pos-pylon-1-id", default=DEMO_POS_PYLON_1_ID)
     parser.add_argument("--demo-pos-pylon-2-id", default=DEMO_POS_PYLON_2_ID)
+    parser.add_argument(
+        "--pylon-return-waypoint-id",
+        default=DEFAULT_PYLON_RETURN_WAYPOINT_ID,
+        help="geometry position the return from the pylon survey reaches cable-aware before the straight leg to the staging",
+    )
     parser.set_defaults(require_pylon_overview=False)
     parser.add_argument("--require-pylon-overview", dest="require_pylon_overview", action="store_true")
     parser.add_argument("--no-require-pylon-overview", dest="require_pylon_overview", action="store_false")
@@ -2196,10 +2707,43 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--reuse-stored-overview", dest="force_update_overview", action="store_false")
     parser.add_argument("--mission-mode", default="reach_cable")
     parser.add_argument("--px4-timeout-sec", type=float, default=30.0)
+    parser.add_argument(
+        "--px4-target-system",
+        type=int,
+        default=int(os.environ.get("III_PX4_TARGET_SYSTEM", "1")),
+    )
+    parser.add_argument(
+        "--px4-target-component",
+        type=int,
+        default=int(os.environ.get("III_PX4_TARGET_COMPONENT", "1")),
+    )
     parser.add_argument("--custom-mode-timeout-sec", type=float, default=10.0)
     parser.add_argument("--fly-send-timeout-sec", type=float, default=10.0)
-    parser.add_argument("--fly-wait-timeout-sec", type=float, default=0.0)
-    parser.add_argument("--fly-feedback-stale-timeout-sec", type=float, default=10.0)
+    parser.add_argument(
+        "--fly-wait-timeout-sec",
+        type=float,
+        default=0.0,
+        help="a fixed budget for every fly leg (vehicle time); 0 derives each leg's budget from its distance",
+    )
+    parser.add_argument(
+        "--fly-feedback-stale-timeout-sec",
+        type=float,
+        default=10.0,
+        help="fail a fly leg whose goal gives no feedback for this long (since acceptance or the last feedback)",
+    )
+    parser.add_argument(
+        "--fly-leg-budget-factor",
+        type=float,
+        default=3.0,
+        help="a fly leg's budget: this factor times the duration Core plans for it, plus the allowance; 0 disables it",
+    )
+    parser.add_argument("--fly-leg-budget-allowance-sec", type=float, default=60.0)
+    parser.add_argument(
+        "--cable-aware-path-length-factor",
+        type=float,
+        default=2.0,
+        help="how much longer than the straight line a cable-aware leg's planned path may be, for its budget",
+    )
     parser.add_argument("--cable-aware-fly-attempts", type=int, default=3)
     parser.add_argument("--cable-aware-fly-retry-delay-sec", type=float, default=0.5)
     parser.add_argument("--fly-fallback-idle-timeout-sec", type=float, default=5.0)

@@ -1,0 +1,22 @@
+# III-Drone CI image: the devcontainer image (Dockerfile.dev) plus what
+# .devcontainer/post_create.sh installs at container creation (PX4 SITL/Gazebo
+# prerequisites without NuttX, and the workspace's rosdep keys), so tests that
+# need e.g. the Gazebo Python bindings run instead of skipping. Like
+# post_create.sh, it runs as the container user (apt through sudo, PX4's Python
+# requirements into the user site).
+# Built by build_ci_image.sh; BASE is the Dockerfile.dev image.
+ARG BASE=iii-local-ci-image-base
+FROM ${BASE}
+USER iii
+COPY --chown=iii:iii px4-setup/ /tmp/px4-setup/
+# PX4's requirements are unpinned; keep the distribution's numpy (as
+# post_create.sh does) so matplotlib and OpenCV keep importing.
+RUN sudo apt-get update \
+    && python3 -c 'import numpy; print(f"numpy=={numpy.__version__}")' > /tmp/px4-setup/constraints.txt \
+    && PIP_CONSTRAINT=/tmp/px4-setup/constraints.txt bash /tmp/px4-setup/ubuntu.sh --no-nuttx \
+    && sudo rm -rf /var/lib/apt/lists/* /tmp/px4-setup
+COPY --chown=iii:iii rosdep-src/ /tmp/rosdep-src/
+RUN sudo apt-get update \
+    && rosdep update --rosdistro "${ROS_DISTRO}" \
+    && rosdep install --rosdistro "${ROS_DISTRO}" --from-paths /tmp/rosdep-src --ignore-src -y \
+    && sudo rm -rf /var/lib/apt/lists/* /tmp/rosdep-src

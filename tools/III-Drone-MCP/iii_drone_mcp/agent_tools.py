@@ -28,6 +28,7 @@ from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPo
 
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import Transform
+from nav_msgs.msg import Odometry
 
 from iii_drone_interfaces.action import ModeExecutorAction
 from iii_drone_interfaces.msg import Maneuver, ManeuverQueue
@@ -37,7 +38,9 @@ from iii_drone_interfaces.msg import Powerline
 from iii_drone_interfaces.msg import StringStamped
 from iii_drone_interfaces.msg import Target
 from iii_drone_interfaces.srv import (
+    ApplyConfigurationTransaction,
     ClearManeuverQueue,
+    GetConfigurationSession,
     ClearPylonOverview,
     GetCurrentParameterFile,
     GetDeclaredParameters,
@@ -45,19 +48,23 @@ from iii_drone_interfaces.srv import (
     GetParameterYaml,
     GetPowerlineOverview,
     GetPylonOverview,
-    GripperCommand,
+    GetMissionCatalog,
     LoadParameters,
-    OverrideMissionSpecification,
     PLMapperCommand,
     SaveParameters,
-    SetParameterFromGC,
     StorePylonOverview,
     UpdatePowerlineOverview,
 )
 from iii_drone_mission.operations_client import OperationsClient, OperationResult
+# The charger/gripper driver's interfaces (src/magnetic-charger-gripper-ros2).
+from magnetic_charger_gripper_interfaces.srv import GripperCommand
+from iii_drone_mcp import flight_layout
+from iii_drone_mcp import lifecycle_operation
+from iii_drone_mcp import runtime_api
+from iii_drone_mcp import vehicle_safety
+from iii_drone_mcp.vehicle_time import SimClock, SimNow, VehicleDeadline
 from iii_drone_mcp.px4_command_client import Px4CommandClient
 from iii_drone_mcp.simulation_observation import (
-    all_conductor_samples,
     compact_conductors,
     conductor_height_range,
     conductor_samples,
@@ -83,6 +90,10 @@ from std_srvs.srv import SetBool
 
 
 DEFAULT_GEOMETRY_PATH = Path(__file__).resolve().parents[1] / "config" / "hca_full_pylon_setup_geometry.json"
+# A cable-aware target must lie at least the cable clearance, plus the arrival
+# tolerance, plus this (1 mm) from every stored conductor (III-Drone-Core
+# cable_clearance::kPlanningMarginM; CableAwareFlyToPositionManeuverServer).
+CABLE_AWARE_TARGET_HOLD_MARGIN_M = 1.0e-3
 
 
 @dataclass(frozen=True)
@@ -91,6 +102,21 @@ class ToolResult:
     data: Any = None
     message: str = ""
 
+
+# Powerline.estimate (iii_drone_interfaces): what the PL mapper's lines are.
+POWERLINE_ESTIMATE_LABELS = {0: "unspecified", 1: "measured", 2: "predicted", 3: "frozen", 4: "none"}
+# Lines the mapper did not measure: no current detection.
+# Default wait for a configuration server service call (reads and writes).
+CONFIGURATION_TIMEOUT_S = 5.0
+HELD_POWERLINE_ESTIMATES = frozenset({"predicted", "frozen", "none"})
+
+
+def powerline_estimate_label(message: Any) -> str:
+    try:
+        value = int(getattr(message, "estimate", 0))
+    except (TypeError, ValueError):
+        return "unspecified"
+    return POWERLINE_ESTIMATE_LABELS.get(value, f"unknown ({value})")
 
 def _mission_mode_topic_key(mode_key: str) -> str:
     stripped = str(mode_key or "").strip()
@@ -129,6 +155,29 @@ class OperationGoalRecord:
     ros_goal_id: str | None = None
 
 
+def _gripper_response_name(code: int) -> str:
+    """The GripperCommand response constant's name, e.g. REFUSED."""
+    for name in (
+        "GRIPPER_COMMAND_RESPONSE_SUCCESS",
+        "GRIPPER_COMMAND_RESPONSE_INVALID_COMMAND",
+        "GRIPPER_COMMAND_RESPONSE_ERROR",
+        "GRIPPER_COMMAND_RESPONSE_TIMEOUT",
+        "GRIPPER_COMMAND_RESPONSE_REFUSED",
+    ):
+        if getattr(GripperCommand.Response, name, None) == code:
+            return name[len("GRIPPER_COMMAND_RESPONSE_"):]
+    return f"RESPONSE_{code}"
+
+
+
+def _qos_key(qos_profile: Any) -> tuple:
+    """A hashable key of a QoS profile (or a plain history depth)."""
+    if isinstance(qos_profile, int):
+        return ("depth", qos_profile)
+    return tuple(str(getattr(qos_profile, name, None))
+                 for name in ("history", "depth", "reliability", "durability"))
+
+
 class DroneAgentTools:
     """Shared implementation behind MCP and other agent-facing entry points."""
 
@@ -137,7 +186,7 @@ class DroneAgentTools:
         *,
         node_name: str = "iii_drone_agent_tools",
         artifact_dir: str | Path = "/tmp/iii_drone/iii_drone_agent",
-        px4_system_address: str = "udpin://0.0.0.0:14540",
+        px4_system_address: str | None = None,
     ):
         if not rclpy.ok():
             rclpy.init(args=None)
@@ -147,7 +196,9 @@ class DroneAgentTools:
         self.artifact_dir = self._resolve_artifact_dir(Path(artifact_dir))
         self.artifact_dir.mkdir(parents=True, exist_ok=True)
         self.operations = OperationsClient(self.node)
-        self._px4_system_address = px4_system_address
+        self._px4_system_address = str(
+            px4_system_address or os.environ.get("III_PX4_SYSTEM_ADDRESS", "udpin://0.0.0.0:14540")
+        )
         self._workspace_root = Path(os.environ.get("WORKSPACE_DIR", "/home/iii/ws"))
         self._iii_cli_path = self._resolve_iii_cli()
         self._mcp_session_id = str(uuid.uuid4())
@@ -158,7 +209,13 @@ class DroneAgentTools:
         self._max_retained_operation_goals = 100
         self._topic_cache: dict[str, dict[str, Any]] = {}
         self._topic_cache_subscriptions: dict[str, Any] = {}
+        # Subscriptions the waits and reads below keep for the process's life (see _take_message).
+        self._persistent_subscriptions: dict[tuple, dict[str, Any]] = {}
         self._workflow_runs: dict[str, dict[str, Any]] = {}
+        # /clock for the waits on the vehicle's progress (vehicle_time.py),
+        # only once the Runtime API proves a SIM or HIL runtime.
+        self._sim_clock: SimClock | None = None
+        self._sim_clock_next_check = 0.0
 
         self._mode_executor = ActionClient(self.node, ModeExecutorAction, "/mission/mode_executor/action")
         self._gripper = self.node.create_client(GripperCommand, "/payload/charger_gripper/gripper_command")
@@ -211,20 +268,57 @@ class DroneAgentTools:
             LoadParameters,
             "/configuration/configuration_server/load_parameters",
         )
-        self._set_parameter = self.node.create_client(
-            SetParameterFromGC,
-            "/configuration/configuration_server/set_parameter_from_gc",
+        # Writes go through the batch Apply as "iii-mcp", so every flight
+        # record names the MCP as their source (docs/flight-data.md).
+        self._apply_configuration = self.node.create_client(
+            ApplyConfigurationTransaction,
+            "/configuration/configuration_server/apply_configuration_transaction",
+        )
+        self._get_configuration_session = self.node.create_client(
+            GetConfigurationSession,
+            "/configuration/configuration_server/get_configuration_session",
         )
         self._get_current_parameter_file = self.node.create_client(
             GetCurrentParameterFile,
             "/configuration/configuration_server/get_current_parameter_file",
         )
-        self._override_mission_specification = self.node.create_client(
-            OverrideMissionSpecification,
-            "/mission/mission_executor/override_mission_specification",
+        self._get_mission_catalog = self.node.create_client(
+            GetMissionCatalog,
+            "/mission/mission_executor/get_mission_catalog",
         )
 
+    def _sim_clock_now(self) -> SimNow | None:
+        """/clock's reader in a SIM or HIL runtime, else None (wall time)."""
+        if getattr(self, "_sim_clock", None) is None:
+            self._sim_clock = None
+            now = time.monotonic()
+            if now < getattr(self, "_sim_clock_next_check", 0.0):
+                return None
+            self._sim_clock_next_check = now + 30.0
+            try:
+                simulated = self._profile_evidence().simulated
+            except Exception:
+                simulated = False
+            if not simulated:
+                return None
+            try:
+                self._sim_clock = SimClock()
+            except Exception as exc:
+                node = getattr(self, "node", None)
+                if node is not None:
+                    node.get_logger().warn(f"cannot read /clock, waits run on wall time: {exc}")
+                return None
+            self._sim_clock.wait_live(1.0)
+        return self._sim_clock.now
+
+    def _vehicle_deadline(self, timeout_sec: float) -> VehicleDeadline:
+        """A wait on PX4, the vehicle or the simulated world: simulation time in
+        a SIM or HIL runtime with a live /clock, else monotonic (vehicle_time.py)."""
+        return VehicleDeadline(timeout_sec, self._sim_clock_now())
+
     def close(self) -> None:
+        if getattr(self, "_sim_clock", None) is not None:
+            self._sim_clock.close()
         if rclpy.ok():
             try:
                 self.cancel_all_operation_goals(timeout_sec=2.0, reason="mcp process closing")
@@ -342,7 +436,13 @@ class DroneAgentTools:
                     if overview_result.success:
                         selected_operation = "cable_aware_fly_to_position"
                 except Exception as exc:
-                    overview = {"success": False, "message": f"overview check failed: {exc}", "line_count": None}
+                    # The check could not say whether conductors are known: never fall back to
+                    # a FlyToPosition that ignores them (only a missing overview flies plain).
+                    payload = dict(target.data or {})
+                    payload["overview"] = {"success": False, "message": f"overview check failed: {exc}"}
+                    return ToolResult(
+                        False, payload,
+                        f"overview check failed: {exc}; not flying without the cable-aware check")
 
         if invalid_overview_result is not None:
             payload = dict(target.data or {})
@@ -734,20 +834,58 @@ class DroneAgentTools:
                 clear_result = ToolResult(False, {"error": str(exc)}, "queue clear failed")
             events.append({"step": "clear_queue", "success": clear_result.success, "message": clear_result.message, "data": clear_result.data})
 
+        # Safety recovery must use the target-resolved ROS VehicleCommand path.
+        # MAVSDK telemetry can lag the ROS/uXRCE land detector and previously
+        # allowed LAND to report success while the simulated vehicle was still
+        # armed and descending.
+        if mode == "land":
+            # A foreign MCP/workflow process may still own an external-mode
+            # action even after its client exits. MAV_CMD_NAV_LAND alone can
+            # then be immediately superseded by that mode. Force PX4 into its
+            # native AUTO_LAND nav state first; this target-resolved ROS path
+            # has priority over the orphaned external-mode stream.
+            land_mode = self._px4_tool_result_or_error(
+                "set_nav_state",
+                nav_state=18,
+                target_system=int(os.environ.get("III_PX4_TARGET_SYSTEM", "1")),
+                target_component=int(os.environ.get("III_PX4_TARGET_COMPONENT", "1")),
+                repeat_count=8,
+                postcondition_timeout_sec=min(15.0, timeout_sec),
+                stable_sec=1.0,
+            )
+            events.append(
+                {
+                    "step": "px4_land_mode_override",
+                    "success": land_mode.success,
+                    "message": land_mode.message,
+                    "data": land_mode.data,
+                }
+            )
+
+        px4_command = "land_direct" if mode == "land" else "hold_direct"
         px4_result = self._px4_tool_result_or_error(
-            mode,
+            px4_command,
             timeout_sec=timeout_sec,
             postcondition_timeout_sec=timeout_sec,
         )
         events.append({"step": f"px4_{mode}", "success": px4_result.success, "message": px4_result.message, "data": px4_result.data})
 
-        if mode == "land" and disarm_after_land:
+        if mode == "land" and disarm_after_land and px4_result.success:
             disarm_result = self._px4_tool_result_or_error(
-                "disarm",
+                "disarm_direct",
                 timeout_sec=timeout_sec,
                 postcondition_timeout_sec=min(10.0, timeout_sec),
             )
             events.append({"step": "px4_disarm", "success": disarm_result.success, "message": disarm_result.message, "data": disarm_result.data})
+        elif mode == "land" and disarm_after_land:
+            events.append(
+                {
+                    "step": "px4_disarm",
+                    "success": False,
+                    "message": "disarm skipped because ROS land detector did not confirm touchdown",
+                    "data": {"skipped": True},
+                }
+            )
 
         final_px4 = self._px4_tool_result_or_error("status", timeout_sec=min(10.0, timeout_sec))
         events.append({"step": "px4_status", "success": final_px4.success, "message": final_px4.message, "data": final_px4.data})
@@ -1393,6 +1531,59 @@ class DroneAgentTools:
         data["mission_mode_activation_status"] = activation_status
         return ToolResult(result.success, data, f"mission mode {topic_key} activated")
 
+    def mission_mode_readiness(
+        self,
+        mode_key: str = "reach_cable",
+        timeout_sec: float = 5.0,
+    ) -> ToolResult:
+        """Verify that the selected mission mode is registered in the live PX4 session."""
+        requested_mode_key = str(mode_key or "")
+        topic_key = _mission_mode_topic_key(requested_mode_key)
+        topic = f"/mission/modes/{topic_key}/status"
+        try:
+            status = self._take_message(topic, StringStamped, timeout_sec, required=True)
+            status_data = json.loads(status.data)
+            mode_id = int(status_data["mode_id"])
+        except (TimeoutError, KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            return ToolResult(
+                False,
+                {
+                    "requested_mission_mode_key": requested_mode_key,
+                    "mission_mode_key": topic_key,
+                    "mission_mode_status_topic": topic,
+                    "error": str(exc),
+                },
+                "mission mode status is unavailable or invalid",
+            )
+
+        safety = self.px4_safety(timeout_sec=timeout_sec)
+        safety_data = safety.data if isinstance(safety.data, dict) else {}
+        ros = safety_data.get("ros") if isinstance(safety_data.get("ros"), dict) else {}
+        vehicle_status = ros.get("vehicle_status") if isinstance(ros.get("vehicle_status"), dict) else {}
+        mask = vehicle_status.get("can_set_nav_states_mask")
+        nav_state = vehicle_status.get("nav_state")
+        settable = isinstance(mask, int) and bool(mask & (1 << mode_id))
+        active = nav_state == mode_id
+        data = {
+            "requested_mission_mode_key": requested_mode_key,
+            "mission_mode_key": topic_key,
+            "mission_mode_id": mode_id,
+            "mission_mode_status_topic": topic,
+            "mission_mode_status": status_data,
+            "can_set_nav_states_mask": mask,
+            "active_nav_state": nav_state,
+            "settable": settable,
+            "active": active,
+            "px4_safety_success": bool(safety.success),
+            "px4_safety": safety_data,
+        }
+        ready = bool(safety.success) and (settable or active)
+        return ToolResult(
+            ready,
+            data,
+            "mission mode is registered in PX4" if ready else "mission mode is not registered in the live PX4 session",
+        )
+
     def _wait_mission_mode_status_active(
         self,
         topic: str,
@@ -1409,7 +1600,7 @@ class DroneAgentTools:
         latest_status: dict[str, Any] | None = None
         latest_vehicle_status: Any = None
         stable_since: float | None = None
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
 
         status_messages: list[StringStamped] = []
         vehicle_messages: list[Any] = []
@@ -1426,8 +1617,8 @@ class DroneAgentTools:
             qos_profile_sensor_data,
         )
         try:
-            while time.monotonic() < deadline and rclpy.ok():
-                rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline - time.monotonic())))
+            while not deadline.expired() and rclpy.ok():
+                rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline.remaining())))
 
                 while status_messages:
                     message = status_messages.pop(0)
@@ -1439,7 +1630,7 @@ class DroneAgentTools:
                 while vehicle_messages:
                     latest_vehicle_status = vehicle_messages.pop(0)
 
-                now = time.monotonic()
+                now = deadline.now()
                 status_ok = bool(
                     latest_status
                     and int(latest_status.get("mode_id", -1)) == int(mode_id)
@@ -1486,7 +1677,7 @@ class DroneAgentTools:
         *,
         require_reference_idle: bool = True,
     ) -> bool:
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
         stable_since: float | None = None
         latest_queue_idle = False
         latest_reference_idle = False
@@ -1499,33 +1690,28 @@ class DroneAgentTools:
             nonlocal latest_reference_idle
             latest_reference_idle = msg.data in {"hover", "passthrough"}
 
-        queue_sub = self.node.create_subscription(
-            ManeuverQueue,
-            "/control/maneuver_controller/maneuver_queue",
-            on_queue,
-            10,
-        )
-        reference_sub = self.node.create_subscription(
-            StringStamped,
-            "/mission/custom_operation/maneuver_reference_client/reference_mode",
-            on_reference_mode,
-            10,
-        )
+        # Listeners on kept subscriptions (_persistent_subscription), not a pair made per wait.
+        queue_entry = self._persistent_subscription(
+            "/control/maneuver_controller/maneuver_queue", ManeuverQueue, 10)
+        reference_entry = self._persistent_subscription(
+            "/mission/custom_operation/maneuver_reference_client/reference_mode", StringStamped, 10)
+        queue_entry["listeners"].append(on_queue)
+        reference_entry["listeners"].append(on_reference_mode)
         try:
-            while rclpy.ok() and time.monotonic() < deadline:
+            while rclpy.ok() and not deadline.expired():
                 rclpy.spin_once(self.node, timeout_sec=0.05)
                 reference_ok = latest_reference_idle or not require_reference_idle
                 if latest_queue_idle and reference_ok:
                     if stable_since is None:
-                        stable_since = time.monotonic()
-                    if time.monotonic() - stable_since >= stable_sec:
+                        stable_since = deadline.now()
+                    if deadline.now() - stable_since >= stable_sec:
                         return True
                 else:
                     stable_since = None
             return False
         finally:
-            self.node.destroy_subscription(queue_sub)
-            self.node.destroy_subscription(reference_sub)
+            queue_entry["listeners"].remove(on_queue)
+            reference_entry["listeners"].remove(on_reference_mode)
 
     def clear_maneuver_queue(self, reason: str = "agent request", timeout_sec: float = 10.0) -> ToolResult:
         ready = self.wait_maneuver_controller_ready(timeout_sec=timeout_sec)
@@ -1563,7 +1749,15 @@ class DroneAgentTools:
                 recovery_result = self.system("start", timeout_sec=recovery_timeout)
                 last_state["recovery_result"] = recovery_result.data
             rclpy.spin_once(self.node, timeout_sec=0.05)
-        return ToolResult(False, last_state, "maneuver controller is not lifecycle-active")
+        lifecycle = last_state.get("lifecycle", {})
+        return ToolResult(
+            False,
+            last_state,
+            "maneuver controller is not lifecycle-active "
+            f"(lifecycle={lifecycle.get('label', 'unknown')}, "
+            f"clear_queue_service_ready={last_state.get('clear_queue_service_ready')}, "
+            f"recovery_attempted={last_state.get('recovery_attempted')})",
+        )
 
     def _maneuver_controller_state(self, timeout_sec: float = 0.5) -> dict[str, Any]:
         if not self._maneuver_controller_get_state.wait_for_service(timeout_sec=timeout_sec):
@@ -1623,6 +1817,12 @@ class DroneAgentTools:
         }
         if request not in request_map:
             raise ValueError(f"unknown mission executor request: {request}")
+        if bool(force_disarm):
+            refusal = vehicle_safety.forced_disarm_refusal(
+                self._profile_evidence(), "mission.executor_action force_disarm"
+            )
+            if refusal is not None:
+                return self._safety_refusal(refusal)
         goal = ModeExecutorAction.Goal()
         goal.request = request_map[request]
         goal.takeoff_altitude = float(takeoff_altitude)
@@ -1630,6 +1830,14 @@ class DroneAgentTools:
         return self._send_action(self._mode_executor, goal, request, timeout_sec=timeout_sec)
 
     def gripper(self, command: str, timeout_sec: float = 2.0) -> ToolResult:
+        """Open or close through the charger/gripper node's own gate.
+
+        The node refuses OPEN (REFUSED, with its reason in ``message``) unless
+        the board reports OPEN or PX4 reports the aircraft armed and airborne
+        with upward thrust; CLOSE (arm the magnetic gripper) is always
+        accepted. The result names the response and the node's message, and
+        the node's commanded state afterwards when it is published.
+        """
         request = GripperCommand.Request()
         if command == "open":
             request.gripper_command = GripperCommand.Request.GRIPPER_COMMAND_OPEN
@@ -1638,8 +1846,79 @@ class DroneAgentTools:
         else:
             raise ValueError("gripper command must be 'open' or 'close'")
         response = self._call_service(self._gripper, request, timeout_sec)
-        success = response.gripper_command_response == GripperCommand.Response.GRIPPER_COMMAND_RESPONSE_SUCCESS
-        return ToolResult(success, {"response": int(response.gripper_command_response)})
+        code = int(response.gripper_command_response)
+        success = code == GripperCommand.Response.GRIPPER_COMMAND_RESPONSE_SUCCESS
+        name = _gripper_response_name(code)
+        node_message = str(getattr(response, "message", "") or "")
+        data: dict[str, Any] = {
+            "command": command,
+            "response": code,
+            "response_name": name,
+            "message": node_message,
+        }
+        commanded = self._gripper_commanded_state(timeout_sec=1.0)
+        if commanded is not None:
+            data["gripper_commanded"] = commanded
+        if success:
+            summary = f"gripper {command}: {name}"
+        else:
+            summary = f"gripper {command} {name}" + (f": {node_message}" if node_message else "")
+        return ToolResult(success, data, summary)
+
+    def _gripper_commanded_state(self, *, timeout_sec: float) -> dict[str, Any] | None:
+        """The node's /payload/charger_gripper/gripper_commanded, if published."""
+        try:
+            from magnetic_charger_gripper_interfaces.msg import GripperCommandState
+        except ImportError:
+            return None
+        try:
+            message = self._take_transient_local_message(
+                "/payload/charger_gripper/gripper_commanded",
+                GripperCommandState,
+                timeout_sec,
+                required=False,
+            )
+        except Exception:  # noqa: BLE001 - informational only
+            return None
+        if message is None:
+            return None
+        command = int(getattr(message, "command", 0))
+        board = int(getattr(message, "board_status", 255))
+        return {
+            "command": {1: "open", 2: "close"}.get(command, "unknown"),
+            "board_status": {0: "open", 1: "closed"}.get(board, "unknown"),
+            "board_frame_age_s": float(getattr(message, "board_frame_age_s", -1.0)),
+            "last_refusal_reason": str(getattr(message, "last_refusal_reason", "") or "") or None,
+        }
+
+    def _profile_evidence(self) -> vehicle_safety.ProfileEvidence:
+        return vehicle_safety.read_profile_evidence()
+
+    def _combined_drone_awareness(self, timeout_sec: float = 2.0) -> Any | None:
+        from iii_drone_interfaces.msg import CombinedDroneAwareness
+
+        return self._take_message(
+            "/control/maneuver_controller/combined_drone_awareness",
+            CombinedDroneAwareness,
+            timeout_sec,
+            required=False,
+        )
+
+    def _direct_disarm_refusal(self, command: str, *, force: bool) -> str | None:
+        evidence = self._profile_evidence()
+        if force:
+            refusal = vehicle_safety.forced_disarm_refusal(evidence, f"px4 {command} force")
+            if refusal is not None:
+                return refusal
+        if evidence.simulated:
+            return None
+        return vehicle_safety.direct_disarm_refusal(
+            evidence, self._combined_drone_awareness(), f"px4 {command}"
+        )
+
+    @staticmethod
+    def _safety_refusal(reason: str) -> ToolResult:
+        return ToolResult(False, {"refused": True, "reason": reason}, reason)
 
     def pl_mapper(self, command: str, reset: bool = False, timeout_sec: float = 2.0) -> ToolResult:
         command_map = {
@@ -1862,12 +2141,25 @@ class DroneAgentTools:
                 nearest = candidate
 
         nearest_distance = float(nearest["distance_m"]) if nearest else math.inf
-        ok = nearest_distance >= float(required_clearance_m)
+        # Core admits a cable-aware target only when its whole arrival ball
+        # (the arrival tolerance) lies outside the clearance, plus the terminal
+        # hold's 1 mm (CableAwareFlyToPositionManeuverServer).
+        arrival_tolerance_m, _ = self._configured_double_parameter(
+            "/control/maneuver_controller/reached_position_euclidean_distance_threshold",
+            fallback=0.0,
+            timeout_sec=timeout_sec,
+        )
+        required_distance_m = (
+            float(required_clearance_m) + max(0.0, float(arrival_tolerance_m)) + CABLE_AWARE_TARGET_HOLD_MARGIN_M
+        )
+        ok = nearest_distance >= required_distance_m
         payload = {
             "target": target,
             "frame_id": frame_id,
             "line_count": len(lines),
             "required_clearance_m": float(required_clearance_m),
+            "required_distance_m": required_distance_m,
+            "arrival_tolerance_m": float(arrival_tolerance_m),
             "required_clearance_source": clearance_source,
             "nearest_distance_m": nearest_distance,
             "nearest_line": nearest,
@@ -1880,14 +2172,162 @@ class DroneAgentTools:
                 payload,
                 (
                     "cable-aware target violates stored powerline clearance: "
-                    f"nearest line distance {nearest_distance:.2f} m < required {float(required_clearance_m):.2f} m"
+                    f"nearest line distance {nearest_distance:.4f} m < required {required_distance_m:.4f} m "
+                    f"(clearance {float(required_clearance_m):.3f} m + arrival tolerance {float(arrival_tolerance_m):.3f} m "
+                    "+ 1 mm terminal-hold margin)"
                 ),
             )
         return ToolResult(
             True,
             payload,
-            f"cable-aware target clearance ok: nearest line distance {nearest_distance:.2f} m",
+            f"cable-aware target clearance ok: nearest line distance {nearest_distance:.4f} m",
         )
+
+    # Core's straight-path conductor guard (straight_path_min_cable_distance_m), mirrored here.
+    STRAIGHT_PATH_GUARD_PARAMETER = "/control/maneuver_controller/straight_path_min_cable_distance_m"
+    # Core's kGuardToleranceM: a leg whose closest approach is its nearer end passes.
+    STRAIGHT_PATH_GUARD_TOLERANCE_M = 1.0e-3
+
+    def validate_direct_path_clearance(
+        self,
+        *,
+        start: dict[str, float],
+        target: dict[str, float],
+        timeout_sec: float = 2.0,
+    ) -> ToolResult:
+        """Whether Core's straight-path conductor guard admits a straight FlyToPosition from start to
+        target: the leg may not pass a stored conductor closer than the guard distance
+        (straight_path_min_cable_distance_m, read at use), or than the nearer of its two ends when an
+        end is already nearer (a sensing target inside the cable-aware clearance on purpose).
+
+        The same rule as Core's FindStraightPathCableViolation (src/control/straight_path_cable_guard.cpp):
+        conductors are infinite lines along the overview's horizontal powerline direction; 0 disables
+        the guard. Core checks the leg again at goal admission and stays the authority; this check
+        refuses before a goal is sent when the stored overview is missing, which Core would skip.
+        Until 2026-12-12 this check refused any leg that came nearer to a conductor than its ends,
+        however far away (N76: a leg 3.17 m from every conductor, ends 4.43/4.69 m).
+        """
+        overview_result = self.get_powerline_overview(
+            min_lines=1,
+            timeout_sec=timeout_sec,
+            filename="stored_powerline_overview_for_direct_path.json",
+        )
+        if not overview_result.success:
+            return overview_result
+        guard_m, configured = self._configured_double_parameter(
+            self.STRAIGHT_PATH_GUARD_PARAMETER, fallback=1.0, timeout_sec=timeout_sec)
+        stored_powerline = (overview_result.data or {}).get("stored_powerline", {})
+        lines = list(stored_powerline.get("lines", []))
+        direction = self._horizontal_powerline_direction(stored_powerline)
+        start = {k: float(start[k]) for k in ("x", "y", "z")}
+        target = {k: float(target[k]) for k in ("x", "y", "z")}
+        violation = self.straight_path_cable_violation(start, target, lines, direction, guard_m)
+        payload = {
+            "start": start,
+            "target": target,
+            "line_count": len(lines),
+            "guard_m": guard_m,
+            "guard_source": "configuration" if configured else "default",
+            "powerline_direction": direction,
+            "closest": violation,
+        }
+        if not (guard_m > 0.0):
+            return ToolResult(True, payload, "the straight-path conductor guard is disabled (0 m)")
+        if violation is not None and violation["margin_m"] < -self.STRAIGHT_PATH_GUARD_TOLERANCE_M:
+            return ToolResult(
+                False,
+                payload,
+                (
+                    f"a straight flight would pass {violation['path_distance_m']:.2f} m from line "
+                    f"{violation['line_id']} ({100.0 * violation['along_fraction']:.0f}% along it), closer "
+                    f"than {violation['allowed_m']:.2f} m (the {guard_m:.2f} m straight-path guard, or the "
+                    f"nearer end: start {violation['start_distance_m']:.2f} m, target "
+                    f"{violation['end_distance_m']:.2f} m)"
+                ),
+            )
+        closest = "" if violation is None else (
+            f": closest {violation['path_distance_m']:.2f} m from line {violation['line_id']}")
+        return ToolResult(True, payload, f"the straight path passes the {guard_m:.2f} m straight-path guard{closest}")
+
+    @staticmethod
+    def straight_path_cable_violation(
+        start: dict[str, float],
+        end: dict[str, float],
+        lines: list[dict[str, Any]],
+        direction: dict[str, float],
+        guard_m: float,
+    ) -> dict[str, Any] | None:
+        """The conductor the straight leg comes closest to, measured against what it may come to:
+        min(guard, start distance, end distance) (Core's FindStraightPathCableViolation). The entry
+        with the smallest margin, or None without conductors."""
+        unit = (float(direction["x"]), float(direction["y"]), float(direction["z"]))
+
+        def perpendicular(v: tuple[float, float, float]) -> tuple[float, float, float]:
+            along = v[0] * unit[0] + v[1] * unit[1] + v[2] * unit[2]
+            return (v[0] - along * unit[0], v[1] - along * unit[1], v[2] - along * unit[2])
+
+        def dot(u: tuple[float, ...], v: tuple[float, ...]) -> float:
+            return u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
+
+        worst: dict[str, Any] | None = None
+        for line in lines:
+            point = point_from_any(line.get("pose", {}).get("position", {"x": 0.0, "y": 0.0, "z": 0.0}))
+            a = perpendicular(tuple(end[k] - start[k] for k in ("x", "y", "z")))
+            b = perpendicular(tuple(start[k] - float(point[k]) for k in ("x", "y", "z")))
+            aa = dot(a, a)
+            u = min(1.0, max(0.0, -dot(a, b) / aa)) if aa > 1.0e-12 else 0.0
+            closest = tuple(b[i] + u * a[i] for i in range(3))
+            path_distance = math.sqrt(dot(closest, closest))
+            start_distance = math.sqrt(dot(b, b))
+            end_vector = tuple(b[i] + a[i] for i in range(3))
+            end_distance = math.sqrt(dot(end_vector, end_vector))
+            allowed = min(float(guard_m), start_distance, end_distance)
+            candidate = {
+                "line_id": line.get("id"),
+                "path_distance_m": path_distance,
+                "start_distance_m": start_distance,
+                "end_distance_m": end_distance,
+                "allowed_m": allowed,
+                "margin_m": path_distance - allowed,
+                "along_fraction": u,
+            }
+            if worst is None or candidate["margin_m"] < worst["margin_m"]:
+                worst = candidate
+        return worst
+
+    @classmethod
+    def _horizontal_powerline_direction(cls, stored_powerline: dict[str, Any]) -> dict[str, float]:
+        """Core's conductor model (ConductorLinesFromPowerline): the projection plane's normal,
+        levelled; along x when it has no horizontal part."""
+        direction = dict(cls._powerline_direction_from_overview(stored_powerline))
+        direction["z"] = 0.0
+        length = math.hypot(direction["x"], direction["y"])
+        if length <= 1.0e-6:
+            return {"x": 1.0, "y": 0.0, "z": 0.0}
+        return {"x": direction["x"] / length, "y": direction["y"] / length, "z": 0.0}
+
+    def configured_parameters(
+        self, fallbacks: dict[str, float], *, timeout_sec: float = 2.0
+    ) -> tuple[dict[str, float], dict[str, str]]:
+        """Several managed parameter values in force, read at use from one configuration snapshot
+        (the server's get_yaml); a value the snapshot lacks takes its fallback. Returns the values
+        and, per parameter, "configuration" or "default"."""
+        parsed: Any = {}
+        try:
+            config = self.configuration("get_yaml", timeout_sec=timeout_sec)
+            parsed = yaml.safe_load((config.data or {}).get("yaml", "")) or {}
+        except Exception as exc:
+            self.node.get_logger().warn(f"failed to read the configuration for {sorted(fallbacks)}: {exc}")
+        values: dict[str, float] = {}
+        sources: dict[str, str] = {}
+        for name, fallback in fallbacks.items():
+            value = self._find_nested_parameter_value(parsed, name) if parsed else None
+            try:
+                values[name] = float(value) if value is not None else float(fallback)
+                sources[name] = "configuration" if value is not None else "default"
+            except (TypeError, ValueError):
+                values[name], sources[name] = float(fallback), "default"
+        return values, sources
 
     @staticmethod
     def _segment_projection_for_validation(point: dict[str, float], start: dict[str, float], end: dict[str, float]) -> dict[str, Any]:
@@ -2048,6 +2488,9 @@ class DroneAgentTools:
         service_name = str(service_name)
         if not service_name.startswith("/"):
             raise ValueError("service_name must be an absolute ROS service name")
+        refusal = vehicle_safety.service_call_refusal(service_name)
+        if refusal is not None:
+            return self._safety_refusal(refusal)
         client = self.node.create_client(SetBool, service_name)
         try:
             request = SetBool.Request()
@@ -2066,36 +2509,85 @@ class DroneAgentTools:
         finally:
             self.node.destroy_client(client)
 
-    def override_mission_specification(
+    def get_mission_catalog(
         self,
         *,
-        mission_specification_file: str = "",
-        use_default: bool = False,
+        include_incompatible: bool = False,
         timeout_sec: float = 5.0,
     ) -> ToolResult:
-        request = OverrideMissionSpecification.Request()
-        request.mission_specification_file = str(mission_specification_file or "")
-        request.use_default = bool(use_default)
-        response = self._call_service(self._override_mission_specification, request, timeout_sec)
+        request = GetMissionCatalog.Request()
+        request.include_incompatible = bool(include_incompatible)
+        response = self._call_service(self._get_mission_catalog, request, timeout_sec)
+        catalog = json.loads(str(response.catalog_json)) if response.success and response.catalog_json else {}
         data = {
             "success": bool(response.success),
             "message": str(response.message),
-            "mission_specification_file": request.mission_specification_file,
-            "use_default": bool(request.use_default),
-            "active_mission_specification_file": str(response.active_mission_specification_file),
+            "include_incompatible": bool(request.include_incompatible),
+            "catalog": catalog,
         }
-        return ToolResult(
-            bool(response.success),
-            data,
-            str(response.message),
+        return ToolResult(bool(response.success), data, str(response.message))
+
+    def select_mission_catalog_entry(
+        self,
+        *,
+        catalog_id: str = "",
+        use_default: bool = False,
+        timeout_sec: float = 30.0,
+        runtime_api_url: str | None = None,
+    ) -> ToolResult:
+        """Select a mission through the Runtime API (``mission.catalog.select``).
+
+        Never the executor's raw ROS service: the Runtime API's maintenance
+        gate decides, and the executor below it holds arming while the
+        selection is applied and refuses an armed or flying aircraft. The
+        selection is drone state, stored on the vehicle; ``use_default``
+        resets it to the profile default.
+        """
+
+        parameters: dict[str, Any] = {"default": True} if use_default else {"catalog_id": str(catalog_id or "")}
+        base = {"catalog_id": str(catalog_id or ""), "use_default": bool(use_default), "via": "runtime_api"}
+        try:
+            answer = runtime_api.command(
+                "mission.catalog.select",
+                parameters,
+                url=runtime_api_url,
+                timeout_sec=float(timeout_sec),
+            )
+        except RuntimeError as exc:
+            return ToolResult(False, {**base, "success": False, "message": str(exc)}, str(exc))
+        accepted = bool(answer.get("accepted"))
+        result = answer.get("result") if isinstance(answer.get("result"), dict) else {}
+        message = runtime_api.response_message(
+            answer, "mission catalog selection completed" if accepted else "mission catalog selection was refused"
         )
+        data = {
+            **base,
+            "success": accepted,
+            "message": message,
+            "active_catalog_id": str(result.get("active_catalog_id") or ""),
+            "active_entry_hash": str(result.get("active_entry_hash") or ""),
+            "temporary_override": bool(result.get("temporary_override", False)),
+            "warning": str(result.get("warning") or ""),
+        }
+        return ToolResult(accepted, data, message)
 
     def mission_status(self, timeout_sec: float = 2.0) -> ToolResult:
         status = self._take_message("/mission/status", MissionModeStatus, timeout_sec, required=True)
         data = {
             "mission_state": int(status.mission_state),
             "mission_state_label": str(status.mission_state_label),
-            "active_mission_specification": str(status.active_mission_specification),
+            "active_catalog_id": str(status.active_catalog_id),
+            "catalog_hash": str(status.catalog_hash),
+            "active_entry_hash": str(status.active_entry_hash),
+            "default_catalog_id": str(status.default_catalog_id),
+            "configuration_profile": str(status.configuration_profile),
+            "classification": str(status.classification),
+            "compatible_profiles": list(status.compatible_profiles),
+            "temporary_override": bool(status.temporary_override),
+            "experimental": bool(status.experimental),
+            "experimental_warning": str(status.experimental_warning),
+            "catalog_ready": bool(status.catalog_ready),
+            "catalog_error": str(status.catalog_error),
             "mission_active": bool(status.mission_active),
             "required_modes_registered": bool(status.required_modes_registered),
             "required_modes": list(status.required_modes),
@@ -2116,29 +2608,33 @@ class DroneAgentTools:
         timeout_sec: float = 10.0,
         filename: str = "powerline_latest.json",
     ) -> ToolResult:
-        deadline = time.monotonic() + float(timeout_sec)
+        deadline = self._vehicle_deadline(float(timeout_sec))
         latest: Any = None
         latest_count = 0
-        while time.monotonic() < deadline and rclpy.ok():
-            latest = self._take_message(topic, Powerline, min(0.5, max(0.1, deadline - time.monotonic())), required=False)
+        estimate = "unspecified"
+        while not deadline.expired() and rclpy.ok():
+            latest = self._take_message(topic, Powerline, min(0.5, max(0.1, deadline.remaining())), required=False)
             if latest is not None:
                 latest_count = len(latest.lines)
-                if latest_count >= int(min_lines):
+                estimate = powerline_estimate_label(latest)
+                # Lines the mapper holds (paused, frozen) are no detection.
+                if latest_count >= int(min_lines) and estimate not in HELD_POWERLINE_ESTIMATES:
                     break
         data: dict[str, Any] = {
             "topic": topic,
             "min_lines": int(min_lines),
             "line_count": latest_count,
+            "estimate": estimate,
             "message": self._message_to_nested_dict(latest),
         }
         if latest is not None:
             artifact = self._write_json_artifact(filename, data)
             data["artifact_path"] = str(artifact)
-        success = latest_count >= int(min_lines)
+        success = latest_count >= int(min_lines) and estimate not in HELD_POWERLINE_ESTIMATES
         return ToolResult(
             success,
             data,
-            f"observed {latest_count} powerline lines"
+            f"observed {latest_count} powerline lines ({estimate})"
             if latest is not None
             else f"no powerline message on {topic}",
         )
@@ -2172,7 +2668,12 @@ class DroneAgentTools:
             str(artifact_dir),
             "--status-path",
             str(status_path),
+            "--px4-system-address",
+            self._px4_system_address,
         ]
+        runtime_api_url = str(kwargs.get("runtime_api_url") or os.environ.get("III_RUNTIME_API_URL") or "")
+        if runtime_api_url:
+            command.extend(["--runtime-api-url", runtime_api_url])
         for option in (
             "position_id",
             "frame_id",
@@ -2192,6 +2693,7 @@ class DroneAgentTools:
             "overview_timeout_s",
             "overview_service_timeout_sec",
             "overview_query_timeout_sec",
+            "max_sim_powerline_overview_line_error_m",
             "overview_store_attempts",
             "overview_retry_delay_sec",
             "min_pylons",
@@ -2199,13 +2701,19 @@ class DroneAgentTools:
             "demo_pos_over_corridor_id",
             "demo_pos_pylon_1_id",
             "demo_pos_pylon_2_id",
-            "mission_specification_file",
+            "pylon_return_waypoint_id",
+            "mission_catalog_id",
             "mission_mode",
             "px4_timeout_sec",
+            "px4_target_system",
+            "px4_target_component",
             "custom_mode_timeout_sec",
             "fly_send_timeout_sec",
             "fly_wait_timeout_sec",
             "fly_feedback_stale_timeout_sec",
+            "fly_leg_budget_factor",
+            "fly_leg_budget_allowance_sec",
+            "cable_aware_path_length_factor",
             "position_timeout_sec",
             "position_tolerance_m",
             "position_settle_sec",
@@ -2220,8 +2728,8 @@ class DroneAgentTools:
             command.append("--skip-mission-activation")
         if bool(kwargs.get("require_pylon_overview", False)):
             command.append("--require-pylon-overview")
-        if bool(kwargs.get("use_default_mission_specification", False)):
-            command.append("--use-default-mission-specification")
+        if bool(kwargs.get("use_default_mission_catalog", False)):
+            command.append("--use-default-mission-catalog")
         force_update_overview = bool(kwargs.get("force_update_overview", True))
         if force_update_overview:
             command.append("--force-update-overview")
@@ -2360,24 +2868,27 @@ class DroneAgentTools:
         return ToolResult(bool(containers), data, f"found {len(containers)} matching devcontainer(s)")
 
     def configuration(self, command: str, **kwargs: Any) -> ToolResult:
+        # Reads wait as long as writes: each iii-drone-mcp-call is a fresh process
+        # whose discovery of the configuration server alone can take 2 s on a
+        # loaded host (W7 runner, item 3.5: get failed at 2 s, set passed at 5 s).
         if command == "get_yaml":
-            response = self._call_service(self._get_parameter_yaml, GetParameterYaml.Request(), kwargs.get("timeout_sec", 2.0))
+            response = self._call_service(self._get_parameter_yaml, GetParameterYaml.Request(), kwargs.get("timeout_sec", CONFIGURATION_TIMEOUT_S))
             return ToolResult(True, {"yaml": response.yaml})
         if command == "get_declared":
             response = self._call_service(
                 self._get_declared_parameters,
                 GetDeclaredParameters.Request(),
-                kwargs.get("timeout_sec", 2.0),
+                kwargs.get("timeout_sec", CONFIGURATION_TIMEOUT_S),
             )
             return ToolResult(True, {"declared_parameters_yaml": response.declared_parameters_yaml})
         if command == "files":
-            response = self._call_service(self._get_parameter_files, GetParameterFiles.Request(), kwargs.get("timeout_sec", 2.0))
+            response = self._call_service(self._get_parameter_files, GetParameterFiles.Request(), kwargs.get("timeout_sec", CONFIGURATION_TIMEOUT_S))
             return ToolResult(True, {"parameter_files": list(response.parameter_files)})
         if command == "current_file":
             response = self._call_service(
                 self._get_current_parameter_file,
                 GetCurrentParameterFile.Request(),
-                kwargs.get("timeout_sec", 2.0),
+                kwargs.get("timeout_sec", CONFIGURATION_TIMEOUT_S),
             )
             return ToolResult(
                 True,
@@ -2386,6 +2897,21 @@ class DroneAgentTools:
                     "default_parameter_file": response.default_parameter_file,
                 },
             )
+        if command == "get":
+            # One managed parameter's value in force, read from the server's
+            # schema tree (the same payload configuration set reads).
+            current_yaml = self._call_service(
+                self._get_parameter_yaml, GetParameterYaml.Request(), kwargs.get("timeout_sec", CONFIGURATION_TIMEOUT_S)
+            ).yaml
+            entries = _managed_parameter_entries(yaml.safe_load(current_yaml or ""))
+            name = str(kwargs["parameter_name"])
+            if name not in entries:
+                return ToolResult(False, {"message": f"not a managed parameter: {name}"})
+            entry = entries[name]
+            return ToolResult(
+                True,
+                {"parameter_name": name, "value": entry.get("value"), "type": entry.get("type")},
+            )
         if command == "save":
             request = SaveParameters.Request()
             request.file = kwargs.get("file", "")
@@ -2393,6 +2919,12 @@ class DroneAgentTools:
             request.overwrite = bool(kwargs.get("overwrite", False))
             response = self._call_service(self._save_parameters, request, kwargs.get("timeout_sec", 5.0))
             return ToolResult(bool(response.success), {"file": response.file, "message": response.message})
+        if command in {"load", "set"}:
+            refusal = vehicle_safety.simulated_only_refusal(
+                self._profile_evidence(), f"configuration {command}", vehicle_safety.CONFIGURATION_WRITE_WHY
+            )
+            if refusal is not None:
+                return self._safety_refusal(refusal)
         if command == "load":
             request = LoadParameters.Request()
             request.file = kwargs["file"]
@@ -2400,14 +2932,78 @@ class DroneAgentTools:
             response = self._call_service(self._load_parameters, request, kwargs.get("timeout_sec", 5.0))
             return ToolResult(bool(response.success), {"message": response.message})
         if command == "set":
-            request = SetParameterFromGC.Request()
-            request.parameter_name = kwargs["parameter_name"]
-            request.parameter_string_value = str(kwargs["value"])
-            response = self._call_service(self._set_parameter, request, kwargs.get("timeout_sec", 5.0))
-            return ToolResult(bool(response.success), {"message": response.message})
+            return self._set_configuration_parameter(
+                kwargs["parameter_name"], kwargs["value"], float(kwargs.get("timeout_sec", 5.0))
+            )
         raise ValueError(f"unknown configuration command: {command}")
 
+    MCP_OPERATOR_ID = "iii-mcp"
+
+    def _set_configuration_parameter(self, name: str, value: Any, timeout_sec: float) -> ToolResult:
+        """One managed parameter through the configuration server's batch Apply.
+
+        The value takes the type of the value in force (a text "2.5" for a
+        float parameter is 2.5); the result says whether it was applied live,
+        saved for its node's start or is boot-only and pending a restart.
+        """
+        current_yaml = self._call_service(self._get_parameter_yaml, GetParameterYaml.Request(), timeout_sec).yaml
+        current = _managed_parameter_entries(yaml.safe_load(current_yaml or ""))
+        if name not in current:
+            return ToolResult(False, {"message": f"not a managed parameter: {name}"})
+        typed = _typed_like(current[name].get("value"), value)
+        session = json.loads(
+            self._call_service(
+                self._get_configuration_session, GetConfigurationSession.Request(), timeout_sec
+            ).session_json
+            or "{}"
+        )
+        request = ApplyConfigurationTransaction.Request()
+        request.request_json = json.dumps(
+            {
+                "schema": "iii.configuration-transaction-request/v1",
+                "request_id": f"mcp-{uuid.uuid4().hex}",
+                "expected_revision": int(session.get("revision") or 0),
+                "operator_id": self.MCP_OPERATOR_ID,
+                "edits": [{"node_id": "configuration", "name": name, "value": typed}],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        response = self._call_service(self._apply_configuration, request, timeout_sec)
+        result = json.loads(response.result_json) if response.result_json else {}
+        messages = [str(item.get("message") or "") for item in result.get("results") or []]
+        return ToolResult(
+            bool(response.success),
+            {
+                "message": response.message or "; ".join(message for message in messages if message),
+                "status": result.get("status"),
+                "revision": result.get("revision"),
+                "value": typed,
+            },
+        )
+
     def px4(self, command: str, timeout_sec: float = 10.0, **kwargs: Any) -> ToolResult:
+        if command in {"disarm", "disarm_direct"}:
+            # A perched aircraft hangs on the gripper: never disarm it with the
+            # gripper open, never force a disarm of a real aircraft.
+            refusal = self._direct_disarm_refusal(
+                command, force=command == "disarm_direct" and bool(kwargs.get("force", False))
+            )
+            if refusal is not None:
+                return self._safety_refusal(refusal)
+        if command == "arm_direct" and bool(kwargs.get("force", False)):
+            refusal = vehicle_safety.simulated_only_refusal(
+                self._profile_evidence(), "px4 arm_direct force", vehicle_safety.FORCED_ARM_WHY
+            )
+            if refusal is not None:
+                return self._safety_refusal(refusal)
+        if command == "set_param":
+            refusal = vehicle_safety.simulated_only_refusal(
+                self._profile_evidence(), "px4 set_param", vehicle_safety.SET_PARAM_WHY
+            )
+            if refusal is not None:
+                return self._safety_refusal(refusal)
         if command == "health":
             return self.px4_health(
                 timeout_sec=float(kwargs.get("timeout_sec", 30.0)),
@@ -2436,6 +3032,29 @@ class DroneAgentTools:
                 target_system=int(kwargs.get("target_system", 1)),
                 target_component=int(kwargs.get("target_component", 1)),
                 repeat_count=int(kwargs.get("repeat_count", 5)),
+                postcondition_timeout_sec=float(kwargs.get("postcondition_timeout_sec", timeout_sec)),
+            )
+        if command == "takeoff_direct":
+            return self._send_px4_takeoff(
+                takeoff_altitude_m=float(kwargs.get("takeoff_altitude_m", 2.0)),
+                target_system=int(kwargs.get("target_system", 1)),
+                target_component=int(kwargs.get("target_component", 1)),
+                repeat_count=int(kwargs.get("repeat_count", 5)),
+                postcondition_timeout_sec=float(kwargs.get("postcondition_timeout_sec", timeout_sec)),
+                rearm_after_auto_disarm=bool(kwargs.get("rearm_after_auto_disarm", False)),
+            )
+        if command == "land_direct":
+            return self._send_px4_land(
+                target_system=int(kwargs.get("target_system", 1)),
+                target_component=int(kwargs.get("target_component", 1)),
+                repeat_count=int(kwargs.get("repeat_count", 3)),
+                postcondition_timeout_sec=float(kwargs.get("postcondition_timeout_sec", timeout_sec)),
+            )
+        if command == "hold_direct":
+            return self._send_px4_hold(
+                target_system=int(kwargs.get("target_system", 1)),
+                target_component=int(kwargs.get("target_component", 1)),
+                repeat_count=int(kwargs.get("repeat_count", 3)),
                 postcondition_timeout_sec=float(kwargs.get("postcondition_timeout_sec", timeout_sec)),
             )
         if command == "disarm_direct":
@@ -2586,20 +3205,54 @@ class DroneAgentTools:
                 break
             time.sleep(min(0.1, max(0.0, acknowledgement_deadline - time.monotonic())))
 
-        deadline = time.monotonic() + timeout_sec
+        # The simulated battery's progress: vehicle time (vehicle_time.py).
+        deadline = self._vehicle_deadline(timeout_sec)
         after = None
         observed_pct = None
-        while acknowledgement_token == next_token and time.monotonic() < deadline and rclpy.ok():
+        while acknowledgement_token == next_token and not deadline.expired() and rclpy.ok():
             after = self._take_message(
                 "/fmu/out/battery_status",
                 BatteryStatus,
-                min(0.5, max(0.1, deadline - time.monotonic())),
+                min(0.5, max(0.1, deadline.remaining())),
                 required=False,
             )
             if after is not None and math.isfinite(float(after.remaining)):
                 observed_pct = float(after.remaining) * 100.0
                 if abs(observed_pct - target_pct) <= tolerance_pct:
                     break
+
+        # The reset token is a transient command/acknowledgement handshake, but
+        # both values are exposed through the complete PX4 parameter inventory.
+        # Restore the release baseline before returning so a successful HIL
+        # fixture cannot make the next deployment audit report false drift.
+        cleanup_result = None
+        cleanup_acknowledgement = None
+        if next_token != 0:
+            cleanup_result = self.px4(
+                "set_param",
+                param_name="SIM_BAT_RESET",
+                param_value=0,
+                param_type=6,
+                timeout_sec=timeout_sec,
+            )
+            cleanup_deadline = time.monotonic() + timeout_sec
+            while time.monotonic() < cleanup_deadline:
+                cleanup_acknowledgement = self.px4(
+                    "get_param",
+                    param_name="SIM_BAT_RST_ACK",
+                    timeout_sec=max(0.1, cleanup_deadline - time.monotonic()),
+                )
+                if int(round(float(cleanup_acknowledgement.data["param_value"]))) == 0:
+                    break
+                time.sleep(min(0.1, max(0.0, cleanup_deadline - time.monotonic())))
+
+        cleanup_ack_token = (
+            0
+            if next_token == 0
+            else None
+            if cleanup_acknowledgement is None
+            else int(round(float(cleanup_acknowledgement.data["param_value"])))
+        )
 
         data = {
             "target_remaining_pct": target_pct,
@@ -2612,6 +3265,8 @@ class DroneAgentTools:
             "acknowledgement_parameter": None if acknowledgement is None else acknowledgement.data,
             "initial_percentage_parameter": initial_result.data,
             "reset_parameter": reset_result.data,
+            "cleanup_reset_parameter": None if cleanup_result is None else cleanup_result.data,
+            "cleanup_acknowledgement_token": cleanup_ack_token,
             "battery_before": None if before is None else self._message_to_nested_dict(before),
             "battery_after": None if after is None else self._message_to_nested_dict(after),
             "observed_remaining_pct": observed_pct,
@@ -2621,6 +3276,8 @@ class DroneAgentTools:
         }
         if acknowledgement_token != next_token:
             return ToolResult(False, data, "battery simulator did not acknowledge the reset request")
+        if cleanup_ack_token != 0:
+            return ToolResult(False, data, "battery simulator reset handshake did not return to baseline")
         if observed_pct is None:
             return ToolResult(False, data, "battery reset was acknowledged but no battery status was observed")
         return ToolResult(
@@ -2636,10 +3293,10 @@ class DroneAgentTools:
         timeout_sec: float,
         health_stable_sec: float,
     ) -> None:
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
         last_error: Exception | None = None
-        while time.monotonic() < deadline:
-            remaining = max(0.1, deadline - time.monotonic())
+        while not deadline.expired():
+            remaining = max(0.1, deadline.remaining())
             health = self.px4_health(
                 timeout_sec=min(max(health_stable_sec + 1.0, 2.0), remaining),
                 stable_sec=health_stable_sec,
@@ -2661,7 +3318,7 @@ class DroneAgentTools:
         except ImportError as exc:
             raise RuntimeError("px4_msgs is required for PX4 health inspection") from exc
 
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
         data: dict[str, Any] = {}
         success = False
         stable_since: float | None = None
@@ -2699,8 +3356,8 @@ class DroneAgentTools:
             ),
         ]
         try:
-            while time.monotonic() < deadline and rclpy.ok():
-                rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline - time.monotonic())))
+            while not deadline.expired() and rclpy.ok():
+                rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline.remaining())))
                 status = latest["status"]
                 land_detected = latest["land_detected"]
                 failsafe_flags = latest["failsafe_flags"]
@@ -2721,7 +3378,7 @@ class DroneAgentTools:
                     "last_command_ack": self._message_to_plain_dict(command_ack),
                 }
                 sample_ok = bool(data["pre_flight_checks_pass"]) and not bool(data["failsafe"])
-                now = time.monotonic()
+                now = deadline.now()
                 if sample_ok:
                     if stable_since is None:
                         stable_since = now
@@ -2791,9 +3448,18 @@ class DroneAgentTools:
             }
 
             if vehicle_status is not None:
+                # The uXRCE/DDS VehicleStatus sample is the PX4-side truth for
+                # arming state.  MAVSDK telemetry may remain connected while
+                # returning an old armed/in-air snapshot after an external-mode
+                # action is cancelled, so never let that stale snapshot win.
+                data["derived"]["armed"] = int(vehicle_status.arming_state) == int(
+                    VehicleStatus.ARMING_STATE_ARMED
+                )
                 data["derived"]["nav_state"] = int(vehicle_status.nav_state)
                 data["derived"]["failsafe"] = bool(vehicle_status.failsafe)
-            if land_detected is not None and data["derived"]["in_air"] is None:
+            if land_detected is not None:
+                # VehicleLandDetected is likewise authoritative for the
+                # airborne/landed postcondition in split-host HIL.
                 data["derived"]["in_air"] = not bool(land_detected.landed)
         except Exception as exc:
             data["ros"]["error"] = exception_message(exc)
@@ -3080,7 +3746,7 @@ class DroneAgentTools:
         stable_sec: float,
     ) -> dict[str, Any]:
         try:
-            from px4_msgs.msg import VehicleCommand
+            from px4_msgs.msg import VehicleCommand, VehicleStatus
         except ImportError as exc:
             raise RuntimeError("px4_msgs is required for PX4 nav-state commands") from exc
 
@@ -3090,9 +3756,21 @@ class DroneAgentTools:
             while publisher.get_subscription_count() == 0 and time.monotonic() < deadline:
                 rclpy.spin_once(self.node, timeout_sec=0.1)
 
+            # PX4 validates command timestamps in its own boot-time domain.
+            # Split-host HIL intentionally does not share wall-clock time with
+            # SITL, so obtain the timestamp from the live VehicleStatus sample
+            # rather than using the Pi process clock.
+            vehicle_status = self._take_message(
+                "/fmu/out/vehicle_status_v1",
+                VehicleStatus,
+                2.0,
+                required=False,
+            )
+            vehicle_timestamp = int(getattr(vehicle_status, "timestamp", 0) or 0)
+
             for _ in range(max(1, repeat_count)):
                 message = VehicleCommand()
-                message.timestamp = int(self.node.get_clock().now().nanoseconds / 1000)
+                message.timestamp = vehicle_timestamp or int(self.node.get_clock().now().nanoseconds / 1000)
                 message.command = VehicleCommand.VEHICLE_CMD_SET_NAV_STATE
                 message.param1 = float(nav_state)
                 message.target_system = target_system
@@ -3123,6 +3801,10 @@ class DroneAgentTools:
         postcondition_timeout_sec: float,
         stable_sec: float,
     ) -> ToolResult:
+        target_system, target_component = self._resolve_px4_command_target(
+            target_system,
+            target_component,
+        )
         try:
             status = self._publish_px4_nav_state_command(
                 nav_state,
@@ -3137,12 +3819,26 @@ class DroneAgentTools:
         except TimeoutError as ros_exc:
             ros_error = str(ros_exc)
 
-        client = Px4CommandClient(self._px4_system_address)
-        command_data = client.set_external_nav_state_mavlink(
-            nav_state,
-            target_system=target_system,
-            target_component=target_component,
-            timeout_sec=max(5.0, min(20.0, postcondition_timeout_sec)),
+        async def send_external_mode_via_mavsdk() -> dict[str, Any]:
+            client = Px4CommandClient(self._px4_system_address)
+            try:
+                await client.connect()
+                return await client.set_external_nav_state(
+                    nav_state,
+                    target_system=target_system,
+                    target_component=target_component,
+                )
+            finally:
+                await client.close_async()
+
+        # Reuse the existing MAVSDK server instead of opening a second UDP
+        # listener on the PX4 endpoint. In split-host HIL the runtime already
+        # owns that listener, so the old pymavlink fallback failed with EADDRINUSE.
+        command_data = asyncio.run(
+            asyncio.wait_for(
+                send_external_mode_via_mavsdk(),
+                timeout=max(5.0, min(20.0, postcondition_timeout_sec)),
+            )
         )
         try:
             status = self._wait_px4_nav_state(
@@ -3156,9 +3852,35 @@ class DroneAgentTools:
             ) from exc
         data = dict(command_data)
         data.update(status)
-        data["external_mode_command_method"] = "mavlink_do_set_mode"
+        data["external_mode_command_method"] = "mavsdk_mavlink_direct_do_set_mode"
         data["ros_vehicle_command_error"] = ros_error
         return ToolResult(True, data, "PX4 external mode command accepted")
+
+    def _resolve_px4_command_target(
+        self,
+        target_system: int,
+        target_component: int,
+    ) -> tuple[int, int]:
+        """Use the live PX4 identity instead of an assumed MAVLink system ID."""
+        try:
+            from px4_msgs.msg import VehicleStatus
+            if not hasattr(self, "node"):
+                return int(target_system), int(target_component)
+            status = self._take_message(
+                "/fmu/out/vehicle_status_v1",
+                VehicleStatus,
+                1.0,
+                required=False,
+            )
+            if status is None:
+                return int(target_system), int(target_component)
+            live_system = int(getattr(status, "system_id", 0))
+            live_component = int(getattr(status, "component_id", 0))
+            if 1 <= live_system <= 255 and 1 <= live_component <= 255:
+                return live_system, live_component
+        except Exception:
+            pass
+        return int(target_system), int(target_component)
 
     @staticmethod
     def _px4_input_qos() -> QoSProfile:
@@ -3175,19 +3897,19 @@ class DroneAgentTools:
         except ImportError as exc:
             raise RuntimeError("px4_msgs is required for PX4 nav-state inspection") from exc
 
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
         stable_since: float | None = None
         last_status: Any = None
-        while time.monotonic() < deadline and rclpy.ok():
+        while not deadline.expired() and rclpy.ok():
             status = self._take_message(
                 "/fmu/out/vehicle_status_v1",
                 VehicleStatus,
-                min(0.5, max(0.1, deadline - time.monotonic())),
+                min(0.5, max(0.1, deadline.remaining())),
                 required=False,
             )
             if status is not None:
                 last_status = status
-                now = time.monotonic()
+                now = deadline.now()
                 if int(status.nav_state) == nav_state:
                     if stable_since is None:
                         stable_since = now
@@ -3224,6 +3946,10 @@ class DroneAgentTools:
         except ImportError as exc:
             raise RuntimeError("px4_msgs is required for PX4 arm/disarm commands") from exc
 
+        target_system, target_component = self._resolve_px4_command_target(
+            target_system,
+            target_component,
+        )
         publisher = self.node.create_publisher(VehicleCommand, "/fmu/in/vehicle_command", self._px4_input_qos())
         try:
             deadline = time.monotonic() + 2.0
@@ -3247,13 +3973,13 @@ class DroneAgentTools:
             self.node.destroy_publisher(publisher)
 
         target_state = VehicleStatus.ARMING_STATE_ARMED if arm else VehicleStatus.ARMING_STATE_DISARMED
-        deadline = time.monotonic() + postcondition_timeout_sec
+        deadline = self._vehicle_deadline(postcondition_timeout_sec)
         last_status: Any = None
-        while time.monotonic() < deadline and rclpy.ok():
+        while not deadline.expired() and rclpy.ok():
             status = self._take_message(
                 "/fmu/out/vehicle_status_v1",
                 VehicleStatus,
-                min(0.5, max(0.1, deadline - time.monotonic())),
+                min(0.5, max(0.1, deadline.remaining())),
                 required=False,
             )
             if status is not None:
@@ -3278,19 +4004,262 @@ class DroneAgentTools:
             f"nav_state={int(last_status.nav_state)}"
         )
 
+    def _rearm_after_auto_ground_disarm(self, target_system: int, target_component: int) -> dict[str, Any] | None:
+        """Arm again when PX4 disarmed the vehicle on the ground by itself.
+
+        Only PX4's automatic disarms of a vehicle that has not taken off
+        (land detector, COM_DISARM_LAND; idle after arming, COM_DISARM_PRFLT)
+        qualify; any other disarm (operator, kill switch, failure detector)
+        returns None and is never overridden.
+        """
+        from px4_msgs.msg import VehicleStatus
+
+        status = self._take_message("/fmu/out/vehicle_status_v1", VehicleStatus, 2.0, required=False)
+        if status is None or int(status.arming_state) == int(VehicleStatus.ARMING_STATE_ARMED):
+            return None
+        if int(status.latest_disarming_reason) not in (
+            int(VehicleStatus.ARM_DISARM_REASON_AUTO_DISARM_LAND),
+            int(VehicleStatus.ARM_DISARM_REASON_AUTO_DISARM_PREFLIGHT),
+        ):
+            return None
+        result = self._send_px4_arm_disarm(
+            arm=True,
+            force=False,
+            target_system=target_system,
+            target_component=target_component,
+            repeat_count=5,
+            postcondition_timeout_sec=5.0,
+        )
+        return {"success": bool(result.success), "message": result.message}
+
+    def _send_px4_takeoff(
+        self,
+        *,
+        takeoff_altitude_m: float,
+        target_system: int,
+        target_component: int,
+        repeat_count: int,
+        postcondition_timeout_sec: float,
+        rearm_after_auto_disarm: bool = False,
+    ) -> ToolResult:
+        """Issue a target-resolved takeoff command and observe airborne state.
+
+        The command goes over ``/fmu/in/vehicle_command`` like the arm command.
+        It was sent over a MAVSDK MAVLink-direct connection, whose send gives
+        no delivery guarantee: in SIM (2026-11-25) PX4's log showed the arm
+        commands but no take-off for 11 s, and PX4 then disarmed the idle
+        vehicle (COM_DISARM_PRFLT). With ``rearm_after_auto_disarm`` (set by
+        callers that just armed the vehicle) a vehicle that PX4 disarmed
+        automatically on the ground is armed again before the take-off.
+        """
+        try:
+            from px4_msgs.msg import VehicleCommand, VehicleGlobalPosition, VehicleLandDetected
+        except ImportError as exc:
+            raise RuntimeError("px4_msgs is required for PX4 takeoff commands") from exc
+
+        target_system, target_component = self._resolve_px4_command_target(
+            target_system,
+            target_component,
+        )
+        global_position = self._take_message(
+            "/fmu/out/vehicle_global_position",
+            VehicleGlobalPosition,
+            3.0,
+        )
+        if not bool(global_position.lat_lon_valid) or not bool(global_position.alt_valid):
+            raise RuntimeError("PX4 global position is not valid for a targeted takeoff command")
+        takeoff_altitude_amsl_m = float(global_position.alt) + float(takeoff_altitude_m)
+
+        rearmed = None
+        if rearm_after_auto_disarm:
+            rearmed = self._rearm_after_auto_ground_disarm(target_system, target_component)
+
+        publisher = self.node.create_publisher(VehicleCommand, "/fmu/in/vehicle_command", self._px4_input_qos())
+        try:
+            deadline = time.monotonic() + 2.0
+            while publisher.get_subscription_count() == 0 and time.monotonic() < deadline:
+                rclpy.spin_once(self.node, timeout_sec=0.1)
+            for _ in range(max(1, repeat_count)):
+                message = VehicleCommand()
+                message.timestamp = int(self.node.get_clock().now().nanoseconds / 1000)
+                message.command = VehicleCommand.VEHICLE_CMD_NAV_TAKEOFF
+                message.param1 = 0.0
+                message.param2 = 0.0
+                message.param3 = 0.0
+                message.param4 = float("nan")
+                message.param5 = float(global_position.lat)
+                message.param6 = float(global_position.lon)
+                message.param7 = float(takeoff_altitude_amsl_m)
+                message.target_system = target_system
+                message.target_component = target_component
+                message.source_system = 255
+                message.source_component = 0
+                message.from_external = True
+                publisher.publish(message)
+                rclpy.spin_once(self.node, timeout_sec=0.05)
+        finally:
+            self.node.destroy_publisher(publisher)
+        command_results = [{
+            "command": "VEHICLE_CMD_NAV_TAKEOFF",
+            "transport": "/fmu/in/vehicle_command",
+            "repeat_count": max(1, repeat_count),
+            "takeoff_altitude_amsl_m": takeoff_altitude_amsl_m,
+        }]
+
+        deadline = self._vehicle_deadline(postcondition_timeout_sec)
+        last_landed: Any = None
+        while not deadline.expired() and rclpy.ok():
+            landed = self._take_message(
+                "/fmu/out/vehicle_land_detected",
+                VehicleLandDetected,
+                min(0.5, max(0.1, deadline.remaining())),
+                required=False,
+            )
+            if landed is not None:
+                last_landed = landed
+                if not bool(landed.landed):
+                    return ToolResult(
+                        True,
+                        {
+                            "in_air": True,
+                            "takeoff_altitude_m": float(takeoff_altitude_m),
+                            "takeoff_altitude_amsl_m": takeoff_altitude_amsl_m,
+                            "target_system": target_system,
+                            "target_component": target_component,
+                            "command_results": command_results,
+                            "rearmed_after_auto_disarm": rearmed,
+                        },
+                        "takeoff complete",
+                    )
+            time.sleep(0.1)
+        if last_landed is None:
+            raise TimeoutError("timed out waiting for PX4 takeoff; no VehicleLandDetected received")
+        raise TimeoutError("timed out waiting for PX4 takeoff; vehicle still reports landed")
+
+    def _send_px4_land(
+        self,
+        *,
+        target_system: int,
+        target_component: int,
+        repeat_count: int,
+        postcondition_timeout_sec: float,
+    ) -> ToolResult:
+        """Land the addressed PX4 vehicle and wait for its land detector."""
+        try:
+            from px4_msgs.msg import VehicleLandDetected
+        except ImportError as exc:
+            raise RuntimeError("px4_msgs is required for PX4 landing commands") from exc
+
+        target_system, target_component = self._resolve_px4_command_target(
+            target_system,
+            target_component,
+        )
+
+        async def request_land() -> dict[str, Any]:
+            client = Px4CommandClient(self._px4_system_address)
+            try:
+                await client.connect()
+                return await client.land_target(
+                    target_system=target_system,
+                    target_component=target_component,
+                )
+            finally:
+                await client.close_async()
+
+        try:
+            command_results = [
+                asyncio.run(asyncio.wait_for(request_land(), timeout=10.0))
+                for _ in range(max(1, repeat_count))
+            ]
+        except Exception as exc:
+            raise RuntimeError(f"targeted MAVLink land request failed: {exc}") from exc
+
+        deadline = self._vehicle_deadline(postcondition_timeout_sec)
+        last_landed: Any = None
+        while not deadline.expired() and rclpy.ok():
+            landed = self._take_message(
+                "/fmu/out/vehicle_land_detected",
+                VehicleLandDetected,
+                min(0.5, max(0.1, deadline.remaining())),
+                required=False,
+            )
+            if landed is not None:
+                last_landed = landed
+                if bool(landed.landed):
+                    return ToolResult(
+                        True,
+                        {
+                            "landed": True,
+                            "target_system": target_system,
+                            "target_component": target_component,
+                            "command_results": command_results,
+                        },
+                        "landing complete",
+                    )
+            time.sleep(0.1)
+        if last_landed is None:
+            raise TimeoutError("timed out waiting for PX4 landing; no VehicleLandDetected received")
+        raise TimeoutError("timed out waiting for PX4 landing; vehicle still reports airborne")
+
+    def _send_px4_hold(
+        self,
+        *,
+        target_system: int,
+        target_component: int,
+        repeat_count: int,
+        postcondition_timeout_sec: float,
+    ) -> ToolResult:
+        """Select AUTO/LOITER on the live PX4 identity before arming."""
+        target_system, target_component = self._resolve_px4_command_target(
+            target_system,
+            target_component,
+        )
+
+        async def request_hold() -> dict[str, Any]:
+            client = Px4CommandClient(self._px4_system_address)
+            try:
+                await client.connect()
+                return await client.hold_target(
+                    target_system=target_system,
+                    target_component=target_component,
+                )
+            finally:
+                await client.close_async()
+
+        try:
+            command_results = [
+                asyncio.run(asyncio.wait_for(request_hold(), timeout=10.0))
+                for _ in range(max(1, repeat_count))
+            ]
+        except Exception as exc:
+            raise RuntimeError(f"targeted MAVLink Hold request failed: {exc}") from exc
+        status = self._wait_px4_nav_state(
+            4,  # VehicleStatus.NAVIGATION_STATE_AUTO_LOITER
+            timeout_sec=postcondition_timeout_sec,
+            stable_sec=0.5,
+        )
+        status.update(
+            {
+                "target_system": target_system,
+                "target_component": target_component,
+                "command_results": command_results,
+            }
+        )
+        return ToolResult(True, status, "Hold selected")
+
     def _wait_px4_local_altitude(self, min_altitude_m: float, *, timeout_sec: float) -> dict[str, Any]:
         try:
             from px4_msgs.msg import VehicleOdometry
         except ImportError as exc:
             raise RuntimeError("px4_msgs is required for PX4 altitude inspection") from exc
 
-        deadline = time.monotonic() + timeout_sec
+        deadline = self._vehicle_deadline(timeout_sec)
         last_altitude: float | None = None
-        while time.monotonic() < deadline and rclpy.ok():
+        while not deadline.expired() and rclpy.ok():
             odometry = self._take_message(
                 "/fmu/out/vehicle_odometry",
                 VehicleOdometry,
-                min(0.5, max(0.1, deadline - time.monotonic())),
+                min(0.5, max(0.1, deadline.remaining())),
                 required=False,
             )
             if odometry is not None:
@@ -3357,10 +4326,17 @@ class DroneAgentTools:
         return ToolResult(True, {"mode": mode_key}, "mode command published")
 
     def system(self, command: str, **kwargs: Any) -> ToolResult:
+        result = self._system_command(command, **kwargs)
+        if command in lifecycle_operation.LIFECYCLE_COMMANDS and isinstance(result.data, dict):
+            # The daemon's operation, step by step, as data beside the CLI's output.
+            result.data.update(lifecycle_operation.latest())
+        return result
+
+    def _system_command(self, command: str, **kwargs: Any) -> ToolResult:
         if command == "boot":
             timeout_sec = float(kwargs.get("timeout_sec", 120.0))
             result = self._run_tool_command(
-                self._iii_command("system", "boot"),
+                self._iii_mutation_command("system", "boot"),
                 timeout_sec=timeout_sec,
                 daemon_timeout_sec=timeout_sec,
             )
@@ -3377,32 +4353,44 @@ class DroneAgentTools:
                     include_dependencies=bool(kwargs.get("include_dependencies", True)),
                 )
             return self._system_start_until_ready(timeout_sec=float(kwargs.get("timeout_sec", 120.0)))
+        # force: on real and opti_track the daemon refuses the in-flight
+        # lifecycle commands (whole-stack stop and restart, shutdown, the DDS
+        # agent or the arming authority, its own restart) while PX4 reports the
+        # aircraft armed or in the air; force overrides only a state PX4 has not
+        # reported, never an armed or flying aircraft.
+        forced = ["--force"] if kwargs.get("force") else []
         if command == "stop":
-            args = self._iii_command("system", "stop")
+            args = self._iii_mutation_command("system", "stop")
             if kwargs.get("entity_id"):
                 args.extend(["--select-nodes", str(kwargs["entity_id"])])
                 if kwargs.get("include_dependencies", True):
                     args.append("--include-dependencies")
+            args.extend(forced)
             timeout_sec = float(kwargs.get("timeout_sec", 60.0))
             return self._run_tool_command(args, timeout_sec=timeout_sec, daemon_timeout_sec=timeout_sec)
         if command == "restart":
-            args = self._iii_command("system", "restart")
+            args = self._iii_mutation_command("system", "restart")
             if kwargs.get("cold", True):
                 args.append("--cold")
             if kwargs.get("entity_id"):
                 args.extend(["--select-nodes", str(kwargs["entity_id"])])
                 if kwargs.get("include_dependencies", True):
                     args.append("--include-dependencies")
+            args.extend(forced)
             timeout_sec = float(kwargs.get("timeout_sec", 180.0))
             return self._run_tool_command(args, timeout_sec=timeout_sec, daemon_timeout_sec=timeout_sec)
         if command == "shutdown":
-            args = self._iii_command("system", "shutdown")
+            args = self._iii_mutation_command("system", "shutdown")
             if kwargs.get("keep_session", False):
                 args.append("--keep-session")
+            args.extend(forced)
             timeout_sec = float(kwargs.get("timeout_sec", 90.0))
             return self._run_tool_command(args, timeout_sec=timeout_sec, daemon_timeout_sec=timeout_sec)
         if command == "daemon_restart":
-            return self._run_tool_command(self._iii_command("system", "daemon", "restart"), timeout_sec=kwargs.get("timeout_sec", 30.0))
+            return self._run_tool_command(
+                [*self._iii_mutation_command("system", "daemon", "restart"), *forced],
+                timeout_sec=kwargs.get("timeout_sec", 30.0),
+            )
         if command == "status":
             return self._run_tool_command(self._iii_command("system", "status"), timeout_sec=kwargs.get("timeout_sec", 10.0))
         if command == "service_list":
@@ -3410,7 +4398,7 @@ class DroneAgentTools:
         if command == "service_restart":
             timeout_sec = float(kwargs.get("timeout_sec", 60.0))
             return self._run_tool_command(
-                self._iii_command("system", "service", "restart", str(kwargs["entity_id"])),
+                [*self._iii_mutation_command("system", "service", "restart", str(kwargs["entity_id"])), *forced],
                 timeout_sec=timeout_sec,
                 daemon_timeout_sec=timeout_sec,
             )
@@ -3566,7 +4554,7 @@ class DroneAgentTools:
         last_result: ToolResult | None = None
         while time.monotonic() < deadline:
             per_attempt_timeout = max(5.0, min(120.0, deadline - time.monotonic()))
-            command = self._iii_command("system", "start")
+            command = self._iii_mutation_command("system", "start")
             if entity_id:
                 command.extend(["--select-nodes", entity_id])
                 if include_dependencies:
@@ -3592,13 +4580,13 @@ class DroneAgentTools:
                 if boot_timeout > 0.0:
                     if daemon_timed_out:
                         self._run_tool_command(
-                            self._iii_command("system", "daemon", "restart"),
+                            self._iii_mutation_command("system", "daemon", "restart"),
                             timeout_sec=boot_timeout,
                             daemon_timeout_sec=boot_timeout,
                             check=False,
                         )
                     self._run_tool_command(
-                        self._iii_command("system", "boot"),
+                        self._iii_mutation_command("system", "boot"),
                         timeout_sec=boot_timeout,
                         daemon_timeout_sec=boot_timeout,
                         check=False,
@@ -3633,18 +4621,20 @@ class DroneAgentTools:
         headless: bool = False,
         wait_ready: bool = True,
         ready_timeout_sec: float = 180.0,
+        sim_model: Optional[str] = None,
     ) -> ToolResult:
         script = self._workspace_root / "tools" / "simulation" / "launch_simulation_tools.sh"
+        model_args = ["--sim-model", sim_model] if sim_model else []
         if command == "start":
             timeout_sec = 180.0 if timeout_sec is None else timeout_sec
-            command_args = [str(script), "--no-attach"]
+            command_args = [str(script), "--no-attach", *model_args]
             if headless:
                 command_args.append("--headless")
             result = self._run_tool_command(command_args, timeout_sec=timeout_sec)
             return self._wait_for_simulation_ready(result, ready_timeout_sec) if result.success and wait_ready else result
         if command == "restart":
             timeout_sec = 180.0 if timeout_sec is None else timeout_sec
-            command_args = [str(script), "--no-attach", "--recreate"]
+            command_args = [str(script), "--no-attach", "--recreate", *model_args]
             if headless:
                 command_args.append("--headless")
             result = self._run_tool_command(command_args, timeout_sec=timeout_sec)
@@ -3656,6 +4646,28 @@ class DroneAgentTools:
             timeout_sec = 10.0 if timeout_sec is None else timeout_sec
             return self._run_tool_command([str(script), "--status"], timeout_sec=timeout_sec)
         raise ValueError(f"unknown simulation command: {command}")
+
+    def _gazebo_drone_model(self) -> str:
+        """Gazebo entity name of the simulated drone.
+
+        III_GAZEBO_DRONE_MODEL overrides; otherwise the name follows the running
+        PX4 SITL model (gz_<model> spawns <model>_<instance>).
+        """
+        configured = os.environ.get("III_GAZEBO_DRONE_MODEL")
+        if configured:
+            return configured
+        instance = os.environ.get("III_SIM_TOOLS_PX4_INSTANCE", "0")
+        running = ""
+        try:
+            status = self.simulation("status", timeout_sec=15.0)
+            for line in str((status.data or {}).get("stdout", "")).splitlines():
+                if line.startswith("px4_sim_model_running:"):
+                    running = line.split(":", 1)[1].strip()
+        except Exception:  # noqa: BLE001 - fall back to the production drone name
+            running = ""
+        if running.startswith("gz_"):
+            return f"{running[len('gz_'):]}_{instance}"
+        return f"d4s_dc_drone_{instance}"
 
     @staticmethod
     def _simulation_status_flags(stdout: str) -> dict[str, bool]:
@@ -3783,14 +4795,26 @@ class DroneAgentTools:
             return self._record_topic_messages(**kwargs)
         raise ValueError(f"unknown topic command: {command}")
 
-    def rosbag_record(self, command: str, **kwargs: Any) -> ToolResult:
-        if command == "start":
-            return self._start_rosbag_recording(**kwargs)
-        if command == "stop":
-            return self._stop_rosbag_recording(**kwargs)
+    def flight_data(self, command: str, **kwargs: Any) -> ToolResult:
+        """Flight records (docs/flight-data.md): the daemon's state and this host's flights.
+
+        Recording is automatic: the system daemon records every flight (bag,
+        node logs, PX4 logs) by itself, so there is no start or stop.
+        """
         if command == "status":
-            return self._rosbag_recording_status(**kwargs)
-        raise ValueError(f"unknown rosbag_record command: {command}")
+            return self._flight_data_status(**kwargs)
+        if command == "list":
+            return self._flight_data_list(**kwargs)
+        if command == "timeline":
+            return self._flight_data_timeline(**kwargs)
+        if command in {"start", "stop", "record"}:
+            return ToolResult(
+                False,
+                {"command": command},
+                "flight data is recorded automatically by the system daemon; "
+                "use command=status, list or timeline",
+            )
+        raise ValueError(f"unknown flight_data command: {command}")
 
     def gazebo(self, command: str, **kwargs: Any) -> ToolResult:
         if command == "topics":
@@ -4001,9 +5025,7 @@ class DroneAgentTools:
             gazebo_pose = self._lookup_gazebo_drone_model_pose(timeout_sec=float(kwargs.get("gazebo_timeout_sec", 5.0)))
             record["gazebo_ground_truth_pose"] = gazebo_pose
             record["recorded_from"]["gazebo_world"] = "hca_full_pylon_setup"
-            record["recorded_from"]["gazebo_model"] = os.environ.get(
-                "III_GAZEBO_DRONE_MODEL", "d4s_dc_drone_0"
-            )
+            record["recorded_from"]["gazebo_model"] = self._gazebo_drone_model()
             record["recorded_from"]["gazebo_model_pose"] = {
                 "position": gazebo_pose["position"],
                 "orientation": gazebo_pose["orientation"],
@@ -4125,9 +5147,8 @@ class DroneAgentTools:
 
         recorded_from = position.get("recorded_from") if isinstance(position.get("recorded_from"), dict) else {}
         world = str(recorded_from.get("gazebo_world") or "hca_full_pylon_setup")
-        model = os.environ.get(
-            "III_GAZEBO_DRONE_MODEL",
-            str(recorded_from.get("gazebo_model") or "d4s_dc_drone_0"),
+        model = os.environ.get("III_GAZEBO_DRONE_MODEL") or str(
+            recorded_from.get("gazebo_model") or self._gazebo_drone_model()
         )
         half_yaw = gazebo_pose["yaw"] / 2.0
         request = Pose()
@@ -4237,18 +5258,33 @@ class DroneAgentTools:
         model_name: str | None = None,
         timeout_sec: float = 5.0,
     ) -> dict[str, Any]:
-        model_name = model_name or os.environ.get("III_GAZEBO_DRONE_MODEL", "d4s_dc_drone_0")
-        result = self.gazebo(
-            "topic_once",
-            topic=f"/world/{world}/dynamic_pose/info",
-            timeout_sec=timeout_sec,
-            filename="gz_dynamic_pose_for_recorded_position.txt",
-        )
-        stdout = ((result.data or {}).get("stdout") if isinstance(result.data, dict) else "") or ""
-        pose = self._parse_gazebo_named_pose(stdout, model_name)
-        if pose is None:
-            raise RuntimeError(f"Gazebo pose for model {model_name!r} not found on world {world!r}")
-        return pose
+        model_name = model_name or self._gazebo_drone_model()
+        local_error = ""
+        try:
+            result = self.gazebo(
+                "topic_once",
+                topic=f"/world/{world}/dynamic_pose/info",
+                timeout_sec=timeout_sec,
+                filename="gz_dynamic_pose_for_recorded_position.txt",
+            )
+            stdout = ((result.data or {}).get("stdout") if isinstance(result.data, dict) else "") or ""
+            pose = self._parse_gazebo_named_pose(stdout, model_name)
+            if pose is not None:
+                return pose
+            local_error = result.message or f"Gazebo pose for model {model_name!r} not found"
+        except Exception as exc:
+            local_error = str(exc)
+
+        # Split-host HIL intentionally runs Gazebo on the workstation and the
+        # mission workflow on the Pi. The workstation bridge publishes the raw
+        # Gazebo pose into the Pi ROS graph for exactly this case.
+        try:
+            return self._lookup_simulation_ground_truth_drone_pose(timeout_sec=timeout_sec)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Gazebo pose for model {model_name!r} unavailable on world {world!r}; "
+                f"local query failed: {local_error}; bridged ground-truth fallback failed: {exc}"
+            ) from exc
 
     @staticmethod
     def _parse_gazebo_named_pose(stdout: str, model_name: str) -> dict[str, Any] | None:
@@ -4556,10 +5592,10 @@ class DroneAgentTools:
         if capture_snapshots:
             start_snapshots = self._sim_render_snapshot_set(views=["topdown", "follow_drone"], filename=None).data["snapshots"]
 
-        deadline = time.monotonic() + max_duration_sec
+        deadline = self._vehicle_deadline(max_duration_sec)
         terminal_states = {"succeeded", "failed", "cancelled", "rejected"}
         final_goal: dict[str, Any] | None = None
-        while rclpy.ok() and time.monotonic() < deadline:
+        while rclpy.ok() and not deadline.expired():
             status = self.operation_goal_status(goal_id)
             goal_data = status.data if isinstance(status.data, dict) else {"state": "unknown", "error": status.message}
             goal_timeline.append(
@@ -4812,8 +5848,8 @@ class DroneAgentTools:
         warmup_sec = max(0.0, float(kwargs.get("warmup_sec", 0.25)))
         self._prime_observation_timeline_cache(warmup_sec)
         samples: list[dict[str, Any]] = []
-        deadline = time.monotonic() + duration_sec
-        while rclpy.ok() and time.monotonic() <= deadline:
+        deadline = self._vehicle_deadline(duration_sec)
+        while rclpy.ok() and not deadline.expired():
             sample: dict[str, Any] = {"t": time.time()}
             try:
                 sample["pose"] = self._lookup_world_drone_pose(timeout_sec=min(0.2, sample_period_sec))
@@ -4832,6 +5868,7 @@ class DroneAgentTools:
                     if powerline is None
                     else {
                         "line_count": len(powerline.lines),
+                        "estimate": powerline_estimate_label(powerline),
                         "stamp": self._message_to_nested_dict(powerline.stamp),
                         "metadata": metadata,
                     }
@@ -4873,7 +5910,9 @@ class DroneAgentTools:
             topic_error = str(exc)
         else:
             topic_error = None
-        detected_lines = [] if msg is None else [self._message_to_nested_dict(line) for line in msg.lines]
+        # Lines the mapper holds (paused, frozen) are no detection.
+        held = msg is not None and powerline_estimate_label(msg) in HELD_POWERLINE_ESTIMATES
+        detected_lines = [] if msg is None or held else [self._message_to_nested_dict(line) for line in msg.lines]
         expected_ids = [] if expected is None else list(expected["expected_visible_conductor_ids"])
         detected_count = len(detected_lines)
         success = (not expected_ids) or detected_count > 0
@@ -4881,6 +5920,7 @@ class DroneAgentTools:
             "success": success,
             "expected_visible_conductor_ids": expected_ids,
             "detection_count": detected_count,
+            "estimate": None if msg is None else powerline_estimate_label(msg),
             "detected_lines": detected_lines,
             "topic_error": topic_error,
             "expected_visibility": expected,
@@ -4892,11 +5932,11 @@ class DroneAgentTools:
 
     def _sample_drone_path(self, *, sample_duration_sec: float, sample_period_sec: float) -> list[dict[str, Any]]:
         samples: list[dict[str, Any]] = []
-        deadline = time.monotonic() + max(0.0, sample_duration_sec)
+        deadline = self._vehicle_deadline(max(0.0, sample_duration_sec))
         period = max(0.02, sample_period_sec)
-        next_sample = time.monotonic()
-        while time.monotonic() <= deadline and rclpy.ok():
-            now = time.monotonic()
+        next_sample = deadline.now()
+        while not deadline.expired() and rclpy.ok():
+            now = deadline.now()
             if now < next_sample:
                 rclpy.spin_once(self.node, timeout_sec=min(0.05, next_sample - now))
                 continue
@@ -4920,7 +5960,6 @@ class DroneAgentTools:
 
         corridor = corridor_model(geometry)
         center = corridor["center"]
-        span_axis = corridor["span_axis"]
         lateral_axis = corridor["lateral_axis"]
         z_range = conductor_height_range(geometry)
         try:
@@ -5455,6 +6494,30 @@ class DroneAgentTools:
             raise TimeoutError(f"service call timed out: {client.srv_name}")
         return future.result()
 
+    def _persistent_subscription(self, topic: str, message_type: Any, qos_profile: Any) -> dict[str, Any]:
+        """A subscription kept for the process's life: its latest message, a count, and listeners.
+
+        Creating and destroying a subscription per read changed the ROS graph twice each time, and
+        every graph change makes each node that watches the graph re-scan it: the flight recorder
+        re-filters every topic per change (about 10 ms of a core here). A mission-deploy workflow
+        polling the maneuver queue and reference mode this way made 4-5 changes a second and put
+        the recorder at 45-75 % of a core (W7 10.3, 2026-12-10).
+        """
+        key = (topic, getattr(message_type, "__name__", str(message_type)), _qos_key(qos_profile))
+        entry = self._persistent_subscriptions.get(key)
+        if entry is None:
+            entry = {"count": 0, "latest": None, "listeners": []}
+
+            def on_message(message: Any, *, entry: dict[str, Any] = entry) -> None:
+                entry["count"] += 1
+                entry["latest"] = message
+                for listener in list(entry["listeners"]):
+                    listener(message)
+
+            entry["subscription"] = self.node.create_subscription(message_type, topic, on_message, qos_profile)
+            self._persistent_subscriptions[key] = entry
+        return entry
+
     def _take_message(
         self,
         topic: str,
@@ -5464,16 +6527,21 @@ class DroneAgentTools:
         required: bool = True,
         qos_profile: QoSProfile = qos_profile_sensor_data,
     ) -> Any:
-        messages: list[Any] = []
-        subscription = self.node.create_subscription(message_type, topic, lambda message: messages.append(message), qos_profile)
+        """The next message on ``topic`` within ``timeout_sec`` (a latched one at once).
+
+        As a subscription made for the read would give: a volatile topic's first message after the
+        call, a transient-local topic's last one. The subscription stays (_persistent_subscription).
+        """
+        entry = self._persistent_subscription(topic, message_type, qos_profile)
+        latched = getattr(qos_profile, "durability", None) == DurabilityPolicy.TRANSIENT_LOCAL
+        if latched and entry["latest"] is not None:
+            return entry["latest"]
+        count_at_start = entry["count"]
         deadline = time.monotonic() + timeout_sec
-        try:
-            while not messages and time.monotonic() < deadline and rclpy.ok():
-                rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline - time.monotonic())))
-        finally:
-            self.node.destroy_subscription(subscription)
-        if messages:
-            return messages[-1]
+        while entry["count"] == count_at_start and time.monotonic() < deadline and rclpy.ok():
+            rclpy.spin_once(self.node, timeout_sec=min(0.1, max(0.0, deadline - time.monotonic())))
+        if entry["count"] != count_at_start:
+            return entry["latest"]
         if required:
             raise TimeoutError(f"timed out waiting for topic: {topic}")
         return None
@@ -5536,6 +6604,10 @@ class DroneAgentTools:
             )
         return [self._iii_cli_path, *args]
 
+    def _iii_mutation_command(self, *args: str) -> list[str]:
+        """Build a non-interactive, explicitly confirmed III CLI mutation."""
+        return [*self._iii_command(*args), "--confirm", "--non-interactive"]
+
     def _send_action(self, client: ActionClient, goal: Any, action_name: str, timeout_sec: Optional[float]) -> ToolResult:
         if not client.wait_for_server(timeout_sec=timeout_sec):
             return ToolResult(False, message=f"{action_name} action server unavailable")
@@ -5569,6 +6641,15 @@ class DroneAgentTools:
     ) -> ToolResult:
         started = time.monotonic()
         env = os.environ.copy()
+        # The III CLI refuses operator-only commands (the gripper bench
+        # override) for an agent tool; the child never reads the MCP's stdio
+        # protocol stream and has no terminal.
+        env["III_AGENT_TOOL"] = "iii-drone-mcp"
+        # The tool call running now is the requester of what the command asks
+        # the daemon or the Runtime API for (docs/flight-data.md "Requests").
+        from . import attribution
+
+        env = attribution.DEFAULT.child_environment(env)
         env.setdefault("FASTDDS_BUILTIN_TRANSPORTS", "UDPv4")
         env.setdefault("GZ_IP", "127.0.0.1")
         if daemon_timeout_sec is not None:
@@ -5579,6 +6660,7 @@ class DroneAgentTools:
                 list(command),
                 text=True,
                 capture_output=True,
+                stdin=subprocess.DEVNULL,
                 timeout=timeout_sec,
                 check=False,
                 env=env,
@@ -5831,6 +6913,34 @@ class DroneAgentTools:
         pose = transform["pose"]
         return {"x": pose["x"], "y": pose["y"], "z": pose["z"], "yaw": pose["yaw"]}
 
+    def _lookup_simulation_ground_truth_drone_pose(self, *, timeout_sec: float) -> dict[str, float]:
+        """Read the bridged Gazebo pose without requiring Gazebo on this host.
+
+        Split-host HIL intentionally keeps Gazebo on the workstation while the
+        ROS graph and mission workflow run on the Pi. The simulation bridge
+        publishes this topic into that ROS graph, retaining Gazebo's ENU pose
+        convention for fixture-to-live-world mapping.
+        """
+        message = self._take_message(
+            "/simulation/ground_truth/drone/odometry",
+            Odometry,
+            timeout_sec,
+            required=True,
+        )
+        orientation = message.pose.pose.orientation
+        yaw = math.atan2(
+            2.0 * (orientation.w * orientation.z + orientation.x * orientation.y),
+            1.0 - 2.0 * (orientation.y * orientation.y + orientation.z * orientation.z),
+        )
+        position = message.pose.pose.position
+        return {
+            "x": float(position.x),
+            "y": float(position.y),
+            "z": float(position.z),
+            "yaw": float(yaw),
+            "source": "bridged_simulation_ground_truth_odometry",
+        }
+
     def _lookup_world_drone_transform(self, *, timeout_sec: float) -> dict[str, Any]:
         try:
             from rclpy.time import Time
@@ -5838,13 +6948,34 @@ class DroneAgentTools:
         except ImportError as exc:
             raise RuntimeError("tf2_ros is required for relative operation commands") from exc
 
-        buffer = Buffer()
-        TransformListener(buffer, self.node, spin_thread=False)
+        # One listener for the process's life, emptied per lookup. A listener made per
+        # lookup was never destroyed (the node keeps its /tf and /tf_static subscriptions):
+        # a mission-deploy workflow's pose waits made one every iteration, thousands per
+        # workflow, until spin_once could no longer feed a new one within its 1 s (W7 final4,
+        # 2026-12-11: "timed out waiting for world->drone transform: "world" ... does not
+        # exist" late in the workflow while the broadcaster published at 50 Hz throughout).
+        # Emptied per lookup, as a new one was. In a SIM, a transform more than 1 s from
+        # the simulation's time is also dropped: one queued from an earlier SIM session
+        # (sim time restarts lower, and the buffer would then refuse the new, older ones).
+        listener = getattr(self, "_world_drone_tf", None)
+        if listener is None:
+            buffer = Buffer()
+            listener = (buffer, TransformListener(buffer, self.node, spin_thread=False))
+            self._world_drone_tf = listener
+        buffer = listener[0]
+        buffer.clear()
+        sim_now = self._sim_clock_now()
         deadline = time.monotonic() + timeout_sec
         last_error: Exception | None = None
         while time.monotonic() < deadline and rclpy.ok():
             try:
                 transform = buffer.lookup_transform("world", "drone", Time())
+                stamp_sec = transform.header.stamp.sec + transform.header.stamp.nanosec * 1e-9
+                now = sim_now() if sim_now is not None else None
+                if now is not None and abs(stamp_sec - now) > 1.0:
+                    buffer.clear()
+                    raise TransformException(
+                        f"world->drone transform at {stamp_sec:.1f} s is not current (simulation time {now:.1f} s)")
                 translation = transform.transform.translation
                 rotation = transform.transform.rotation
                 yaw = math.atan2(
@@ -6128,224 +7259,102 @@ class DroneAgentTools:
             "recorded topic data",
         )
 
-    def _start_rosbag_recording(self, **kwargs: Any) -> ToolResult:
-        recording_id = str(kwargs.get("recording_id") or f"rosbag_{datetime.now().strftime('%Y%m%d_%H%M%S')}")
-        recording_id = self._safe_name(recording_id)
-        registry = self._load_rosbag_registry()
-        existing = registry.get(recording_id)
-        if existing and self._rosbag_process_running(existing):
-            return ToolResult(False, existing, f"rosbag recording already running: {recording_id}")
-
-        output_dir_arg = kwargs.get("output_dir")
-        if output_dir_arg:
-            output_dir = Path(str(output_dir_arg)).expanduser()
-        else:
-            output_dir = Path("/tmp/iii_drone/rosbags") / recording_id
-        output_dir.parent.mkdir(parents=True, exist_ok=True)
-        if output_dir.exists():
-            return ToolResult(False, {"recording_id": recording_id, "output_dir": str(output_dir)}, "rosbag output directory already exists")
-
-        all_topics = bool(kwargs.get("all_topics", True))
-        topics = [str(topic) for topic in kwargs.get("topics", [])]
-        command = ["ros2", "bag", "record"]
-        if all_topics:
-            command.append("--all")
-            if bool(kwargs.get("include_hidden_topics", True)):
-                command.append("--include-hidden-topics")
-        else:
-            if not topics:
-                raise ValueError("topics must be provided when all_topics is false")
-            command.extend(topics)
-        command.extend(["-o", str(output_dir)])
-
-        log_dir = Path("/tmp/iii_drone/rosbag_recordings/logs") / recording_id
-        log_dir.mkdir(parents=True, exist_ok=True)
-        stdout_path = log_dir / "rosbag_stdout.log"
-        stderr_path = log_dir / "rosbag_stderr.log"
-        stdout = stdout_path.open("ab")
-        stderr = stderr_path.open("ab")
+    def _flight_data_status(self, **kwargs: Any) -> ToolResult:
+        """The Runtime API's GET /cli/flight-data/status, else the system daemon's flight_data_status."""
+        timeout_sec = float(kwargs.get("timeout_sec", 5.0))
+        url = str(kwargs.get("runtime_api_url") or "") or None
+        errors: list[str] = []
         try:
-            process = subprocess.Popen(
-                command,
-                stdout=stdout,
-                stderr=stderr,
-                text=False,
-                start_new_session=True,
-            )
-        finally:
-            stdout.close()
-            stderr.close()
-
-        record = {
-            "recording_id": recording_id,
-            "state": "running",
-            "pid": process.pid,
-            "pgid": process.pid,
-            "command": command,
-            "output_dir": str(output_dir),
-            "stdout_path": str(stdout_path),
-            "stderr_path": str(stderr_path),
-            "started_at": datetime.now(timezone.utc).isoformat(),
-            "stopped_at": None,
-            "all_topics": all_topics,
-            "topics": topics,
-            "include_hidden_topics": bool(kwargs.get("include_hidden_topics", True)),
-        }
-        time.sleep(float(kwargs.get("startup_grace_sec", 0.5)))
-        if process.poll() is not None:
-            record["state"] = "exited"
-            record["returncode"] = process.returncode
-            registry[recording_id] = record
-            self._save_rosbag_registry(registry)
-            return ToolResult(False, self._rosbag_recording_view(record), f"rosbag recording exited immediately: {recording_id}")
-
-        registry[recording_id] = record
-        self._save_rosbag_registry(registry)
-        return ToolResult(True, self._rosbag_recording_view(record), f"rosbag recording started: {recording_id}")
-
-    def _stop_rosbag_recording(self, **kwargs: Any) -> ToolResult:
-        registry = self._load_rosbag_registry()
-        record = self._select_rosbag_recording(registry, kwargs.get("recording_id"))
-        if record is None:
-            return ToolResult(False, {"recordings": list(registry.values())}, "no rosbag recording found")
-
-        recording_id = str(record["recording_id"])
-        timeout_sec = float(kwargs.get("timeout_sec", 10.0))
-        if self._rosbag_process_running(record):
-            pgid = int(record.get("pgid") or record["pid"])
+            state = flight_layout.fetch_status(url, timeout_sec=timeout_sec)
+            source = "runtime_api"
+        except RuntimeError as exc:
+            errors.append(str(exc))
             try:
-                os.killpg(pgid, signal.SIGINT)
-            except ProcessLookupError:
-                pass
-            deadline = time.monotonic() + timeout_sec
-            while time.monotonic() < deadline and self._rosbag_process_running(record):
-                time.sleep(0.2)
-            if self._rosbag_process_running(record):
-                try:
-                    os.killpg(pgid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                deadline = time.monotonic() + 3.0
-                while time.monotonic() < deadline and self._rosbag_process_running(record):
-                    time.sleep(0.2)
-            if self._rosbag_process_running(record):
-                try:
-                    os.killpg(pgid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-
-        record["state"] = "stopped" if not self._rosbag_process_running(record) else "stopping_failed"
-        record["stopped_at"] = datetime.now(timezone.utc).isoformat()
-        registry[recording_id] = record
-        self._save_rosbag_registry(registry)
-        return ToolResult(record["state"] == "stopped", self._rosbag_recording_view(record), f"rosbag recording {record['state']}: {recording_id}")
-
-    def _rosbag_recording_status(self, **kwargs: Any) -> ToolResult:
-        registry = self._load_rosbag_registry()
-        recording_id = kwargs.get("recording_id")
-        if recording_id:
-            record = registry.get(str(recording_id))
-            if record is None:
-                return ToolResult(False, {"recording_id": recording_id}, "rosbag recording not found")
-            self._refresh_rosbag_record(record)
-            registry[str(record["recording_id"])] = record
-            self._save_rosbag_registry(registry)
-            return ToolResult(True, self._rosbag_recording_view(record), f"rosbag recording status: {record['state']}")
-
-        for record in registry.values():
-            self._refresh_rosbag_record(record)
-        self._save_rosbag_registry(registry)
-        views = [self._rosbag_recording_view(record) for record in registry.values()]
-        active = [record for record in views if record.get("state") == "running"]
-        return ToolResult(True, {"active_recordings": active, "recordings": views}, f"{len(active)} active rosbag recording(s)")
+                state = flight_layout.unwrap_daemon_status(self._daemon_request({"command": "flight_data_status"}, timeout_sec))
+                source = "system_daemon"
+            except Exception as daemon_exc:  # noqa: BLE001 - both sources are reported
+                errors.append(f"system daemon: {daemon_exc}")
+                return ToolResult(False, {"errors": errors}, "flight data state unavailable: " + "; ".join(errors))
+        if state.get("available") is False:
+            return ToolResult(False, {"source": source, "state": state},
+                              f"flight data state unavailable: {state.get('error') or 'not available'}")
+        data = {"source": source, "state": state}
+        if errors:
+            data["errors"] = errors
+        return ToolResult(True, data, flight_layout.summarize_status(state))
 
     @staticmethod
-    def _rosbag_registry_path() -> Path:
-        path = Path("/tmp/iii_drone/rosbag_recordings")
-        path.mkdir(parents=True, exist_ok=True)
-        return path / "registry.json"
+    def _daemon_request(payload: dict[str, Any], timeout_sec: float) -> Any:
+        from iii_drone_runtime.daemon.client import DaemonClient
 
-    def _load_rosbag_registry(self) -> dict[str, dict[str, Any]]:
-        path = self._rosbag_registry_path()
-        if not path.exists():
-            return {}
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            backup = path.with_suffix(f".corrupt_{int(time.time())}.json")
-            path.rename(backup)
-            return {}
-        if not isinstance(raw, dict):
-            return {}
-        return {str(key): value for key, value in raw.items() if isinstance(value, dict)}
+        return DaemonClient()._request(payload, timeout_sec=timeout_sec)
 
-    def _save_rosbag_registry(self, registry: dict[str, dict[str, Any]]) -> None:
-        path = self._rosbag_registry_path()
-        tmp_path = path.with_suffix(".tmp")
-        tmp_path.write_text(json.dumps(registry, indent=2, sort_keys=True), encoding="utf-8")
-        tmp_path.replace(path)
+    def _flight_rows(self, **kwargs: Any) -> tuple[Path, list[dict[str, Any]]]:
+        root = Path(str(kwargs.get("root") or "") or flight_layout.default_root())
+        # One profile when given (or this host's runtime profile), else all.
+        profile = str(kwargs.get("profile") or os.environ.get("III_SYSTEM_PROFILE") or "") or None
+        profile = {"simulation": "sim"}.get(profile or "", profile)
+        return root, flight_layout.list_flights(root, profile)
 
-    def _select_rosbag_recording(
-        self,
-        registry: dict[str, dict[str, Any]],
-        recording_id: Any,
-    ) -> dict[str, Any] | None:
-        if recording_id:
-            return registry.get(str(recording_id))
-        running = [record for record in registry.values() if self._rosbag_process_running(record)]
-        if running:
-            return sorted(running, key=lambda item: str(item.get("started_at", "")))[-1]
-        if not registry:
-            return None
-        return sorted(registry.values(), key=lambda item: str(item.get("started_at", "")))[-1]
+    def _flight_data_list(self, **kwargs: Any) -> ToolResult:
+        root, rows = self._flight_rows(**kwargs)
+        rows = flight_layout.select_flights(
+            rows,
+            since=kwargs.get("since"),
+            until=kwargs.get("until"),
+            flown_only=bool(kwargs.get("flown_only", False)),
+            mission_id=str(kwargs.get("mission_id") or "") or None,
+        )
+        limit = int(kwargs.get("limit", 50))
+        shown = rows[-limit:] if limit > 0 else rows
+        flown = sum(1 for row in rows if row.get("flown"))
+        return ToolResult(
+            True,
+            {"root": str(root), "count": len(rows), "flown": flown, "flights": shown},
+            f"{len(rows)} flight(s) on this host under {root} ({flown} flown)",
+        )
 
-    def _refresh_rosbag_record(self, record: dict[str, Any]) -> None:
-        if record.get("state") in {"running", "starting"} and not self._rosbag_process_running(record):
-            record["state"] = "exited"
-            record.setdefault("stopped_at", datetime.now(timezone.utc).isoformat())
-
-    def _rosbag_process_running(self, record: dict[str, Any]) -> bool:
-        pid = record.get("pid")
-        if pid is None:
-            return False
-        try:
-            pid_int = int(pid)
-        except (TypeError, ValueError):
-            return False
-        stat_path = Path(f"/proc/{pid_int}/stat")
-        try:
-            state = stat_path.read_text(encoding="utf-8").split()[2]
-            if state == "Z":
-                return False
-        except (FileNotFoundError, IndexError, OSError):
-            return False
-        try:
-            os.kill(pid_int, 0)
-        except ProcessLookupError:
-            return False
-        except PermissionError:
-            return True
-        return True
-
-    def _rosbag_recording_view(self, record: dict[str, Any]) -> dict[str, Any]:
-        view = dict(record)
-        output_dir = Path(str(record.get("output_dir", "")))
-        if output_dir.exists():
-            files = [path for path in output_dir.rglob("*") if path.is_file()]
-            view["file_count"] = len(files)
-            view["size_bytes"] = sum(path.stat().st_size for path in files)
-            view["files"] = [str(path) for path in sorted(files)[:50]]
-        else:
-            view["file_count"] = 0
-            view["size_bytes"] = 0
-            view["files"] = []
-        return view
+    def _flight_data_timeline(self, **kwargs: Any) -> ToolResult:
+        name = str(kwargs.get("flight_id") or "latest")
+        root, rows = self._flight_rows(**kwargs)
+        row = flight_layout.find_flight(rows, name)
+        if row is None:
+            return ToolResult(False, {"root": str(root), "flight_id": name}, f"no flight {name} under {root}")
+        record = flight_layout.read_record(row["directory"])
+        events = flight_layout.read_timeline(row["directory"])
+        max_events = int(kwargs.get("max_events", 2000))
+        shown = events[-max_events:] if max_events > 0 else events
+        return ToolResult(
+            True,
+            {
+                "flight": row,
+                "record": record,
+                "segments": flight_layout.segments(record, events),
+                "event_count": len(events),
+                "events_truncated": len(shown) < len(events),
+                "events": shown,
+                "log_entities": flight_layout.log_entities(row["directory"]),
+            },
+            f"flight {row['id']}: {len(events)} event(s)",
+        )
 
     def _target_from_dict(self, data: dict[str, Any]) -> Target:
         target = Target()
         target.target_type = int(data.get("target_type", Target.TARGET_TYPE_CABLE))
         target.target_id = int(data["target_id"])
-        target.reference_frame_id = data.get("reference_frame_id", "world")
+        # Only the drone frame or a frame fixed to it (user decision
+        # 2026-12-11), the drone frame by default as the missions'
+        # TargetProvider: the transform is the object relative to the drone at
+        # the target. "world" was composed with the drone's moving pose (a SIM
+        # fly-to-object climbed in a spiral); the Mission node and Core refuse
+        # it too.
+        frame = data.get("reference_frame_id") or "drone"
+        if frame in {"world", "map", "ground"}:
+            raise ValueError(
+                f"reference_frame_id {frame!r} is refused: object targets take only the drone frame 'drone' "
+                "or a frame fixed to it (e.g. cable_gripper)"
+            )
+        target.reference_frame_id = frame
         transform = data.get("target_transform")
         if transform is not None:
             target.target_transform = self._transform_from_dict(transform)
@@ -6489,3 +7498,43 @@ def result_to_json(result: ToolResult) -> dict[str, Any]:
 
 def result_to_text(result: ToolResult) -> str:
     return json.dumps(result_to_json(result), indent=2, sort_keys=True)
+
+
+def _managed_parameter_entries(document: Any) -> dict[str, dict[str, Any]]:
+    """The managed parameters of a GetParameterYaml payload, by full name.
+
+    The configuration server serves its schema tree with the values in force:
+    nested mappings whose leaves carry ``type`` and ``value`` (and ``min``,
+    ``max``, ``constant``, ...). The MCP read it as a flat parameter file
+    (``/**: ros__parameters``) and so refused every ``configuration set`` as
+    "not a managed parameter". A flat parameter file is still accepted.
+    """
+    if not isinstance(document, dict):
+        return {}
+    wildcard = document.get("/**")
+    if isinstance(wildcard, dict) and isinstance(wildcard.get("ros__parameters"), dict):
+        return {str(name): {"value": value} for name, value in wildcard["ros__parameters"].items()}
+    entries: dict[str, dict[str, Any]] = {}
+
+    def walk(node: dict, prefix: str) -> None:
+        for key, child in node.items():
+            name = f"{prefix}/{key}"
+            if isinstance(child, dict) and "type" in child and "value" in child:
+                entries[name] = child
+            elif isinstance(child, dict):
+                walk(child, name)
+
+    walk(document, "")
+    return entries
+
+
+def _typed_like(current: Any, value: Any) -> Any:
+    """``value`` in the type of ``current`` (the MCP passes values as text)."""
+    if not isinstance(value, str) or isinstance(current, str):
+        return value
+    parsed = yaml.safe_load(value)
+    if isinstance(current, bool):
+        return bool(parsed)
+    if isinstance(current, float) and isinstance(parsed, (int, float)) and not isinstance(parsed, bool):
+        return float(parsed)
+    return parsed

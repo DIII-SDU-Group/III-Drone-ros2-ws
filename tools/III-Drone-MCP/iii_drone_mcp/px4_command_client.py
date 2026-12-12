@@ -11,6 +11,20 @@ import time
 from typing import Any, Optional
 
 
+_NOTHING = object()
+
+
+async def _first_value(stream: Any) -> Any:
+    """The stream's first value (``_NOTHING`` if it ends first); the stream is
+    closed at once, which cancels its gRPC call now rather than at collection."""
+    try:
+        async for value in stream:
+            return value
+        return _NOTHING
+    finally:
+        await stream.aclose()
+
+
 @dataclass(frozen=True)
 class Px4CommandTelemetry:
     armed: Optional[bool]
@@ -26,6 +40,12 @@ class Px4CommandClient:
         self._server_port = int(os.environ.get("III_MAVSDK_SERVER_PORT", "50051"))
         if not 1 <= self._server_port <= 65535:
             raise ValueError(f"III_MAVSDK_SERVER_PORT must be in [1, 65535], got {self._server_port}")
+        self._server_system_id = int(os.environ.get("III_MAVSDK_SYSTEM_ID", "255"))
+        self._server_component_id = int(os.environ.get("III_MAVSDK_COMPONENT_ID", "190"))
+        if not 1 <= self._server_system_id <= 255:
+            raise ValueError("III_MAVSDK_SYSTEM_ID must be in [1, 255]")
+        if not 1 <= self._server_component_id <= 255:
+            raise ValueError("III_MAVSDK_COMPONENT_ID must be in [1, 255]")
         self._drone = None
         self._plugin_manager = None
         self._server_process = None
@@ -38,16 +58,28 @@ class Px4CommandClient:
         except ImportError as exc:
             raise RuntimeError("mavsdk is required for PX4 command operations") from exc
 
+        # The shared PX4 link (iii-px4-link.service) serves every PX4 client;
+        # use it whenever it listens, and never start or stop a server then.
+        link_port = int(os.environ.get("III_PX4_LINK_GRPC_PORT", "50051"))
+        if self.shared_link_listening(link_port):
+            self._drone = System(mavsdk_server_address="127.0.0.1", port=link_port)
+            await self._init_plugins("127.0.0.1", link_port)
+            if await self._wait_for_px4_heartbeat():
+                return
+
         existing_port = self.find_existing_server_port(self._system_address)
         if existing_port is not None:
             self._drone = System(mavsdk_server_address="127.0.0.1", port=existing_port)
             await self._init_plugins("127.0.0.1", existing_port)
-            async for state in self._drone.core.connection_state():
-                if state.is_connected:
-                    return
+            if await self._wait_for_px4_heartbeat():
+                return
 
         self.cleanup_stale_servers(self._system_address)
-        self._drone = System(port=self._server_port)
+        self._drone = System(
+            port=self._server_port,
+            sysid=self._server_system_id,
+            compid=self._server_component_id,
+        )
         self._server_process = self._drone._start_mavsdk_server(
             self._system_address,
             self._drone._port,
@@ -58,9 +90,20 @@ class Px4CommandClient:
         self._drone._server_process = self._server_process
         await asyncio.sleep(0.5)
         await self._init_plugins("127.0.0.1", self._drone._port)
-        async for state in self._drone.core.connection_state():
-            if state.is_connected:
-                return
+        await self._wait_for_px4_heartbeat()
+
+    async def _wait_for_px4_heartbeat(self) -> bool:
+        """Wait for PX4's next heartbeat (True), or the stream's end (False).
+
+        Never ``core.connection_state()``: mavsdk_server never drops a
+        connection-state subscription, not even after this short-lived client
+        is gone, and calls every one it ever had at each new subscription. One
+        per MCP step made the shared PX4 link's callback queue grow with every
+        step ("User callback queue slow", bursts one longer each time).
+        ``telemetry.armed()`` streams once per heartbeat, and the server drops
+        it at the first write after this client closed it.
+        """
+        return await _first_value(self._drone.telemetry.armed()) is not _NOTHING
 
     @staticmethod
     def _install_grpc_loop_close_filter() -> None:
@@ -145,6 +188,121 @@ class Px4CommandClient:
 
     async def takeoff(self):
         await self._require_drone().action.takeoff()
+
+    async def takeoff_target(
+        self,
+        *,
+        target_system: int,
+        target_component: int,
+        takeoff_altitude_m: float,
+        latitude_deg: float,
+        longitude_deg: float,
+        takeoff_altitude_amsl_m: float,
+        source_system: int = 255,
+        source_component: int = 0,
+    ) -> dict[str, Any]:
+        """Request takeoff through MAVLink-direct with an explicit PX4 target.
+
+        MAVSDK's Action plugin emits commands to its default 1/1 vehicle.  HIL
+        deliberately uses a non-default vehicle identity, so it must use the
+        same addressed MAVLink-direct transport as external-mode selection.
+        """
+        await self._send_targeted_command_long(
+            command=22,  # MAV_CMD_NAV_TAKEOFF
+            target_system=target_system,
+            target_component=target_component,
+            params=(0, 0, 0, 0, float(latitude_deg), float(longitude_deg), float(takeoff_altitude_amsl_m)),
+            source_system=source_system,
+            source_component=source_component,
+        )
+        return {
+            "command": "MAV_CMD_NAV_TAKEOFF",
+            "target_system": int(target_system),
+            "target_component": int(target_component),
+            "takeoff_altitude_m": float(takeoff_altitude_m),
+            "takeoff_altitude_amsl_m": float(takeoff_altitude_amsl_m),
+            "latitude_deg": float(latitude_deg),
+            "longitude_deg": float(longitude_deg),
+        }
+
+    async def land_target(
+        self,
+        *,
+        target_system: int,
+        target_component: int,
+        source_system: int = 255,
+        source_component: int = 0,
+    ) -> dict[str, Any]:
+        """Request landing through MAVLink-direct with an explicit PX4 target."""
+        await self._send_targeted_command_long(
+            command=21,  # MAV_CMD_NAV_LAND
+            target_system=target_system,
+            target_component=target_component,
+            params=(0, 0, 0, 0, 0, 0, 0),
+            source_system=source_system,
+            source_component=source_component,
+        )
+        return {
+            "command": "MAV_CMD_NAV_LAND",
+            "target_system": int(target_system),
+            "target_component": int(target_component),
+        }
+
+    async def hold_target(
+        self,
+        *,
+        target_system: int,
+        target_component: int,
+        source_system: int = 255,
+        source_component: int = 0,
+    ) -> dict[str, Any]:
+        """Select PX4 AUTO/LOITER (Hold) for the addressed vehicle."""
+        await self._send_targeted_command_long(
+            command=176,  # MAV_CMD_DO_SET_MODE
+            target_system=target_system,
+            target_component=target_component,
+            params=(1, 4, 3, 0, 0, 0, 0),
+            source_system=source_system,
+            source_component=source_component,
+        )
+        return {
+            "command": "MAV_CMD_DO_SET_MODE",
+            "mode": "AUTO_LOITER",
+            "target_system": int(target_system),
+            "target_component": int(target_component),
+        }
+
+    async def _send_targeted_command_long(
+        self,
+        *,
+        command: int,
+        target_system: int,
+        target_component: int,
+        params: tuple[float, float, float, float, float, float, float],
+        source_system: int,
+        source_component: int,
+    ) -> None:
+        try:
+            from mavsdk.mavlink_direct import MavlinkMessage
+        except ImportError as exc:
+            raise RuntimeError("mavsdk.mavlink_direct is required for targeted MAVLink commands") from exc
+        message = MavlinkMessage(
+            message_name="COMMAND_LONG",
+            system_id=int(source_system),
+            component_id=int(source_component),
+            target_system_id=int(target_system),
+            target_component_id=int(target_component),
+            fields_json=json.dumps(
+                {
+                    "target_system": int(target_system),
+                    "target_component": int(target_component),
+                    "command": int(command),
+                    "confirmation": 0,
+                    **{f"param{index}": value for index, value in enumerate(params, start=1)},
+                }
+            ),
+        )
+        await self._require_drone().mavlink_direct.send_message(message)
 
     async def disarm(self):
         await self._require_drone().action.disarm()
@@ -393,17 +551,15 @@ class Px4CommandClient:
         flight_mode = None
         in_air = None
 
-        async for armed_state in drone.telemetry.armed():
-            armed = bool(armed_state)
-            break
-
-        async for mode in drone.telemetry.flight_mode():
-            flight_mode = str(mode)
-            break
-
-        async for air_state in drone.telemetry.in_air():
-            in_air = bool(air_state)
-            break
+        value = await _first_value(drone.telemetry.armed())
+        if value is not _NOTHING:
+            armed = bool(value)
+        value = await _first_value(drone.telemetry.flight_mode())
+        if value is not _NOTHING:
+            flight_mode = str(value)
+        value = await _first_value(drone.telemetry.in_air())
+        if value is not _NOTHING:
+            in_air = bool(value)
 
         return Px4CommandTelemetry(armed=armed, flight_mode=flight_mode, in_air=in_air)
 
@@ -514,6 +670,16 @@ class Px4CommandClient:
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait(timeout=2.0)
+
+    @staticmethod
+    def shared_link_listening(port: int) -> bool:
+        import socket
+
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return True
+        except OSError:
+            return False
 
     @staticmethod
     def find_existing_server_port(system_address: str) -> int | None:

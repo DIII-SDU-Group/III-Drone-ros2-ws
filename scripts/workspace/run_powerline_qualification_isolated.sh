@@ -13,7 +13,7 @@ RCS=${RUNTIME_ROOT}/smoke/rcS
 
 source /opt/ros/jazzy/setup.bash
 source "${WORKSPACE_ROOT}/install/setup.bash"
-export ROS_DOMAIN_ID ROS_LOCALHOST_ONLY=1 ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+export ROS_DOMAIN_ID ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 export GZ_IP=127.0.0.1 SIMULATION=true PX4_TARGET_SYSTEM
 export GZ_SIM_SYSTEM_PLUGIN_PATH="${WORKSPACE_ROOT}/install/iii_drone_simulation/lib"
 export PX4_GZ_WORLDS="${WORKSPACE_ROOT}/PX4-Autopilot/Tools/simulation/gz/worlds"
