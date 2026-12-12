@@ -772,7 +772,9 @@ shared by both clients; their journals are in `logs/journal/`):
   subscription)`);
 - a PX4 heartbeat loss at WARN with the time and its consequence, the return
   at INFO with how long it was missing;
-- a stream that was silent for 2 s and then delivered 3 samples within
+- a stream that was silent for 2 s (but less than the 3 s heartbeat
+  timeout: a longer silence is a link loss, and the server hands over a few
+  samples at once when it rediscovers PX4) and then delivered 3 samples within
   0.25 s: WARN `PX4 link client <client>: stream <stream> delivered 3 samples
   within <s> after <gap> without one: they were held back between PX4 and
   this client ...`: by mavsdk_server's callback queue or the host's CPU, or
