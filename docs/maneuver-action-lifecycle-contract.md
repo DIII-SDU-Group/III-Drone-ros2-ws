@@ -366,15 +366,20 @@ because the runtime is a Debug build and the planner ran unoptimized.
 
 Planning time is bounded by
 `/control/trajectory_generator/cable_aware_planning_time_limit_s` (5.0 s on
-every profile, read at every plan). The planner checks its deadline during the
-A* search and before generating and validating the trajectory; past it the
-plan fails, and the goal fails with the reason on
+every profile, read at every plan). The planner checks its deadline inside
+every search (every 256 expansions), at each stage boundary (after the
+cross-section search, its lift and check, the 3D search, before the detours,
+trajectory generation and validation) and once more at the end, so a plan that
+took longer than its limit never succeeds, whichever way it was planned; past it
+the plan fails, and the goal fails with the reason on
 `/control/maneuver_controller/goal_rejections` (the Custom Operation's failed
 result shows it): `initial cable-aware trajectory generation failed after
 <t> s: CableAwareTrajectoryPlanner: planning exceeded its <limit> s time limit
 (/control/trajectory_generator/cable_aware_planning_time_limit_s) after <t> s,
 during <the A* search | the deterministic detours | trajectory generation |
-trajectory validation> [failed: <the plan summary so far>]`.
+trajectory validation | the end of planning | ...> [failed: <the plan
+summary so far>]`. The unit tests drive the limit with an injected clock
+(`CableAwareTrajectoryPlanner::SetPlanningClock`), not with the wall clock.
 
 If no answer arrives 2 s after the limit (a lost request or response), the
 maneuver fails with `the initial cable-aware trajectory did not arrive within
