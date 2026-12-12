@@ -314,6 +314,126 @@ direction, the start's distance to it, and the path the trajectory follows
 both terminals with their nearest conductors, the search and why each detour
 was refused, so the record alone shows the geometry.
 
+### Altitude floor
+
+A cable-aware path never descends below its altitude floor: the ground
+estimate plus `/control/maneuver_controller/minimum_target_altitude` (0.5 m in
+SIM and HIL, 1.0 m on the real profiles), the same altitude every target must
+have. When the start or the target is lower than that (a goal admitted with
+`ignore_altitude`, a start right after take-off), the lower of the two is the
+floor. The maneuver controller sends the floor with the planning request
+(`ComputeReferenceTrajectory.has_altitude_floor`, `altitude_floor_m`); the A*
+grid's bottom is the floor, and the deterministic detours never go lower than
+their terminals. Paths under a conductor above the floor and over the top stay
+open.
+
+Until 2026-12-12 the grid reached 3 m below the lowest terminal or conductor,
+and the shortest way from one side of a low corridor to the other went under
+the lowest conductor at ground level: N79's SIM series (int2
+2026-12-12_14-42-34Z) planned the crossing from 7.07 m on the negative side to
+2.50 m beside the lowest conductor (2.44 m up) down to z -0.06 m, and the
+vehicle flew it at z 0.00 m, along the ground. With the floor the same
+crossing goes over the top (19.5 m instead of 16.2 m). On the real profiles
+this matters wherever the lowest conductor hangs less than the clearance plus
+the floor above the ground. The floor is in the plan summary on the start
+line (`floor z`).
+
+## Cable-Aware Planning Start-Up
+
+The plan is part of the cable-aware fly-to's start-up. On its first update the
+maneuver fixes an anchor and holds it while the trajectory generator plans:
+the predecessor's terminal rest command when it continues from one, otherwise
+the measured position and yaw when planning began, at rest. The plan starts
+exactly at the anchor. When it arrives, the stream continues from the hold
+into the planned path without a jump, however long the plan took, and the goal
+is planned once. Only a rebase (a bounded stop after a reference fault) plans
+again.
+
+Until 2026-12-12 the hold followed the measured state (position and velocity)
+at every update, so the vehicle drifted freely while it planned (about 0.1 m/s
+in SIM; in the field it would drift with the wind), while the plan started
+where planning began. A slow plan therefore began 0.3 to 0.74 m from the last
+hold reference; the consumer's continuity envelope (0.25 m) rejected it, ran a
+bounded stop and rebased, and the rebase planned again from the new position
+(N79 SIM series 1, int2 2026-12-12_14-59-38Z: one goal planned four times, in
+6.2, 6.5, 7.2 and 7.4 s; the consumer's ERROR `reference violates continuity
+envelope after 0.184 s ... position 0.736/0.251 m`). The plans were slow
+because the runtime is a Debug build and the planner ran unoptimized.
+
+Planning time is bounded by
+`/control/trajectory_generator/cable_aware_planning_time_limit_s` (5.0 s on
+every profile, read at every plan). The planner checks its deadline during the
+A* search and before generating and validating the trajectory; past it the
+plan fails, and the goal fails with the reason on
+`/control/maneuver_controller/goal_rejections` (the Custom Operation's failed
+result shows it):
+
+```text
+initial cable-aware trajectory generation failed after 5.02 s: CableAwareTrajectoryPlanner:
+planning exceeded its 5.0 s time limit (/control/trajectory_generator/cable_aware_planning_time_limit_s)
+after 5.00 s, during the A* search [failed: no path, 41216 of at most 50000 A* expansions, ...]
+```
+
+If no answer arrives 2 s after the limit (a lost request or response), the
+maneuver fails with `the initial cable-aware trajectory did not arrive within
+<t> s`. While it plans, the transit following-error guard does not watch.
+
+The record shows every plan. The maneuver controller logs two lines per plan:
+`Launched initial cable-aware A* request <n> for request <id>; holding <the
+anchor> at [x, y, z] ... (altitude floor z <f> m, planning time limit <l> s)`
+and, when the trajectory arrives, `Initial cable-aware trajectory <n> for
+request <id> ready after <t> s; streaming planned references. Plan: <summary>`.
+The summary names the path (direct, A* with its waypoints, or which detour),
+the A* expansions and their limit, the grid (cells per axis, resolution, cells
+checked, floor), the path length, the trajectory (piecewise-linear or
+LLS-smoothed, references, duration), the clearance, and the planning wall and
+CPU time. The ready line is a WARN when the start-up took longer than 1 s. A
+plan number above 1 means the goal was rebased. The trajectory generator also
+logs a WARN for any computation over 0.5 s, with the summary.
+
+### Planner speed
+
+Measured on N79's recorded series (42 plans, start and target as flown) and on
+two 64 m synthetic crossings, one plan at a time on one pinned workstation core
+(AMD Ryzen 9 3950X); the Pi 5 is approximated by the same core limited to a
+third of its time in 1 ms CFS periods (`docker run --cpuset-cpus 30
+--cpu-period 3000 --cpu-quota 1000`), about the single-core ratio of a Cortex-A76
+at 2.4 GHz to this core:
+
+| | Workstation core, before | after | Pi 5 estimate, before | after |
+|---|---|---|---|---|
+| Recorded worst case (s2, `to_activation5_start_outside`, 35-waypoint A*) | 2.94 s | 0.013 s | 9.9 s | 0.041 s |
+| 64 m low crossing (before: under the lowest conductor at ground level, 46431 expansions; after: over the top) | 23.1 s | 0.11 s | about 70 s | 0.39 s |
+| 64 m crossing from above to the low side (before: A* exhausted its 50000 expansions, then a detour) | 24.8 s | 0.019 s | about 75 s | 0.057 s |
+
+The planner (`src/control/cable_aware_trajectory_planner.cpp`) is compiled at
+`-O2` in Debug builds (`III_DRONE_OPTIMIZE_CONTROL_KERNELS`, with the
+interpolator and the stop kernels): about 100 times faster. Its A* search keeps
+its nodes in flat arrays over the bounded grid (a hash map above 4 million
+cells) instead of four hash maps, uses the 3D octile distance as its heuristic
+and breaks ties toward the deeper node (half the expansions), reads the
+conductors' direction once per plan, and validates each candidate trajectory
+once. The clearance checks are unchanged: every plan still passes the exact
+validation above. A plan is single-threaded: one core for its duration, so the
+Pi's peak is one of four cores for about 0.04 s for the recorded worst case.
+
+The trajectory generator serves its requests in a reentrant callback group:
+a cable-aware plan never holds up another maneuver's interpolation request
+(each planner serves one request at a time). It fetches the stored powerline
+overview only for a new plan; until 2026-12-12 it fetched it for every
+sampling request, 20 times a second while a cable-aware fly-to streamed.
+
+### What it means in the field
+
+On `real`, `opti_track` and `hil` the Pi runs the same Debug build: a crossing
+like the recorded worst case took about 10 s to plan there and could be planned
+several times before the vehicle moved, drifting with the wind meanwhile. Now
+the vehicle holds its anchor for well under 0.1 s and flies the plan once. A
+plan that cannot finish within 5 s fails the goal with its duration; the
+mission's failure branch or the operator continues, and the vehicle holds its
+anchor. If the field shows slow-plan WARNs, the plan summary on the line says
+which search was slow.
+
 Core owns the live `TerminalTrackingHold` after the ROS action finishes.
 Successful action metadata still names the original target. A mission or
 custom-operation client must retain the live command instead of substituting
