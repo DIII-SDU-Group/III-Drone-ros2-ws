@@ -385,6 +385,35 @@ a placeholder. Before 2026-12-12 a Custom Operation ended by the operator's Hold
 was logged as `Mission Exit ... (operator mode change, PX4 nav_state 0)`, and
 the Land handoff and a cable-latch-loss exit as `New run`.
 
+## Pre-Execution Ends
+
+A goal can end before its server executes it: while it is queued, while the
+scheduler prepares its start (for example while a predecessor's terminal hold
+quiesces), while it waits for its server's previous execution to return, or
+while it waits for the reference callback token. Its worker then ends the ROS
+goal, marks the scheduler's request terminated (a never-executed request keeps
+the retained hold it was started from, see above) and frees the server's lock
+and token request, so the next goal of that server executes. One line names
+the cause:
+
+| Cause | Result | Level |
+|---|---|---|
+| The client canceled (a behavior-tree halt on a recharge decision or a mode change, a newer goal) | CANCELED | INFO `request <id> was canceled by its client before it started` |
+| A consumer release (Mission Exit, new run, mode deactivated, PX4 handoff) | CANCELED if a cancel was requested, else ABORTED | INFO `Consumer released (<kind>) ...` / `consumer released (<kind>) while request <id> waited for ...` |
+| The scheduler dropped it without either (a queue clear, a failed predecessor) | ABORTED | WARN `request <id> was removed from the scheduler ...` |
+| The maneuver server stopped | ABORTED | WARN |
+
+The client's cancel decides before the queue check: a canceled goal the
+scheduler also dropped still ends CANCELED at INFO. The ROS transition itself
+(`finalizeGoalSafely`) is DEBUG; it warns only when a cancel was requested but
+the goal no longer reports canceling (the client then receives ABORTED). A goal
+canceled after the scheduler executed it is not a pre-execution end: it waits
+for its server and token and takes the executing cancel path. SIM soak S004
+(2026-12-12) is the reference case: a battery-low recharge halted Inspection
+Demo's waypoint path 0.45 s after it was accepted, while the scheduler quiesced
+the yaw alignment's hold; the outcome was correct but was logged as two WARN
+lines.
+
 ## Failure Semantics
 
 - A failed current maneuver terminates current execution and clears queued
