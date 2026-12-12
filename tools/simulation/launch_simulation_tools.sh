@@ -26,6 +26,9 @@ PS_LIST_COMMAND="${III_SIM_TOOLS_PS_COMMAND:-ps -eo pid=,pgid=,comm=,args=}"
 # directory so parallel tests never share, or remove, each other's locks.
 PX4_RUN_DIR="${III_SIM_TOOLS_PX4_RUN_DIR:-/tmp}"
 HOST_QGC_UDP_PORT="${III_SIM_TOOLS_HOST_QGC_UDP_PORT:-14550}"
+# How long --stop waits for the killed PX4/Gazebo processes to go before it
+# reports them as still running.
+STOP_VERIFY_TIMEOUT_SECONDS="${III_SIM_TOOLS_STOP_VERIFY_TIMEOUT_SECONDS:-5}"
 ATTACH=1
 ATTACH_ONLY=0
 NO_ATTACH=0
@@ -648,6 +651,43 @@ stop_simulation_tools() {
     fi
 }
 
+# This simulation's PX4 (this instance) and Gazebo server processes that are
+# still running: "<pid> <comm> <args>" per line. A process of another Gazebo
+# partition (the HIL workstation launcher's) is not this simulation's.
+own_simulation_processes() {
+    ${PS_LIST_COMMAND} | while read -r pid pgid comm args; do
+        [[ "${pid}" != "$$" ]] || continue
+        case "${comm} ${args}" in
+            "px4 "*"${PX4_BUILD_DIR}/bin/px4"*" -i ${PX4_INSTANCE}"*|*"gz sim "*"-s"*"${GZ_WORLD}"*)
+                if ! px4_owned_by_other_partition "${pid}"; then
+                    printf '%s %s %s\n' "${pid}" "${comm}" "${args}"
+                fi
+                ;;
+        esac
+    done
+}
+
+# A stop that leaves PX4 or Gazebo running says so and fails: until
+# 2026-12-12 it always exited 0, and a SIM left behind by a failed stop held
+# the ROS domain and Gazebo partition for the next run (int2, N84).
+verify_simulation_stopped() {
+    local remaining deadline=$((SECONDS + STOP_VERIFY_TIMEOUT_SECONDS))
+    while :; do
+        remaining="$(own_simulation_processes || true)"
+        [[ -n "${remaining}" ]] || return 0
+        ((SECONDS < deadline)) || break
+        sleep 0.5
+    done
+    {
+        echo "SIM stop incomplete: still running ${STOP_VERIFY_TIMEOUT_SECONDS} s after the stop (PX4 instance ${PX4_INSTANCE}, Gazebo partition ${GZ_PARTITION:-unset}):"
+        while IFS= read -r line; do
+            echo "  pid ${line:0:200}"
+        done <<< "${remaining}"
+        echo "Stop them by PID, then run --stop again."
+    } >&2
+    return 1
+}
+
 if ((STATUS)); then
     print_simulation_status
     exit 0
@@ -655,7 +695,14 @@ fi
 
 if ((STOP)); then
     stop_simulation_tools
+    stopped=0
+    verify_simulation_stopped || stopped=$?
     print_simulation_status
+    if ((stopped != 0)); then
+        echo "simulation_stop: incomplete"
+        exit 3
+    fi
+    echo "simulation_stop: complete"
     exit 0
 fi
 
