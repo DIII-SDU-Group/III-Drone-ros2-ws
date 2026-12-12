@@ -17,6 +17,22 @@ The minutes are the flight's (``flight.yaml`` ``started_at`` to ``ended_at``,
 else the span of the console timestamps). ``--json`` prints the counts for a
 before/after comparison.
 
+**A PX4 SITL start (SIM flights only).** mavsdk_server's ``User callback
+queue slow`` lines within ``SITL_START_WINDOW_S`` (10 s) after it discovered
+PX4 (its ``Discovered 1 component`` line with no heartbeat timeout in the
+20 s before it, or around the start of a flight a boot opened: the SIM
+harness starts PX4 SITL seconds before ``iii system boot``, so the discovery
+precedes the flight's journal copy) are a SITL-start burst:
+PX4 SITL sends its first seconds of heartbeats far faster than 1 Hz (MAVSDK's
+callback statistics: about 1,100 callbacks/s for 5 s against 44/s steady,
+int3 2026-12-12), and the queue passes 10 entries for a moment (it peaked
+at 27). They are left out of the WARN/ERROR budget and counted as
+``sitl_start_queue_slow``; a queue of 50 or more still counts (the
+leaked-subscription fan-out of 2026-12-11 reached 98 at SITL starts). A
+real flight controller sends 1 Hz heartbeats from its boot, so the ``real``,
+``opti_track`` and ``hil`` profiles (and a flight of unknown profile) never
+exempt them; ``User callback queue overflown`` is never exempt.
+
 Usage: ``check_log_budget.py [--clean] [--json] FLIGHT_DIR``
 """
 
@@ -44,6 +60,21 @@ MAVSDK = re.compile(r"^\[\d\d:\d\d:\d\d\|(Debug|Info|Warn|Error)\s*\]\s?(.*)$")
 # commands III's ROS side sends over DDS (mode changes, message requests) on
 # MAVLink too, and mavsdk_server did not send them.
 MAVSDK_EXPECTED = ("Received ack for not-existing command",)
+# A PX4 SITL start (module docstring): SIM flights only.
+SITL_START_WINDOW_S = 10.0
+SITL_START_PROFILES = frozenset({"sim"})
+MAVSDK_DISCOVERED = ("Discovered 1 component", "System discovered", "New system on")
+MAVSDK_QUEUE_SLOW = "User callback queue slow"
+MAVSDK_TIMEOUT = "heartbeats timed out"
+# A SITL restart (teardown, start) leaves PX4 away far longer than this; a
+# rediscovery this soon after a heartbeat timeout is PX4 resuming in flight.
+SITL_RESTART_GAP_S = 20.0
+# The SITL-start floods measured peaked at a queue of 27; a deeper queue at a
+# SITL start is the leaked-subscription fan-out of 2026-12-11 (to 98 and
+# overflowing) coming back, and counts.
+SITL_START_MAX_QUEUE = 50
+QUEUE_SIZE = re.compile(r"queue size: (\d+)")
+SITL_START_LEVEL = "SITL_START"
 PYTHON_LEVEL = re.compile(r"^(?:<\d>)?(?:[\d\-: ,.]+\s)?(DEBUG|INFO|WARNING|ERROR|CRITICAL):?\s+(?:\[([^\]]+)\]\s+)?(.*)$")
 MASKS = (
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I), "<uuid>"),
@@ -59,6 +90,7 @@ class Budget:
     by_level: Counter = field(default_factory=Counter)
     templates: Counter = field(default_factory=Counter)
     warnings: Counter = field(default_factory=Counter)
+    sitl_start_queue_slow: int = 0
     first: float | None = None
     last: float | None = None
 
@@ -101,9 +133,62 @@ def classify(line: str) -> tuple[str, str, str, float | None]:
     return "RAW", "", line, seconds
 
 
+def _queue_size(message: str) -> int:
+    match = QUEUE_SIZE.search(message)
+    return int(match.group(1)) if match else SITL_START_MAX_QUEUE
+
+
+def flight_profile(flight: Path) -> str | None:
+    """``flight.yaml`` ``profile``, else the tree's ``<root>/<profile>/<date>/<flight>``."""
+    try:
+        document = yaml.safe_load((flight / "flight.yaml").read_text(encoding="utf-8")) or {}
+        if document.get("profile"):
+            return str(document["profile"])
+    except (OSError, AttributeError, yaml.YAMLError):  # silent: the tree's layout stands in
+        pass
+    parent = flight.resolve().parent
+    return parent.parent.name if parent.parent.name else None
+
+
+def sitl_starts(flight: Path) -> list[tuple[float, float]]:
+    """The windows of PX4 SITL starts around this flight, as (from, to) epoch seconds.
+
+    A discovery in the PX4 link's journal copy that no heartbeat timeout
+    preceded within ``SITL_RESTART_GAP_S`` (a SITL start; a PX4 that only went
+    quiet for a moment in flight is rediscovered right after its timeout and
+    stays budgeted) opens ``SITL_START_WINDOW_S``. A flight a boot opened
+    covers ``SITL_START_WINDOW_S`` on either side of its start: the discovery
+    falls just before its journal copy begins.
+    """
+    windows = []
+    journal = flight / "logs" / "journal" / "px4_link.log"
+    if journal.is_file():
+        timeouts: list[float] = []
+        for raw in journal.read_text(encoding="utf-8", errors="replace").splitlines():
+            seconds = None
+            if MAVSDK_TIMEOUT in raw or any(marker in raw for marker in MAVSDK_DISCOVERED):
+                seconds = classify(raw)[3]
+            if seconds is None:
+                continue
+            if MAVSDK_TIMEOUT in raw:
+                timeouts.append(seconds)
+            elif not any(0.0 <= seconds - timeout <= SITL_RESTART_GAP_S for timeout in timeouts):
+                windows.append((seconds, seconds + SITL_START_WINDOW_S))
+    try:
+        first = (flight / "timeline.jsonl").read_text(encoding="utf-8").splitlines()[0]
+        event = json.loads(first)
+        if event.get("event") == "flight_opened" and event.get("reason") == "iii_boot":
+            opened = datetime.fromisoformat(str(event["t"]).replace("Z", "+00:00")).timestamp()
+            windows.append((opened - SITL_START_WINDOW_S, opened + SITL_START_WINDOW_S))
+    except (OSError, IndexError, ValueError, KeyError, TypeError):  # silent: no boot-opened start
+        pass
+    return windows
+
+
 def scan(flight: Path, *, exclude: tuple[str, ...] = ()) -> Budget:
     budget = Budget()
     logs = flight / "logs"
+    starts = sitl_starts(flight) if flight_profile(flight) in SITL_START_PROFILES else []
     for path in sorted(logs.glob("*/*.log")) if logs.is_dir() else []:
         entity = path.parent.name
         if entity in exclude:
@@ -114,6 +199,17 @@ def scan(flight: Path, *, exclude: tuple[str, ...] = ()) -> Budget:
             level, logger, message, seconds = classify(raw)
             if level == "DEBUG":
                 continue
+            if (
+                starts
+                and logger == "mavsdk"
+                and level == "WARN"
+                and message.startswith(MAVSDK_QUEUE_SLOW)
+                and _queue_size(message) < SITL_START_MAX_QUEUE
+                and seconds is not None
+                and any(begin <= seconds <= end for begin, end in starts)
+            ):
+                level = SITL_START_LEVEL
+                budget.sitl_start_queue_slow += 1
             if seconds is not None:
                 budget.stamp(seconds)
             budget.lines += 1
@@ -161,6 +257,8 @@ def check(flight: Path, *, clean: bool, max_per_min: float, min_count: int, max_
         "lines_per_min": round(budget.lines / minutes, 1),
         "by_level": dict(budget.by_level),
         "warn_error": warn_count,
+        # mavsdk_server's queue-slow lines of a PX4 SITL start (SIM only): not budgeted.
+        "sitl_start_queue_slow": budget.sitl_start_queue_slow,
         "top_templates": [{"count": c, "template": k} for k, c in budget.templates.most_common(15)],
         "warnings": [{"count": c, "template": k} for k, c in budget.warnings.most_common(50)],
     }
@@ -189,6 +287,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(f"{report['flight']}: {report['lines']} lines in {report['minutes']} min "
               f"({report['lines_per_min']}/min), WARN/ERROR {report['warn_error']}, {report['by_level']}")
+        if report["sitl_start_queue_slow"]:
+            print(f"  PX4 SITL start: {report['sitl_start_queue_slow']} mavsdk_server queue-slow line(s) "
+                  "not budgeted (SIM only)")
         for entry in report["top_templates"][:10]:
             print(f"  {entry['count']:6d}  {entry['template']}")
         if report["warnings"]:

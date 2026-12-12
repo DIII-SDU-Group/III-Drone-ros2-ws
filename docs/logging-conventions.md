@@ -120,3 +120,19 @@ It fails when one line template exceeds 60 lines per minute, or (with
 (a flight with fewer than 3 such lines in all passes: one edge-triggered
 degraded-perception or transport-loss WARN in a short flight is no flood);
 `--json` prints the counts for a before/after comparison.
+
+The PX4 link's journal (`mavsdk_server`) counts like any process: its
+`Warn` and `Error` lines are WARN and ERROR, except PX4's acknowledgements
+of commands III sent over DDS (`Received ack for not-existing command`,
+INFO). One more exception, **on `sim` flights only**: `User callback queue
+slow` lines with a queue below 50 within 10 s of a PX4 SITL start (the
+server's `Discovered 1 component` with no heartbeat timeout in the 20 s
+before it, or the 10 s around the start of a flight a boot opened) are
+counted as `sitl_start_queue_slow` and not budgeted. PX4 SITL sends its
+first seconds of heartbeats far faster than 1 Hz (about 1,100 callbacks/s
+for 5 s against 44/s steady, int3 2026-12-12) and the server's queue passes
+10 for a moment (it peaked at 27). A real flight controller sends 1 Hz
+heartbeats from its boot, so `real`, `opti_track` and `hil` flights never
+exempt them; `User callback queue overflown` always counts, and so does a
+rediscovery right after a heartbeat timeout in flight (see [Flight data:
+The PX4 link](flight-data.md#the-px4-link)).
