@@ -39,7 +39,7 @@ PX4-Autopilot/src/modules/uxrce_dds_client/Micro-XRCE-DDS-Client 711aef423edd182
 PX4-Autopilot/src/modules/zenoh/zenoh-pico f093aa7955bb24dfa3e626de084583711e3bac5c
 src/BehaviorTree.CPP 3ff6a32ba0497a08519c77a1436e3b81eff1bcd6
 src/BehaviorTree.ROS2 c72596242684ed6f03796665908d337269afb4b3
-src/III-Drone-Configuration c680ab9b6760b1d5c9d6d7346b017600d5f8980f
+src/III-Drone-Configuration 1ae83ed61b7ff9453e6aa776666fd6ea2d410f19
 src/III-Drone-Contracts ced6f69ecf60daa7d119cc075b0dcd8b03a02c61
 src/III-Drone-Core a4f147c45d34a98174d96bad9d4a7ad1725e35ad
 src/III-Drone-GC 507e12735a7fdd75c8f9d78911614792b0abb239
