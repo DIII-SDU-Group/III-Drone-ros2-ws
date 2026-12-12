@@ -184,7 +184,9 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `parameters_pending_at_boot` | `names`, `detail`: the server started in this flight with boot-only values pending a restart (a restart of the server within a boot, or a running node that holds another value; a new boot puts the pending values in force, [Configuration system](configuration-system.md) section 5.1) |
 | `parameter_updated` | `source` (`gui`, `cli`, `mcp`, `sync`, `calibration`, `snapshot_load`, `ros_service`, `system`), `kind`, `revision`, `wal_sequence`, `changes` (`name`, `old`, `new`, `result`), (`more_changes`, `reason`) |
 | `parameter_set_changed` | `parameter_set`, `previous`, `revision` |
-| `operator_command`, `operator_command_result` | `command`, `request_id`, `source`, `client`, `accepted`, (`reason`); `status`, (`message`) |
+| `operator_command`, `operator_command_result` | `command`, `request_id`, `source`, `client`, `accepted`, (`reason`, `requester`); `status`, (`message`) |
+| `system_request` | `command`, `operation_id`, `outcome` (`started`, `accepted`, `refused`), `by`, `requester`, (`arguments`, `error`): a request to the system daemon, or an action an MCP tool or the CLI took past it, and who asked ("Requests" below) |
+| `system_request_result` | `command`, `operation_id`, `outcome` (`succeeded`, `failed`), (`seconds`, `error`, `by`): how a `started` request ended |
 | `recording_unhealthy`, `recording_healthy` | `reasons`, `arming_held` |
 | `custom_operation_started`, `custom_operation_ended` | `operation_id` |
 | `gripper_closed`, `gripper_opened` | |
@@ -203,7 +205,7 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `px4_log_download_started`, `px4_log_pulled`, `px4_log_download_failed` | `file`, `size`, (`downloaded_as`, `seconds`, `error`, `cancelled`) |
 | `px4_log_torn` | `file`, `size`, `found_size`, `listed_as` |
 | `px4_log_renamed` | `file`, `size`, `renamed_from` |
-| `flight_closed` | `reason` |
+| `flight_closed` | `reason`, (`operation_id`, `requested_by`: the request that closed it, a shutdown or an announced daemon stop or restart) |
 | `clock_unsynchronized`, `clock_synchronized` | `detail`, (`corrected_seconds`) |
 | `px4_clock_set` | `set_at`, `offset_seconds`, `detail` |
 | `px4_reboot` | `forced`, (`overridden`) |
@@ -595,7 +597,74 @@ The Runtime API appends its events to
 lines into `logs/runtime_api/events.jsonl` every 5 s and at each cut, and
 writes each command decision and result into the timeline
 (`operator_command`, `operator_command_result`, with the source: `gui`,
-`cli`, `mcp`, ...).
+`cli`, `mcp`, ...; and the `requester`, "Requests" below).
+
+### Requests
+
+Every request that can stop or change the running system or the vehicle
+names who asked, so a flight's record says why its system stopped or what
+changed it (a shutdown that stopped a deploy-workflow leg in flight on int1,
+2026-12-12, had only `flight_closed: shutdown` and the daemon's `Shutting down
+system...`).
+
+**The requester** (`iii_drone_contracts.requester`) is the client kind
+(`cli`, `gui`, `mcp`, `runtime_api`, `autoboot`, `recovery`, `deploy`,
+`provision`, `script`, `unknown`), the user, the host, the pid and the
+command line (secrets masked: the value after `--token`, `--password` and
+similar options and `NAME=value` pairs naming one), the parent process, and
+where they apply the MCP tool and its call id (`tool`, `call_id`), the
+Runtime API client label, address and request id (`client`, `address`,
+`request_id`, `via: runtime_api`) and the process that started this one
+(`origin`: the MCP tool call that ran a CLI command). The system daemon adds
+the process on the other end of its socket as the kernel names it
+(`SO_PEERCRED`: pid, uid, command line, parent), so a request of a script or
+an older client is attributed too (`peer` when it is not the process that
+claims to ask, e.g. the Runtime API relaying the GUI).
+
+| Who asks | How it is named |
+| --- | --- |
+| `iii system ...` on the runtime host | the CLI's process (kind `cli`; `mcp` with the tool and call id when an MCP tool ran it) |
+| GUI | the Runtime API relays it: kind `gui`, client `iii-gc-v2-browser`, the ground computer's address, the request id |
+| CLI from a ground computer, MCP Runtime API commands | the `X-III-Requester` header (the client's own process), relayed by the Runtime API with its address and request id |
+| MCP tools that act past the daemon (PX4 commands, custom operations, mission modes, the gripper, ROS services) | the tool call names itself to the daemon (`record_request`): `system_request` `started`, then `system_request_result` with the tool's outcome; read-only tools are not recorded |
+| `iii payload gripper close`, `open`, `open --bench` | the CLI names the gripper command to the local daemon the same way |
+| Auto-boot, automatic recovery | the daemon itself (kind `autoboot`, `recovery`) |
+| `iii system daemon stop`, `restart`, the Runtime API's daemon restart | announced to the daemon first (`lifecycle_check` with `announce`): `system_request` (`daemon_stop`, `daemon_restart`), the daemon's stop line and the closing flight's `flight_closed` name the requester |
+| `iii deploy dev`, `iii deploy missions`, `iii host provision` | announced over SSH before the restart (kind `deploy`, `provision`; this computer's user, host and command line; provisioning's announcement holds for 30 min, its playbook restarts later) |
+
+A daemon stop that nobody announced (systemd, a direct `systemctl`, a kill)
+logs `received signal SIGTERM; stopping (no client announced this stop: ...)`.
+
+**In the daemon's log** (the journal, copied into `logs/journal/`) each
+request is one INFO line when it starts, with its operation id, arguments and
+requester, and one line when it ends (INFO done, WARN failed); a refused
+request is one WARN line:
+
+```text
+request shutdown (operation 3f2a9c..., force=True) from cli iii@int1 pid 4242 "/home/iii/.local/bin/iii system shutdown" (parent 4100 bash run_w7.sh)
+request shutdown (operation 3f2a9c...) done: ok in 6.3 s
+request boot (operation cli-71b0..., profile=real) from gui via runtime_api (client iii-gc-v2-browser, address 10.0.0.5, request_id cli-71b0...)
+action px4 (operation mcp-0c1d..., command=land) from mcp tool px4 iii@int1 pid 812 "python3 -m iii_drone_mcp.mcp_server" call mcp-0c1d...
+```
+
+**In the Runtime API's log** each command decision names the requester after
+the client; for a lifecycle command its request id is the daemon's operation
+id (`runtime.system_start`: `<request id>-boot` and `-start`), so the two
+lines join:
+
+```text
+command accepted: runtime.shutdown (request cli-71b0..., client remote-cli, by cli from 10.0.0.7 ffn@field-laptop pid 33 "/home/ffn/.local/bin/iii system shutdown")
+```
+
+**In the timeline**: `system_request` when the request starts (a boot's in
+the flight it opens), `system_request_result` when it ends (a shutdown's
+flight ends before: its `flight_closed` names the operation and the
+requester), `operator_command` with the `requester` for a Runtime API
+decision.
+
+On `real`, `opti_track` and `hil` the daemon logs to the journal, which every
+flight copies; in the SIM devcontainer the daemon's own log is
+`runtime/system_manager.log` and only the timeline events are in the flight.
 
 ### Message definitions
 

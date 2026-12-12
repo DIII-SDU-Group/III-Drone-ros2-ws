@@ -17,6 +17,7 @@ if os.environ.get("III_DRONE_MCP_KEEP_RMW") != "1":
     os.environ["RMW_IMPLEMENTATION"] = os.environ.get("III_DRONE_MCP_RMW_IMPLEMENTATION", "rmw_fastrtps_cpp")
     os.environ["FASTDDS_BUILTIN_TRANSPORTS"] = os.environ.get("III_DRONE_MCP_FASTDDS_BUILTIN_TRANSPORTS", "UDPv4")
 
+from iii_drone_mcp import attribution
 from iii_drone_mcp.agent_tools import DroneAgentTools, result_to_text
 
 
@@ -1455,7 +1456,13 @@ class DroneMcpServer:
                 lambda args: self.tools.sim_observation("perception_verdict", **args),
             ),
         ]
-        return {spec.name: spec for spec in specs}
+        # Each state-changing tool call is named to the system daemon, which
+        # logs it and records it in the open flight (attribution).
+        return {
+            spec.name: ToolSpec(spec.name, spec.description, spec.input_schema,
+                                attribution.DEFAULT.wrap(spec.name, spec.handler))
+            for spec in specs
+        }
 
     @staticmethod
     def _result(request_id: Any, result: JsonDict) -> JsonDict:

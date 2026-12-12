@@ -23,6 +23,18 @@ on `/identity` (on a Pi, the one `iii host provision --profile` provisioned).
 The ground computer's stored host (`iii host set`) belongs to the native `iii`
 on the host and does not apply here.
 
+## Who asked: the flight record names the tool call
+
+Every tool call that can change the system or the vehicle (all but status,
+observation, logs, flight data and the goal registry; `iii_drone_mcp.attribution`)
+gets a call id (`mcp-<hex>`) and is named to the system daemon, which logs it
+and writes `system_request` (`started`) and `system_request_result`
+(`succeeded`, `failed`) into the open flight with the tool, its arguments and
+this server's process. The CLI commands the call runs and its Runtime API
+requests carry the same tool and call id, so the daemon's and the Runtime
+API's lines join on it ([Flight data](../../docs/flight-data.md), "Requests").
+A daemon that does not run is skipped; recording never fails a tool.
+
 ## Waits on the vehicle's progress
 
 A wait that judges PX4, the vehicle or the simulated world (a take-off, a
