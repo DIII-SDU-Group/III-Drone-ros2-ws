@@ -259,7 +259,24 @@ corridor: the provider lists in `depart_stop_indices` (and, for Leave Cable's
 single return path, `return_stop_indices`) every corner whose blend triangle
 would reach into the corridor band below half the top clearance above the
 highest conductor; the path stops there instead (the first return waypoint
-below the conductor always stops). A blended `FlyToPosition`
+below the conductor always stops). The corridor band is centred on the
+middle point, halfway across the largest lateral gap between adjacent stored
+conductors, and spans `/behavior/inside_powerline_xy_distance_threshold_m`
+either side. The boundary waypoint lies `/behavior/horizontal_clearance_m`
+outside the entry-side outer conductor. It is also at least one
+`fly_to_position_blend_radius` (plus twice the arrival tolerance) outside the
+band, so the boundary corner's blend stays outside the band and the route does
+not stop there. Before 2026-12-12 (N82) that margin was only the arrival
+tolerance. On the SIM line the two largest gaps differ by about 6 cm, so
+mapper noise could split the sides at the other gap. That moved the middle
+point about 1.6 m towards the entry side, and the boundary corner then stopped
+for about 0.3 s (W7 5.3). The flight record names every planned rest: the
+mission logs `depart[i] stops: a blend there would cut into the corridor
+(blend triangle entry/corner/exit lateral ... m from the middle point (band
++-T m), z ...)`, and the split line gives the largest gap, the next largest gap
+and the middle point. Core's `FollowWaypointPath: planned prefix ...` line
+ends with `rests at waypoint(s) i of n` or `no rest before the end`, so a dip
+of the reference to zero speed reads as planned or as a stall. A blended `FlyToPosition`
 (`blend_to_next`) hands over in motion only to another `FlyToPosition`, which
 continues from its predecessor's latest reference; Core refuses a
 `FollowWaypointPath` there, and the consumer's continuity guard latches the
