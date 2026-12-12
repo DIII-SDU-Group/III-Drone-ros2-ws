@@ -69,7 +69,7 @@ the nominal target or current measured position. Cross-mode transfer uses
 and a bounded offer/claim exchange identify the successor. Only the mission
 executor's next mode inside the same run transfers; a new run (and a standalone
 mode start) never queries or claims a hold. It releases every owner the
-process minted before it (`ReleaseConsumerControl`, `REASON_OTHER`, awaited
+process minted before it (`ReleaseConsumerControl`, `REASON_FRESH_RUN`, awaited
 before its tree starts) and starts from fresh measured state
 ([mission layer, section 3.1](mission-and-behavior-layer.md)). A different target
 first quiesces the correction and seeds its planner with the acknowledged finite
@@ -365,6 +365,25 @@ INFO. Failsafe, stale or missing navigation evidence keeps WARN. A goal whose
 send raced the exit and is rejected by Core while the exit is latched is ended
 quietly (INFO) by the Mission node; the forked `RosActionNode` still logs its
 own "Goal was rejected by server" line for that residual race.
+
+Every `release_consumer_control` request carries its real cause and the PX4
+navigation state it concerns; Core treats them all alike and only names them in
+its log (`<kind>: consumer <epoch> released control up to request <n> (<cause>;
+PX4 nav_state <n> = <mode>)`, the retirement lines and the
+`consumer released (<kind>)` maneuver endings) and in the
+`consumer_control_released` trace:
+
+| Reason | Kind in Core's log | Sent by | `px4_nav_state` |
+|---|---|---|---|
+| `REASON_OPERATOR_MODE_CHANGE`, `REASON_OPERATOR_STICK_OVERRIDE`, `REASON_FAILSAFE`, `REASON_CABLE_LATCH_LOST` | Mission Exit | the mission executor's Mission Exit | the state PX4 switched to, or `unknown` |
+| `REASON_FRESH_RUN` | New run | a new mission run, a standalone mode start, a Custom Operation activation | `NAV_STATE_UNKNOWN` |
+| `REASON_MODE_DEACTIVATED` | Mode deactivated | a Custom Operation deactivation (PX4 left its mode, for any reason) | the state PX4 switched to, or `unknown` when the Custom Operation had not seen it yet |
+| `REASON_PX4_HANDOFF` | Handoff to PX4 | the mission's Land handoff | 18 (Land) |
+
+`NAV_STATE_UNKNOWN` (255) is logged as `unknown`; 0 is PX4's Manual mode, never
+a placeholder. Before 2026-12-12 a Custom Operation ended by the operator's Hold
+was logged as `Mission Exit ... (operator mode change, PX4 nav_state 0)`, and
+the Land handoff and a cable-latch-loss exit as `New run`.
 
 ## Failure Semantics
 

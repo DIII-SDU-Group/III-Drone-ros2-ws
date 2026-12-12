@@ -60,7 +60,7 @@ the earlier run is resumed, adopted or read again.
   still being torn down (at most 5 s, then the start fails). It then empties
   the global blackboard and every tree's own blackboard, and asks Core,
   awaiting the answer, to release every maneuver owner this process minted so
-  far (`ReleaseConsumerControl`, `REASON_OTHER`: queued and executing goals,
+  far (`ReleaseConsumerControl`, `REASON_FRESH_RUN`: queued and executing goals,
   terminal holds, object sessions, retained callbacks). Only then does it
   start its tree. A tree an earlier run left running is stopped, never
   resumed. A pending executor-action callback or stay-alive flag of an
