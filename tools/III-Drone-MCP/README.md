@@ -168,6 +168,28 @@ however far away (a leg 3.2 m from every conductor). A refused or failed leg
 fails its step with the Custom Operation's error, for example Core's rejection
 reason, never with a bare `failed`.
 
+The staging pose (`mid_corridor_taken_off_conductors_visible`) is about 1.9 m
+below SIM's lowest conductor, inside the 2.1 m the cable-aware precheck requires
+(2.0 m clearance + 0.1 m arrival tolerance + 1 mm). With a stored overview the
+first staging leg is therefore refused cable-aware and flown straight from the
+take-off hover, which passes about 1.35 m from that conductor and which the 1.0 m
+guard admits; without one it is a plain FlyToPosition. The refusal step records
+the rule and the distances (`nearest line distance 1.8872 m < required 2.1010 m
+(clearance 2.000 m + arrival tolerance 0.100 m + 1 mm terminal-hold margin)`),
+and the straight-leg check its closest approach, allowed distance and both end
+distances. `test/test_staging_plan_geometry.py` pins this plan against the SIM
+fixture.
+
+The workflow is SIM and HIL only: it maps the `hca_full_pylon_setup` fixtures
+through Gazebo ground truth and checks every cable-aware leg's overview against
+the SIM conductors, so on `real` and `opti_track` it fails at its first fixture
+mapping (and a cable-aware leg to an explicit `--x/--y/--z` pose at the SIM
+overview check). There the overview is captured from the GUI's Perception page. With the
+2026-12-08 line the lowest conductor is 18.6 m above the take-off ground, so a
+capture pose under the line at hover height is about 17 m from every conductor,
+far outside the real profile's 2.7 m (2.5 m clearance + 0.2 m arrival tolerance
++ 1 mm); neither precheck constrains it.
+
 Every fly leg's wait ends on one of two separate limits:
 
 - feedback staleness: no goal feedback for `--fly-feedback-stale-timeout-sec`
