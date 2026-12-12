@@ -31,7 +31,15 @@
   cable in view)`, or `only N camera line detection(s) ... (3 needed)`).
   While it is unavailable the mission takes no cable yaw
   (`GetGripperAlignmentYaw` holds and the mission status reports it as a
-  degraded reason).
+  degraded reason), and the published direction is only predicted from the
+  attitude. A loss is expected, not a fault: at cable contact the conductor
+  fills the camera image and the Hough transform finds no line for a few
+  seconds, and the cable can leave the view on approach or on Leave Cable.
+  The node therefore logs the availability at INFO, one line when it is lost
+  and one when it returns, at most one loss line per 10 s (a loss that starts
+  sooner is logged when it outlasts the 10 s, and shorter losses are counted
+  in the next loss line). The WARN belongs to `GetGripperAlignmentYaw`, which
+  logs it when it actually holds.
 - Exposes `SystemCommand` service.
 
 3. `pl_mapper`
