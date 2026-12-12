@@ -186,6 +186,8 @@ repairs it.
 A process that finds its port starts a `debugpy` listener for the VS Code
 attach configurations in `.vscode/launch.json`. The listener's tracing made
 the charger/gripper driver use about three times its CPU in every SIM run, so
-it is off unless asked for. Restart the daemon and the Runtime API after you
-change it, because the services read the profile when they start. The Pi
+it is off unless asked for. The services read the profile when they start.
+After a change, `iii system boot` restarts an idle daemon and Runtime API
+whose setup is out of date, and `iii system status` reports it
+([Supervision](supervision-and-process-management.md), "Setup drift"). The Pi
 profiles never export the ports.
