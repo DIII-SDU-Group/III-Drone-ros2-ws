@@ -356,13 +356,73 @@ def test_sim_stop_leaves_a_hil_owned_px4_and_its_lock_alone() -> None:
             lock.unlink(missing_ok=True)
 
 
+def _vanishing_ps(root: Path, listing: str, calls_while_running: int) -> str:
+    """A ps that lists the processes for its first N calls, then none (they were killed)."""
+    script = root / "fake-ps"
+    counter = root / "ps-calls"
+    (root / "ps-running.txt").write_text(listing, encoding="utf-8")
+    script.write_text(
+        "#!/usr/bin/env bash\n"
+        f"n=$(cat {counter} 2>/dev/null || echo 0); echo $((n + 1)) > {counter}\n"
+        f"if [ \"$n\" -lt {calls_while_running} ]; then cat {root / 'ps-running.txt'}; fi\n",
+        encoding="utf-8")
+    script.chmod(0o755)
+    return str(script)
+
+
 def test_same_partition_orphan_px4_is_still_cleaned_as_stale() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         env = _foreign_px4_env(root, "iii_hil_fb50fb32be99_0", "iii_hil_fb50fb32be99_0")
+        build_dir = root / "PX4-Autopilot" / "build" / "px4_sitl_default"
+        # Found (and killed) by the stop's own scan; gone at the verification.
+        env["III_SIM_TOOLS_PS_COMMAND"] = _vanishing_ps(
+            root, f"4321 4321 px4 {build_dir}/bin/px4 -i 97\n", calls_while_running=2)
         result = run_launcher(env, "--stop")
         assert result.returncode == 0, result.stderr
         assert "Cleaning stale PX4 SITL state for instance 97" in result.stderr
+        assert "simulation_stop: complete" in result.stdout
+
+
+# N84 (2026-12-12): a SIM whose stop did not take kept running and held the
+# integrator's ROS domain and Gazebo partition, while the stop reported
+# success. A PX4 or Gazebo server of this simulation that survives the stop
+# is now named and the stop fails.
+def test_a_stop_that_leaves_px4_and_gazebo_running_reports_them_and_fails() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        env = _foreign_px4_env(root, "iii-int2", "iii-int2")
+        build_dir = root / "PX4-Autopilot" / "build" / "px4_sitl_default"
+        # PIDs near pid_max: the stop really signals their process groups.
+        px4_proc = root / "proc" / "4194301"
+        px4_proc.mkdir(parents=True)
+        (px4_proc / "environ").write_bytes(b"GZ_PARTITION=iii-int2\0")
+        gz = root / "proc" / "4194302"
+        gz.mkdir(parents=True)
+        (gz / "environ").write_bytes(b"GZ_PARTITION=iii-int2\0")
+        (root / "ps.txt").write_text(
+            f"4194301 4194301 px4 {build_dir}/bin/px4 -i 97\n"
+            "4194302 4194301 ruby gz sim --verbose=1 -r -s /ws/worlds/hca_full_pylon_setup.sdf\n"
+            "4194303 4194303 bash bash -lc iii system logs pl_mapper --follow\n",
+            encoding="utf-8")
+        env["III_SIM_TOOLS_STOP_VERIFY_TIMEOUT_SECONDS"] = "1"
+        result = run_launcher(env, "--stop")
+        assert result.returncode == 3, result.stderr
+        assert "SIM stop incomplete" in result.stderr
+        assert "pid 4194301 px4" in result.stderr
+        assert "pid 4194302 ruby gz sim" in result.stderr
+        assert "4194303" not in result.stderr
+        assert "simulation_stop: incomplete" in result.stdout
+
+
+def test_a_hil_owned_px4_left_running_is_not_a_failed_stop() -> None:
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        env = _foreign_px4_env(root, "iii_hil_fb50fb32be99_0", "iii-int2")
+        env["III_SIM_TOOLS_STOP_VERIFY_TIMEOUT_SECONDS"] = "1"
+        result = run_launcher(env, "--stop")
+        assert result.returncode == 0, result.stderr
+        assert "SIM stop incomplete" not in result.stderr
 
 
 AIRFRAME = "99999_gz_d4s_dc_drone"

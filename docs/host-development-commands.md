@@ -94,6 +94,15 @@ recreates the canonical simulation session and applies the simulation
 launcher's PX4 parameter-reset policy. `sim start` is idempotent and does not
 attach to tmux. `sim attach` never creates a missing session.
 
+`sim stop` (`tools/simulation/launch_simulation_tools.sh --stop`, also the MCP
+`simulation` tool's `stop`) then checks that this simulation's PX4 instance and
+Gazebo server are gone. If one is still running 5 s after the stop, it names
+each one (PID and command line) on stderr, prints `simulation_stop: incomplete`
+and exits 3, so the MCP call fails. A PX4 of another Gazebo partition (the HIL
+workstation launcher's) is not this simulation's and is left alone. Until
+2026-12-12 the stop always exited 0, and a simulation it left running held the
+ROS domain and Gazebo partition for the next run.
+
 The native installed CLI checks this checkout's devcontainer identity and
 routes runtime commands into it whenever no host is set: no `--host` and no
 stored host (`iii host show`; `iii host clear` removes one). See

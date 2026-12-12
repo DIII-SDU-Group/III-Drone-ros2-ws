@@ -426,6 +426,51 @@ most 0.023 s), no continuity fault, every goal succeeded. The trajectory
 generator used 4 to 7 % of a core on average, at most 21 % (N79's series:
 14 to 16 %, at most 106 %).
 
+### Long crossings: the cross-section search
+
+The conductors are modelled as infinite parallel lines, so the clearance is the
+same in every cross-section of the corridor. A shortest path is therefore a
+shortest path in the cross-section (cross-corridor position and height),
+lifted with its along-corridor travel spread evenly over its length; each
+lifted piece is straight. The planner searches the cross-section first (an
+8-connected A* at the grid resolution, its floor the altitude floor, its
+expansion budget at least its own cell count). Its size depends on the
+corridor's width and height, not on how far the flight goes along it. From a
+start inside a conductor's clearance the path escapes in its own cross-section
+before the along-corridor travel starts, so the escape keeps its along-corridor
+allowance. Every lifted piece passes the exact planning check; if one does not,
+or the overview gives no common conductor direction, the 3D A* above runs as
+before, then the detours.
+
+Until 2026-12-12 only the 3D search ran: its box grows with the distance
+between start and target, and a 64 m SIM crossing already used 36,500 of its
+50,000 expansions. Measured with the same benchmark (one workstation core; Pi 5
+estimated as above), 3D search alone against the cross-section search:
+
+| Crossing | 3D search alone | Cross-section: workstation | Pi 5 estimate |
+|---|---|---|---|
+| SIM low crossing, 100 / 150 / 200 m | 0.17 s / ran out, no plan / ran out, side detour | 0.008 / 0.010 / 0.014 s | 0.027 / 0.036 / 0.064 s |
+| SIM top-to-low crossing, 100 / 150 / 200 m | ran out, side detour (all three) | 0.012 / 0.010 / 0.014 s | 0.024 / 0.039 / 0.058 s |
+| SIM along the corridor beside it, 100 / 150 / 200 m | ran out, no plan (all three) | 0.003 / 0.006 / 0.007 s | 0.013 / 0.019 / 0.021 s |
+| Real 12-08 line, crossing at conductor height, 110 m | ran out, no plan | 0.008 s | 0.027 s |
+| Real 12-08 line, at conductor height, 200 m across and 100 m along | ran out, no plan | 0.012 s | 0.049 s |
+| Real 12-08 line, at conductor height, 45 m across and 300 m along | ran out, no plan | 0.011 s | 0.036 s |
+| Recorded SIM worst case (above) | 0.018 s, 4,200 expansions | 0.001 s, 320 expansions | 0.004 s |
+
+The real line is the stored overview of 2026-12-08 (`flight-data/real/overviews/powerline_overview.yaml`:
+four conductors 18.6 to 25.5 m above the capture origin, 2.5 m clearance, the
+floor at 1 m). A crossing under its lowest conductor, or over its top, is a
+direct path there. Every plan keeps the clearance by an independent exact
+measurement of each straight piece (`LongCrossingsPlanInTheCrossSectionWithinTheirClearance`).
+SIM (int2, 2026-12-12): N79's series again (flights 2026-12-12_18-21-30Z,
+_18-27-11Z) and the pylon-survey legs twice (_18-33-59Z): 20 cable-aware goals,
+each planned once (ready after one 50 ms update), 13 through the cross-section
+search with 14 to 298 expansions, no continuity fault, every goal succeeded.
+The flown paths have fewer corners than the 3D search's: the along-corridor
+travel no longer follows the grid. The plan summary names the path
+`cross-section A* path` with its expansions; its grid reads
+`<cross cells>x1x<height cells>`.
+
 The trajectory generator serves its requests in a reentrant callback group:
 a cable-aware plan never holds up another maneuver's interpolation request
 (each planner serves one request at a time). It fetches the stored powerline
