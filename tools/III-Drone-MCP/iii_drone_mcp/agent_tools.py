@@ -153,6 +153,9 @@ class OperationGoalRecord:
     result: Any = None
     error: str | None = None
     ros_goal_id: str | None = None
+    # When the goal's result reached this process (the result future's done callback): the
+    # last hop's latency is result_received_at minus the Custom Operation's result line.
+    result_received_at: float | None = None
 
 
 def _gripper_response_name(code: int) -> str:
@@ -701,6 +704,12 @@ class DroneAgentTools:
             ros_goal_id=self._ros_goal_id(goal_handle),
         )
         self._operation_goals[goal_id] = record
+
+        def on_result(_future: Any) -> None:
+            if record.result_received_at is None:
+                record.result_received_at = time.time()
+
+        result_future.add_done_callback(on_result)
         self._poll_operation_goal(record)
         return ToolResult(True, self._operation_goal_snapshot(record), f"{action_name} goal accepted")
 
@@ -708,6 +717,25 @@ class DroneAgentTools:
         record = self._operation_goals.get(goal_id)
         if record is None:
             return self._unknown_operation_goal(goal_id)
+        self._poll_operation_goal(record)
+        return ToolResult(True, self._operation_goal_snapshot(record), record.state)
+
+    def spin_operation_goal(self, goal_id: str, timeout_sec: float = 0.1) -> ToolResult:
+        """Spin this node until the goal's result arrives or timeout_sec passes, then poll it.
+
+        A waiter that sleeps between single spin_once calls handles one ready callback per
+        pass, and one that spins inside other helpers receives the result where it does not
+        look; this takes the result the moment it arrives.
+        """
+        record = self._operation_goals.get(goal_id)
+        if record is None:
+            return self._unknown_operation_goal(goal_id)
+        if record.state not in {"succeeded", "failed", "cancelled", "rejected"} and rclpy.ok():
+            try:
+                rclpy.spin_until_future_complete(
+                    self.node, record.result_future, timeout_sec=max(0.0, float(timeout_sec)))
+            except Exception as exc:  # silent: the poll below records the failure on the goal
+                record.error = f"failed to spin for the goal result: {exc}"
         self._poll_operation_goal(record)
         return ToolResult(True, self._operation_goal_snapshot(record), record.state)
 
@@ -1306,6 +1334,7 @@ class DroneAgentTools:
             "started_at": record.started_at,
             "accepted_at": record.accepted_at,
             "completed_at": record.completed_at,
+            "result_received_at": record.result_received_at,
             "cancel_requested_at": record.cancel_requested_at,
             "cancelled_at": record.cancelled_at,
             "failed_at": record.failed_at,
