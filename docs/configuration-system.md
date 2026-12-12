@@ -666,6 +666,10 @@ generator.
     check of a successor in motion included; a tightened
     envelope latches the fault and begins the bounded stop, as any violation
     does;
+  - Core's cable landing reads the same acceleration tolerance and jerk
+    bounds, and `/control/dt`, at the start of each landing (HoverOnCable at
+    the start of each push) to size its push ramps so that the envelope holds
+    at the executor's setpoint period;
   - the Mission battery check reads `/mission/bypass_battery_checks` and the
     five `/inspection_demo/battery_*` settings at every tick (the 1 s cache is
     gone).

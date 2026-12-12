@@ -414,7 +414,11 @@ confirmation" of [Charger/Gripper Safety](charger-gripper-safety.md)):
    hover thrust, held for `cable_hold_check_final_hold_s` (1 s). A sink of
    more than `cable_hold_check_max_sink_m` (0.15 m) or faster than
    `cable_hold_check_max_sink_velocity_m_s` (0.3 m/s), PX4 not reducing its
-   thrust, or any OPEN frame fails it.
+   thrust, or any OPEN frame fails it. The ramp from the push down to hover
+   (and every other push ramp) stays within the executor's reference
+   continuity envelope at its 0.2 s setpoint period (about 1.9 m/s^3;
+   `docs/charger-gripper-safety.md`, section 1), and after the latch the
+   conductor's visibility no longer matters.
 4. **Pre-failure re-check.** Before the landing fails (no CLOSED within
    `cable_landing_latch_push_timeout_s` (6 s), the rise guard without a latch,
    an OPEN during the minimum push, a failed hold check), Core re-checks the

@@ -112,6 +112,24 @@ executor's Land gate use):
      aircraft sinks no more than `cable_hold_check_max_sink_m` (0.15 m) and no
      faster than `cable_hold_check_max_sink_velocity_m_s` (0.3 m/s, unfiltered,
      for 0.1 s), and the gripper still reports CLOSED. Any OPEN fails it.
+     From the confirmed latch on, the push, the hold check and the re-check
+     depend only on the board state, PX4's thrust and the vertical motion:
+     their setpoints are accelerations, and neither the conductor's
+     visibility (it sits in the gripper, out of the sensor's view) nor the
+     approach's geometric safety margins can fail the landing then.
+
+  The push's ramps (the push up, its ramp down into the hold check, and its
+  ramp down after a failure) never change faster than the mission executor's
+  reference continuity envelope admits at its setpoint period: the executor
+  reads only every fourth or fifth of Core's references (`/control/dt`,
+  0.2 s), so the rate is (half of
+  `/mission/reference_continuity_acceleration_tolerance_m_s2` + the envelope's
+  jerk bound x `/control/dt`) / (`/control/dt` + 0.1 s), about 1.9 m/s^3 with
+  the defaults (2.25 m/s^3 in the real set). `cable_push_jerk` is capped by
+  it. A faster ramp (4 m/s^3) tripped the envelope in a fault-free SIM
+  landing (W7 6.4, 2026-12-11): the executor saw 0.99 m/s^2 in 0.2 s against
+  its 0.95 m/s^2 limit, stopped the reference and the landing aborted with
+  the gripper CLOSED.
   4. *Pre-failure re-check.* Before the landing fails (no CLOSED within
      `cable_landing_latch_push_timeout_s` (6 s), a rise-guard stop without a
      latch, an OPEN during the minimum push, PX4 no longer applying the push,
