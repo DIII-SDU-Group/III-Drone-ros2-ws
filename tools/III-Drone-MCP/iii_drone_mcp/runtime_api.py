@@ -48,7 +48,8 @@ def command(
         f"{base}{COMMANDS_PATH}",
         data=body,
         method="POST",
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        # Who asks: the MCP tool call (docs/flight-data.md "Requests").
+        headers={"Content-Type": "application/json", "Accept": "application/json", **_requester_header()},
     )
     try:
         with urlopen(request, timeout=timeout_sec) as response:
@@ -69,6 +70,15 @@ def command(
     if not isinstance(answer, dict):
         raise RuntimeError(f"{base}{COMMANDS_PATH} returned {type(answer).__name__}, not an object")
     return answer
+
+
+def _requester_header() -> dict[str, str]:
+    from .attribution import DEFAULT
+
+    try:
+        return DEFAULT.header()
+    except Exception:  # noqa: BLE001  # silent: attribution never fails a command
+        return {}
 
 
 def response_message(answer: dict[str, Any], default: str) -> str:

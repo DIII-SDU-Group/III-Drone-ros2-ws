@@ -6534,6 +6534,11 @@ class DroneAgentTools:
         # override) for an agent tool; the child never reads the MCP's stdio
         # protocol stream and has no terminal.
         env["III_AGENT_TOOL"] = "iii-drone-mcp"
+        # The tool call running now is the requester of what the command asks
+        # the daemon or the Runtime API for (docs/flight-data.md "Requests").
+        from . import attribution
+
+        env = attribution.DEFAULT.child_environment(env)
         env.setdefault("FASTDDS_BUILTIN_TRANSPORTS", "UDPv4")
         env.setdefault("GZ_IP", "127.0.0.1")
         if daemon_timeout_sec is not None:

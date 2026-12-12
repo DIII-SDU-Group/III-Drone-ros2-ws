@@ -425,6 +425,11 @@ attempt starts clean.
 
 ### Commands that restart the daemon
 
+Each announces the restart to the daemon first (kind `deploy` or
+`provision`, the ground computer's user, host and command line), so the
+daemon's stop line and the closing flight name who restarted it
+([Flight data](flight-data.md), "Requests").
+
 From right after their vehicle gate until the restart they hold arming through
 the Runtime API (`POST /cli/arming/hold`, a lease renewed before every stage);
 the restart ends the hold with the arming authority, and nothing holds arming
@@ -517,7 +522,9 @@ same operation, from one stream, so they cannot drift.
 
 An operation has a title (`Restart (cold)`, `Start (tf, with dependencies)`,
 `Auto-boot (real, attempt 1)`, `Apply pending constants`), who asked (`cli`,
-`gui`, `auto-boot`), its state (`queued` behind another command, `running`,
+`gui`, `auto-boot`; the full requester, user, host, pid and command line, is
+in the daemon's log line and the flight's `system_request`, [Flight
+data](flight-data.md) "Requests"), its state (`queued` behind another command, `running`,
 `succeeded`, `failed` with the error), its elapsed time, warnings, and its
 steps in phases:
 

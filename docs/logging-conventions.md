@@ -75,6 +75,15 @@ above, hands the exception to its caller, or carries a `# silent: <reason>`
   output only.
 - The Runtime API logs one line per state-changing request (no GETs, no
   `/session/heartbeat`), failures at WARNING; uvicorn's access log is off.
+  The line names the request id and the requester (`by <kind> ...`: the
+  client's `X-III-Requester` header and address); for a lifecycle command the
+  request id is the system daemon's operation id.
+- The system daemon logs one INFO line per state-changing request when it
+  starts, with its operation id, arguments and requester (`from cli
+  iii@int1 pid 4242 "..."`), and one when it ends (INFO done, WARN failed);
+  a refused request is one WARN line with the same subject. An action an MCP
+  tool or the CLI takes past the daemon is named to it (`record_request`) and
+  logged the same way ([Flight data](flight-data.md), "Requests").
 - Wrapped processes log at `info` (`node_management_config/*.yaml`
   `log_level`).
 

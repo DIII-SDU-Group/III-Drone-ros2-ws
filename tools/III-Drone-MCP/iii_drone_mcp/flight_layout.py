@@ -428,7 +428,28 @@ def event_note(event: dict[str, Any]) -> tuple[str, str] | None:
         return "rosbag", f"{event.get('bag') or 'rosbag'} dropped" + _reason(event)
     if name == "error":
         return "error", str(event.get("detail") or "")
+    if name in ("system_request", "system_request_result"):
+        return _request_note(name, event)
     return None
+
+
+def _request_note(name: str, event: dict[str, Any]) -> tuple[str, str]:
+    """``system_request`` and ``system_request_result``: who asked for what (docs/flight-data.md "Requests")."""
+    command = event.get("command")
+    outcome = event.get("outcome")
+    if name == "system_request":
+        requester = event.get("requester") if isinstance(event.get("requester"), dict) else {}
+        by = event.get("by") or requester.get("kind") or "an unknown requester"
+        detail = f"{command} {outcome} by {by}"
+    else:
+        detail = f"{command} {outcome}"
+        if event.get("seconds") is not None:
+            detail += f" after {event['seconds']} s"
+    if event.get("operation_id"):
+        detail += f" (operation {event['operation_id']})"
+    if event.get("error"):
+        detail += f": {event['error']}"
+    return "request", detail
 
 
 def _fields(event: dict[str, Any]) -> dict[str, Any]:
