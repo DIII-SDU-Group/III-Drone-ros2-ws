@@ -432,7 +432,11 @@ def test_gazebo_pose_verification_includes_altitude(tmp_path):
         "yaw": 0.0,
     }
 
-    result = workflow._check_pose_at_target_once(tools, target)
+    workflow.args.position_timeout_sec = 0.5
+    clock = _Clock()
+    tools._vehicle_deadline = lambda seconds: _DeadlineWithNow(clock, seconds)
+    with patch("iii_drone_mcp.mission_deploy_workflow.time.sleep", clock.sleep):
+        result = workflow._wait_pose_at_target(tools, target)
 
     assert result.success is False
     assert result.data["gazebo_position_error_m"] == pytest.approx(1.0)
@@ -910,6 +914,11 @@ class _Deadline:
         return self.end is not None and self.clock.now >= self.end
 
 
+class _DeadlineWithNow(_Deadline):
+    def now(self):
+        return self.clock.now
+
+
 class _LegTools:
     """A fly goal whose feedback and result follow a script over a fake clock."""
 
@@ -925,6 +934,7 @@ class _LegTools:
         self.entity_state = entity_state
         self.feedback_count = 0
         self.last_feedback_at = None
+        self.spins = 0
 
     def operation_goal_status(self, goal_id):
         elapsed = self.clock.now - self.started_at
@@ -948,7 +958,15 @@ class _LegTools:
         return dict(fallbacks), {name: "configuration" for name in fallbacks}
 
     def _wait_operation_idle(self, **_kwargs):
-        return False
+        raise AssertionError("a fly leg's wait never probes the maneuver queue: only its result ends it")
+
+    def spin_operation_goal(self, goal_id, timeout_sec=0.1):
+        self.spins += 1
+        self.clock.now += timeout_sec
+        return self.operation_goal_status(goal_id)
+
+    def cancel_operation_goal(self, goal_id, **_kwargs):
+        raise AssertionError("a fly leg's wait never cancels its goal")
 
     def system(self, command, **_kwargs):
         text = f"maneuver_controller: {self.entity_state}\ncustom_operation: {self.entity_state}"
@@ -1052,3 +1070,80 @@ def test_a_refused_or_failed_goal_reports_its_cause(tmp_path, clock):
     result = workflow._wait_fly_goal_resilient(tools, "g", PYLON_2, operation_name="fly_to_position")
     assert not result.success
     assert result.message == f"failed: {reason}"
+
+
+# --- A leg ends on the operation's result (N86, 2026-12-12) ------------------------------------
+
+def test_a_leg_ends_on_its_result_the_pass_it_arrives_without_probing_or_cancelling(tmp_path, clock):
+    # N86 int1 2026-12-12: the result reached the MCP 10-230 ms after the Custom Operation sent
+    # it, but in 5 of 35 legs it arrived while the wait probed the maneuver queue; the wait then
+    # queried the Gazebo pose for 4-5 s and cancelled a goal that had already succeeded.
+    workflow = _workflow(tmp_path)
+    tools = _LegTools(clock, feedback_until=30.0, finish_at=30.05)
+    result = workflow._wait_fly_goal_resilient(tools, "g", PYLON_2, operation_name="fly_to_position")
+    assert result.success, result.message
+    assert result.message == "succeeded"
+    assert "recovered_from" not in result.data
+    # Seen on the first pass after it arrived: at most one poll period late.
+    assert clock.now - 1000.0 <= 30.05 + MissionDeployWorkflow.RESULT_POLL_PERIOD_SEC + 1e-9
+
+
+def test_an_arrived_vehicle_without_a_result_is_not_a_finished_leg(tmp_path, clock):
+    # The Custom Operation's result is the only end of a leg: a goal that stops giving feedback
+    # without a result fails on the staleness limit with the runtime state, it is never declared
+    # done from the vehicle's pose.
+    workflow = _workflow(tmp_path)
+    tools = _LegTools(clock, feedback_until=20.0)
+    result = workflow._wait_fly_goal_resilient(tools, "g", PYLON_2, operation_name="fly_to_position")
+    assert not result.success
+    assert result.message.startswith("goal feedback stale")
+
+
+def test_the_mcp_records_when_the_result_arrived(monkeypatch):
+    from iii_drone_mcp import agent_tools
+
+    class _Future:
+        def __init__(self):
+            self.callbacks, self._done = [], False
+
+        def add_done_callback(self, callback):
+            self.callbacks.append(callback)
+
+        def done(self):
+            return self._done
+
+        def complete(self):
+            self._done = True
+            for callback in self.callbacks:
+                callback(self)
+
+        def result(self):
+            return SimpleNamespace(status=4, result=SimpleNamespace(success=True, error=""))
+
+    future = _Future()
+    goal_handle = SimpleNamespace(accepted=True, goal_id=None, get_result_async=lambda: future)
+    send_future = SimpleNamespace(done=lambda: True, result=lambda: goal_handle)
+    client = SimpleNamespace(wait_for_server=lambda **_k: True,
+                             send_goal_async=lambda *_a, **_k: send_future)
+    tools = agent_tools.DroneAgentTools.__new__(agent_tools.DroneAgentTools)
+    tools._operation_goals = {}
+    tools._mcp_session_id = "s"
+    tools._max_goal_feedback_messages = 10
+    tools.node = object()
+    tools._active_operation_record = lambda: None
+    tools._expire_stale_operation_records = lambda **_k: None
+    tools._message_to_nested_dict = lambda message: {"success": getattr(message, "success", None)}
+    monkeypatch.setattr(agent_tools.rclpy, "spin_once", lambda *_a, **_k: None)
+    monkeypatch.setattr(agent_tools.rclpy, "spin_until_future_complete",
+                        lambda _node, awaited, **_k: future.complete() if awaited is future else None)
+    monkeypatch.setattr(agent_tools.rclpy, "ok", lambda: True)
+    started = tools._start_operation_goal(
+        action_name="fly_to_position", client=client, goal=object(), target_summary={},
+        reference_frame="world", kwargs={"require_maneuver_controller_ready": False})
+    assert started.success, started.message
+    goal_id = started.data["goal_id"]
+    assert started.data["result_received_at"] is None
+    status = tools.spin_operation_goal(goal_id, timeout_sec=0.1)
+    assert status.message == "succeeded"
+    assert status.data["result_received_at"] is not None
+    assert status.data["completed_at"] >= status.data["result_received_at"]

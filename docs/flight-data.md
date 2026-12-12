@@ -599,6 +599,28 @@ writes each command decision and result into the timeline
 (`operator_command`, `operator_command_result`, with the source: `gui`,
 `cli`, `mcp`, ...; and the `requester`, "Requests" below).
 
+### Custom operation results
+
+A custom operation's result passes three hops, each with a line of its own in
+the flight record, so a late result shows where it waited:
+
+1. Core: `<operation> succeeded after <s> s` (or `failed`), in
+   `logs/maneuver_controller/output.log`, when the maneuver ends;
+2. the Custom Operation: `Custom operation '<operation>' succeeded after <s> s
+   (maneuver request <id>)`, in `logs/custom_operation/output.log`, when it
+   sends its action result (after keeping Core's terminal hold, at most
+   0.5 s);
+3. the Runtime API (the GUI's operations): `Custom operation <operation>
+   succeeded after <s> s (operation <id>, request <id>)`, in
+   `logs/journal/runtime_api.log`, when the result reaches it and the GUI's
+   operation status turns terminal (a WARNING for `failed` or `cancelled`,
+   with the error).
+
+The MCP's goal records (`operation.goal_status`, and each leg's step in a
+deploy workflow's `status.json`) carry `result_received_at`, the time the
+result reached the MCP. SIM, int1, 2026-12-12 (N86): Core to the Custom
+Operation 1-8 ms, the Custom Operation to the MCP 10-230 ms.
+
 ### Requests
 
 Every request that can stop or change the running system or the vehicle
