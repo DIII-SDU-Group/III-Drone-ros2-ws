@@ -1728,6 +1728,9 @@ class MissionDeployWorkflow:
     # lasts the longest of distance / average speed, 1.875 distance / directional top speed,
     # sqrt(5.77 distance / acceleration) and cbrt(60 distance / jerk).
     INTERPOLATION = "/control/trajectory_interpolator/interpolation_"
+    # How long one pass of a fly leg's wait spins for the goal's result before it checks the
+    # limits again: the result is taken the moment it arrives, this only paces the checks.
+    RESULT_POLL_PERIOD_SEC = 0.1
     LEG_TIMING_FALLBACKS = {
         INTERPOLATION + "avg_velocity_m_s": 0.45,
         INTERPOLATION + "max_velocity_m_s": 0.45,
@@ -1846,8 +1849,6 @@ class MissionDeployWorkflow:
         wait_deadline = tools._vehicle_deadline(float(budget_sec) if budget_sec is not None else 0.0)
         stale_limit_sec = float(self.args.fly_feedback_stale_timeout_sec)
         waiting_since = time.time()
-        latest_pose: ToolResult | None = None
-        latest_idle: ToolResult | None = None
 
         while True:
             wait = tools.operation_goal_status(goal_id)
@@ -1874,38 +1875,12 @@ class MissionDeployWorkflow:
             else:
                 last_sign_of_life = waiting_since
             feedback_age_sec = time.time() - last_sign_of_life
-            feedback_stale = feedback_age_sec > stale_limit_sec
-
-            latest_idle = self._wait_maneuver_idle(
-                tools,
-                timeout_sec=0.2,
-                stable_sec=0.05,
-            )
-            if latest_idle.success:
-                latest_pose = self._check_pose_at_target_once(tools, target)
-                if latest_pose.success:
-                    cleanup = self._cleanup_recovered_operation_goal(tools, goal_id)
-                    return ToolResult(
-                        True,
-                        {
-                            "wait": data,
-                            "idle": latest_idle.data,
-                            "pose": latest_pose.data,
-                            "cleanup": cleanup.data,
-                            "leg_budget": budget,
-                            "recovered_from": "maneuver idle while operation action remained active",
-                        },
-                        "maneuver idle and target pose reached while operation action remained active",
-                    )
-
-            if feedback_stale:
+            if feedback_age_sec > stale_limit_sec:
                 context = self._feedback_stale_context(tools, target)
                 return ToolResult(
                     False,
                     {
                         "wait": data,
-                        "idle": latest_idle.data if latest_idle else None,
-                        "pose": latest_pose.data if latest_pose else None,
                         "leg_budget": budget,
                         "feedback_age_sec": feedback_age_sec,
                         "feedback_stale_timeout_sec": stale_limit_sec,
@@ -1913,7 +1888,14 @@ class MissionDeployWorkflow:
                     },
                     self._feedback_stale_message(data, feedback_age_sec, stale_limit_sec, context),
                 )
-            time.sleep(0.1)
+            # The leg ends on the operation's own result only. Until 2026-12-12 this loop
+            # also probed the maneuver queue and the Gazebo pose each pass and, when both said
+            # arrived, cancelled the goal and called the leg done: the probe spun the node, the
+            # result arrived inside it (10-230 ms after Core's success), the loop went on with
+            # the poll from before and spent 4-5 s on the Gazebo pose query before cancelling
+            # a goal that had already succeeded (5 of 35 legs, N86 int1). Spinning for the
+            # result here receives it as soon as it arrives.
+            tools.spin_operation_goal(goal_id, timeout_sec=self.RESULT_POLL_PERIOD_SEC)
 
     @staticmethod
     def _terminal_goal_message(state: str, data: dict[str, Any]) -> str:
@@ -1980,72 +1962,6 @@ class MissionDeployWorkflow:
                 f"+ {budget['allowance_sec']:.0f} s){where}"
             )
         return f"leg budget exceeded: the goal is still active after {budget['budget_sec']:.0f} s ({budget.get('source')}){where}"
-
-    def _cleanup_recovered_operation_goal(self, tools: DroneAgentTools, goal_id: str) -> ToolResult:
-        cancel = tools.cancel_operation_goal(goal_id, timeout_sec=2.0)
-        idle = self._wait_maneuver_idle(
-            tools,
-            timeout_sec=self.args.fly_fallback_idle_timeout_sec,
-            stable_sec=max(self.args.fly_fallback_idle_stable_sec, 0.3),
-        )
-        result = ToolResult(
-            cancel.success and idle.success,
-            {
-                "cancel": {"success": cancel.success, "message": cancel.message, "data": cancel.data},
-                "idle": {"success": idle.success, "message": idle.message, "data": idle.data},
-            },
-            "recovered operation goal cleaned up" if cancel.success and idle.success else "recovered operation goal cleanup incomplete",
-        )
-        self._append_step(
-            f"cleanup_recovered_operation_goal_{goal_id}",
-            "succeeded" if result.success else "failed",
-            result.data,
-        )
-        return result
-
-    def _check_pose_at_target_once(self, tools: DroneAgentTools, target: dict[str, Any]) -> ToolResult:
-        latest_pose = tools._lookup_world_drone_pose(timeout_sec=1.0)
-        latest_error = (
-            (latest_pose["x"] - target["x"]) ** 2
-            + (latest_pose["y"] - target["y"]) ** 2
-            + (latest_pose["z"] - target["z"]) ** 2
-        ) ** 0.5
-        latest_gazebo_pose: dict[str, float] | None = None
-        latest_gazebo_xy_error: float | None = None
-        latest_gazebo_error: float | None = None
-        gazebo_ok = True
-        gazebo_target = target.get("gazebo_ground_truth_pose") if isinstance(target.get("gazebo_ground_truth_pose"), dict) else None
-        if gazebo_target is not None:
-            try:
-                latest_gazebo_pose = self._current_gazebo_drone_pose(tools)
-                latest_gazebo_xy_error = (
-                    (latest_gazebo_pose["x"] - float(gazebo_target["x"])) ** 2
-                    + (latest_gazebo_pose["y"] - float(gazebo_target["y"])) ** 2
-                ) ** 0.5
-                latest_gazebo_error = (
-                    latest_gazebo_xy_error**2
-                    + (latest_gazebo_pose["z"] - float(gazebo_target["z"])) ** 2
-                ) ** 0.5
-                gazebo_ok = latest_gazebo_error <= self.args.gazebo_position_tolerance_m
-            except Exception as exc:
-                latest_gazebo_pose = {"error": str(exc)}
-                gazebo_ok = False
-        success = latest_error <= self.args.position_tolerance_m and gazebo_ok
-        return ToolResult(
-            success,
-            {
-                "pose": latest_pose,
-                "gazebo_pose": latest_gazebo_pose,
-                "target": target,
-                "position_error_m": latest_error,
-                "gazebo_position_xy_error_m": latest_gazebo_xy_error,
-                "gazebo_position_error_m": latest_gazebo_error,
-                "tolerance_m": self.args.position_tolerance_m,
-                "gazebo_tolerance_m": self.args.gazebo_position_tolerance_m if gazebo_target is not None else None,
-            },
-            "target pose reached" if success else "target pose not reached",
-        )
-
 
     def _wait_maneuver_idle(self, tools: DroneAgentTools, *, timeout_sec: float, stable_sec: float) -> ToolResult:
         idle = tools._wait_operation_idle(timeout_sec=timeout_sec, stable_sec=stable_sec, require_reference_idle=False)

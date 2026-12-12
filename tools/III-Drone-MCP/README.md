@@ -168,7 +168,16 @@ however far away (a leg 3.2 m from every conductor). A refused or failed leg
 fails its step with the Custom Operation's error, for example Core's rejection
 reason, never with a bare `failed`.
 
-Every fly leg's wait ends on one of two separate limits:
+A fly leg ends on the Custom Operation's result, nothing else: the wait spins
+for the result (`operation.goal_status` and the tools' `spin_operation_goal`)
+and takes it the moment it arrives. Until 2026-12-12 the wait also probed the
+maneuver queue and the Gazebo pose and, when both said arrived, cancelled the
+goal and called the leg done. The result arrived inside that probe (10-230 ms
+after the Custom Operation sent it), the wait went on with its older poll, and
+in 5 of 35 SIM legs it spent the 4-5 s of a Gazebo pose query before
+cancelling a goal that had already succeeded (N86).
+
+Every fly leg's wait ends on one of two separate limits when no result comes:
 
 - feedback staleness: no goal feedback for `--fly-feedback-stale-timeout-sec`
   (10 s), counted since the last feedback or, before the first, since the goal
