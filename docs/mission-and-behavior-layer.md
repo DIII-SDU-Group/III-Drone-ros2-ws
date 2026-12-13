@@ -36,6 +36,9 @@ Runtime flow implemented by `MissionExecutorNode` + `MissionExecutor`:
 - `GenericModeExecutor::doRegister()` registers executor control with PX4.
 - `ModeProvider::Register()` registers each `ManeuverMode` and associates each mode with its corresponding `TreeExecutor`.
 - `ManeuverMode::Register()` also calls `/control/maneuver_controller/register_offboard_mode` so maneuver controller can map PX4 mode IDs to your internal mode handlers.
+- After registration, each mode's `ControlModeConfigGuard` checks that PX4
+  runs it with the control mode it registered (section 7, "PX4 must apply each
+  mode's control mode").
 7. During flight:
 - Activating a mode triggers `ManeuverMode::onActivate()`.
 - `onActivate()` starts BT execution with `TreeExecutor::StartExecution()` using the XML from mission spec entry.
@@ -590,7 +593,12 @@ before opening the gripper:
    succeeds when the push is established (Core logs the hover thrust PX4
    assumes), and the push then continues until CableTakeoff takes over (its
    reference is kept up to 20 s). It fails if PX4 does not apply it within
-   `cable_push_start_timeout_s` or stops applying it. Pressed against the
+   `cable_push_start_timeout_s` or stops applying it; its ERROR line then
+   gives PX4's land detector, thrust and acceleration setpoint, and names
+   PX4's not-taken-off idle (thrust 0, 100 m/s^2 down). PX4 takes an upward
+   setpoint of an external mode as a take-off request only while the mode
+   runs with PX4's offboard control flag: Leave Cable's arm and push depend
+   on the mode's registered control mode (section 7). Pressed against the
    conductor the vehicle does not move; once nothing holds it (the gripper
    opened, or it slipped off), a rise faster than 0.3 m/s for 0.1 s or 0.3 m
    above the push start turns the push into a zero vertical velocity hold for
@@ -651,6 +659,35 @@ saturation, no vertical motion while pressed, and no CableTakeoff sag.
 
 Mission package uses `px4_ros2_cpp` and custom mode executor wrappers.
 It is not only consuming telemetry; it attempts to own/drive mode behavior through explicit mode registration and action requests (arm/disarm/takeoff/land patterns in BT nodes).
+
+### PX4 must apply each mode's control mode
+
+px4_ros2 sends a mode's control mode (the flags of its setpoint type: offboard,
+position, velocity, altitude, climb rate, acceleration, attitude, rates,
+allocation) once, as one `config_control_setpoints` message right after the
+mode registers. PX4 subscribes to that topic best-effort over uXRCE-DDS and
+never asks for it again. When the message is lost, PX4 runs the mode with its
+default flags for the rest of the registration: without the offboard flag.
+In flight nothing shows it, but PX4's multicopter position controller takes a
+mode's upward trajectory setpoint as a take-off request only with that flag,
+so a mode that arms on the ground or on the cable never gets thrust: PX4 stays
+in its take-off state machine's ready-for-takeoff state at zero thrust. PX4's
+stick override of a mode (`COM_RC_OVERRIDE`) also depends on it. Soak-5 S014
+(2026-12-13, SIM) was this: Leave Cable registered at an activation without
+its control mode, armed on the cable, and its push failed after 8 s.
+
+`ControlModeConfigGuard` (`include/iii_drone_mission/px4/control_mode_config_guard.hpp`,
+used by every `ManeuverMode`, III Mission and the Custom Operation mode)
+compares PX4's `/fmu/out/vehicle_control_mode` with the registered flags while
+PX4 runs the mode (`vehicle_status.nav_state`; a control-mode sample older than
+the switch is not judged) and sends the registered `config_control_setpoints`
+again, every 0.5 s, until PX4 applies it. It logs a WARN at the first
+mismatch (`PX4 runs <mode> (nav_state N) without the control mode the mode
+registered (offboard 0 (registered 1))...`), a WARN every 5 s while it lasts
+and an INFO when PX4 applies it. While the mismatch lasts the mode executor
+refuses an arm (`Arming rejected: PX4 runs <mode> ...`); Leave Cable's arm
+retry (8 attempts, 1 s apart) follows the repair, which normally takes one
+PX4 commander cycle after the mode starts.
 
 ## 8. Catalog Operations
 
