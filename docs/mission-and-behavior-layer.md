@@ -681,16 +681,20 @@ its control mode, armed on the cable, and its push failed after 8 s.
 `ControlModeConfigGuard` (`include/iii_drone_mission/px4/control_mode_config_guard.hpp`,
 used by every `ManeuverMode`, III Mission and the Custom Operation mode)
 compares PX4's `/fmu/out/vehicle_control_mode` with the registered flags while
-PX4 runs the mode (each `vehicle_control_mode` sample is judged with the
-`vehicle_status` of its own PX4 commander cycle, which PX4 publishes right
-after it, so a mode switch never reads as a mismatch) and sends the registered `config_control_setpoints`
+PX4 runs the mode and sends the registered `config_control_setpoints`
 again, every 0.5 s, until PX4 applies it. It logs a WARN at the first
 mismatch (`PX4 runs <mode> (nav_state N) without the control mode the mode
 registered (offboard 0 (registered 1))...`), a WARN every 5 s while it lasts
 and an INFO when PX4 applies it. While the mismatch lasts the mode executor
 refuses an arm (`Arming rejected: PX4 runs <mode> ...`); Leave Cable's arm
-retry (8 attempts, 1 s apart) follows the repair, which normally takes one
-PX4 commander cycle after the mode starts.
+retry (8 attempts, 1 s apart) follows the repair. Each `vehicle_control_mode`
+sample is judged with the `vehicle_status` of its own PX4 commander cycle
+(PX4 publishes the status right after it), so switching out of the mode never
+reads as a mismatch; the cycle that switches to the mode is not judged either,
+since PX4 may publish the previous mode's flags in it (W7 n89-a, 2026-12-13).
+The first judged cycle is PX4's next republish, at most 0.5 s after the switch,
+so a lost control mode is repaired about 0.5 s after the mode starts (Leave
+Cable arms 2 s or more after it starts).
 
 ## 8. Catalog Operations
 
