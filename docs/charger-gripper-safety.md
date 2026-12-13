@@ -607,7 +607,12 @@ Never run SIM on the field laptop. Hand this to the workstation:
 >    the gripper OPEN accepted with PX4 airborne (the node log shows
 >    `OPEN sent`, with no `refused`, `withdrawn` or `OPERATOR OVERRIDE`);
 >    `gripper_commanded` goes from CLOSE to OPEN and board_status reaches 0
->    within 2.5 s; the release, then a slow descent.
+>    within 2.5 s; the release, then a slow descent. A
+>    `ControlModeConfigGuard: PX4 runs Leave Cable ... without the control
+>    mode` WARN means PX4 lost the mode's registered control mode (without its
+>    offboard flag PX4 never takes off from the cable, soak-5 S014): its INFO
+>    restore must follow before the arm, and the push must then succeed
+>    ([Mission and behavior layer](mission-and-behavior-layer.md), section 7).
 > 2. **Restarts, a PX4 reboot and the GUI's Open while perched.** Run
 >    `reach-charge-leave-experimental` again. While perched and disarmed in
 >    Cable Charging:
