@@ -679,8 +679,9 @@ its control mode, armed on the cable, and its push failed after 8 s.
 `ControlModeConfigGuard` (`include/iii_drone_mission/px4/control_mode_config_guard.hpp`,
 used by every `ManeuverMode`, III Mission and the Custom Operation mode)
 compares PX4's `/fmu/out/vehicle_control_mode` with the registered flags while
-PX4 runs the mode (`vehicle_status.nav_state`; a control-mode sample older than
-the switch is not judged) and sends the registered `config_control_setpoints`
+PX4 runs the mode (each `vehicle_control_mode` sample is judged with the
+`vehicle_status` of its own PX4 commander cycle, which PX4 publishes right
+after it, so a mode switch never reads as a mismatch) and sends the registered `config_control_setpoints`
 again, every 0.5 s, until PX4 applies it. It logs a WARN at the first
 mismatch (`PX4 runs <mode> (nav_state N) without the control mode the mode
 registered (offboard 0 (registered 1))...`), a WARN every 5 s while it lasts
