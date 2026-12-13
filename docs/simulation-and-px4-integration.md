@@ -255,9 +255,10 @@ never called again. With lockstep time frozen between simulation steps,
 timer thread (preempted between the callout and the lock) makes the window
 reachable.
 
-**What III does.** The Runtime API names the fault (`PX4 reports battery
-unhealthy (...)` in the arm refusal, a WARNING `iii_drone_runtime.px4_health`
-line when it appears) and the SIM harness's arm step names it too. Recovery:
+**What III does.** The Runtime API logs the stop itself (WARNING
+`iii_drone_runtime.px4_health`: "PX4's battery status stopped: none for 6.0 s
+..."), then names PX4's fault (`PX4 reports battery unhealthy (...)` in the
+arm refusal and a WARNING line when PX4 sets it) and the SIM harness's arm step names it too. Recovery:
 restart the SIM (PX4 SITL). PX4 is not changed here (third-party, no-touch);
 the fix belongs in PX4's `hrt_call_invoke` (re-enter a periodic entry only
 when its callout did not queue it again), or, for SIM and HIL only,
