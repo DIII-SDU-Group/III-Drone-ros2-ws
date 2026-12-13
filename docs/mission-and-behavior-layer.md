@@ -768,6 +768,33 @@ CLI and MCP only read it from the drone and ask the drone to change it.
   not accept the hold within 1.5 s (no authority, its service not there, no
   answer) the selection is refused and nothing is changed; the refusal says
   why and the executor logs it.
+- **Memory** (N93, soak-4b S022). A selection rebuilds the mission executor
+  (trees, modes, clients) on whichever executor thread takes the service call
+  (one thread per CPU: 4 on the Pi 5, 32 on the workstation), and the catalog
+  query the operator tools make around it builds the catalog document on
+  another; each briefly uses several MB there. glibc keeps what a thread frees
+  in that thread's arena, so every executor thread that once served one held
+  about 8-10 MB of free memory: soak-4b's mission_executor, one process for 29
+  activations, grew 240 -> 398 MB, in one step at most selections and flat in
+  flight, while its live heap stayed about 40 MB. The retention is bounded
+  by the executor threads: about 4 x 10 MB on the Pi 5, reached after a few
+  selections, and about 32 x 10 MB on the workstation. A selection loop on the
+  workstation reproduced it (211 -> 401 MB over 31 selections; `malloc_trim`
+  then 401 -> 243 MB). After every selection that reached the rebuild,
+  applied or refused, and after every catalog query made where a selection
+  could be (no mission running, the vehicle disarmed and landed), the
+  executor returns its free heap to the system (`malloc_trim(0)`, 5-60 ms:
+  it holds each arena's lock meanwhile, so never in flight) and logs it on
+  the `mission selected` line (an INFO line before a refusal, DEBUG after a
+  catalog query), for example `; 8.1 MB of free heap returned to the system
+  (resident 236.6 -> 228.5 MB; heap in use 39.2 MB, free in the allocator
+  121.4 MB; 27 ms)`. With it the same loop grew 217 -> 234 MB over 31
+  selections, and 217 -> 246 MB over 100, its growth per selection falling
+  from 0.7 to 0.1 MB (the heap in use rose 36.8 -> 42.9 MB, 135 KB per
+  selection at first and 9 KB at the end: caches filling, not a leak). A
+  `heap in use` that keeps rising over the selections of a
+  flight record is a leak; the flight's `resources.jsonl` has the RSS and
+  threads of every process at 1 Hz.
 
 `iii system boot` performs a simulation-only source/install preflight. It verifies
 the installed local catalog and its source-state attestation, runs an incremental
