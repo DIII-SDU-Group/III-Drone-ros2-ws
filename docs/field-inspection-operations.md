@@ -195,6 +195,20 @@ The capture takes only measured lines: while the mapper holds its lines
 refuses the capture, and the provider waits for measured samples until its
 timeout.
 
+**Too few lines.** The Runtime refuses a powerline capture while the mapper
+has fewer than 4 live lines. Every refused powerline capture (this one, a held
+estimate, or the provider's own reason) names the mapper's newest lines and
+where the aircraft was, on the GUI and in the flight record's Runtime API
+journal (`logs/journal/runtime_api.log`, WARNING `command rejected:
+powerline.overview.update`). For example: `at least 4 live powerline lines are
+required; the PL mapper has 1 live line (measured): id 1 at [-5.71, -1.50, 6.32]
+m (drone frame, in view); the vehicle is at [5.21, -4.78, 2.96] m (world),
+heading -27 deg, pose 0.1 s old`. The line positions are in the mapper's drone
+frame (x forward, z up from the aircraft). Few lines with the aircraft beside
+the corridor means it should move under or beside the conductors so that all
+of them are in the radar's view. Few lines with the aircraft under the
+conductors points at the radar or the mapper.
+
 **What is recorded.** The profile, the UTC capture time, the open flight-data
 flight, the source, the PX4 origin at capture, the receiver fix type and
 eph/epv, the fused eph/epv and dead-reckoning flag, and the line count.
