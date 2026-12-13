@@ -152,7 +152,9 @@ The morning measurement (section 4) settles it.
    threads still wake per message. The events executor would help the
    busiest of them too: the maneuver controller and the mission executor
    each take about 300 PX4 messages/s. That is an architecture change, so it
-   is **reported, not done**.
+   is **reported, not done**. Both replace timers while they spin, which
+   rclcpp 28.1.x's events executor can silently never service
+   ([runtime launch](runtime-launch-and-node-graph.md) section 5; N96).
 6. **Logging: negligible** in normal flight (under 0.05 % of a core;
    logging audit section 5). The risk is a fault storm (C1 at 200 lines/s),
    which N39 throttles.

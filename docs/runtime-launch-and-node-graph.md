@@ -450,6 +450,34 @@ lifecycle services and timers, from its wait set
 executor requests the rebuild that restores the group directly after every
 mutually exclusive callback. Use it for new multi-threaded III executables.
 
+Entities may be created and destroyed from any thread on a node that spins in
+III's `MultiThreadedExecutor`, rclcpp's `SingleThreadedExecutor` or
+`MultiThreadedExecutor`, or an rclpy executor: from a behavior-tree thread
+(the maneuver reference client's stop timer), an ingress thread, a
+lifecycle transition on another executor thread, or the constructor of an
+object built while the node spins. rclcpp adds the entity to its callback
+group and then triggers the node's and the group's notify guard conditions.
+Under rmw_fastrtps a guard-condition trigger stays set until a wait reports
+it, so the executor rebuilds its wait set after the entity exists, whether it
+was waiting, busy in callbacks or returning from a wait at that moment. The
+rebuild drops destroyed entities before it adds new ones, so a new entity at
+a destroyed one's address is added too. `iii_drone_core_executor_entity_wakeup_test`
+covers each interleaving for these executors, with the ingress pattern
+(a callback group spun by its own `SingleThreadedExecutor`), and so guards a
+change in rclcpp or the RMW.
+
+rclcpp's `EventsExecutor` (Jazzy, rclcpp 28.1.x) breaks that last part. Its
+entity collection is keyed by the entities' rcl handle addresses and does not
+drop destroyed entities first. A timer, subscription or service created after
+another one was destroyed, at the address the destroyed one had, is taken for
+the old entity and never serviced, with no log. Replacing a timer from another
+thread reproduces it every time (N96). Only the flight recorder uses it:
+rosbag2's recorder adds a subscription per new topic from its discovery thread
+while it spins, and destroys none until it stops. Do not move a node that
+replaces entities while it spins (the maneuver controller, the mission
+executor, any node with a stop or retry timer) onto the `EventsExecutor`.
+Core's `test/test_executor_rules.py` allows it only in the flight recorder.
+
 III Python processes spin their nodes on one thread (`SingleThreadedExecutor`
 or `rclpy.spin`) unless a callback must wait for another callback's result.
 rclpy's `MultiThreadedExecutor` defaults to one thread per CPU (4 on the Pi 5,
