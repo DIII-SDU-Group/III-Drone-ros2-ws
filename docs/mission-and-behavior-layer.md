@@ -537,7 +537,9 @@ thrust) runs the release decision, `CableLandingReleaseDecision`:
   gripper may have latched since its last frame (soak-4b S018, 2026-12-13:
   the last frame, OPEN, was 0.8 s old, the gripper had latched 0.36 s
   before the attempt ended, and the decision opened it). The decision waits
-  for the board's next frame; a board silent for 1.5 board periods is logged
+  for the board's next frame; a board silent for
+  `/control/maneuver_controller/cable_landing_board_fresh_frame_wait_s`
+  (1.5 s, read at each tick; Core's CLOSED re-check waits as long) is logged
   and counts as not known OPEN;
 - the board reports CLOSED (or no frame since the attempt): the gripper is commanded
   OPEN once PX4 reports the aircraft hovering on its own thrust (armed; not

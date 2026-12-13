@@ -95,7 +95,9 @@ executor's Land gate use):
   event (a failed attempt, contact, an OPEN command) uses only frames
   received after that event: the release decision after a failed landing,
   the release waits and Core's pre-failure CLOSED re-check. A board silent
-  past 1.5 board periods is not known OPEN (and not known CLOSED).
+  for `cable_landing_board_fresh_frame_wait_s` (1.5 s, 1.5 board periods;
+  runtime-editable, read at use) after the event is not known OPEN (and not
+  known CLOSED).
 - **Cable landing** (Core's CableLanding, one bundled maneuver):
   1. *Approach.* The line PID climbs to the conductor, never slower than
      `cable_landing_stall_min_commanded_ascent` (0.05 m/s), also while it
@@ -168,8 +170,9 @@ executor's Land gate use):
      after contact: the V gate, the conductor's position lost, the target
      changed), Core looks at the gripper. If the board has sent no frame
      since contact and its last frame is not a fresh CLOSED, Core first
-     ramps the push down to hover and waits up to 1.5 s (1.5 board periods)
-     for the next frame; a board still silent then counts as not CLOSED. If
+     ramps the push down to hover and waits up to
+     `cable_landing_board_fresh_frame_wait_s` (1.5 s) for the next frame; a
+     board still silent then counts as not CLOSED. If
      the gripper reports CLOSED, the landing restarts from the hold check, at
      most `cable_hold_check_max_reentries` (2) times. Otherwise, or once the
      cap is reached, the landing fails. No failure after contact ends the
