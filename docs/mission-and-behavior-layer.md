@@ -530,9 +530,16 @@ there, and Reach Cable fails instead of handing over to Cable Charging.
 A failed `CableLanding` (Core holds the aircraft in position on its own
 thrust) runs the release decision, `CableLandingReleaseDecision`:
 
-- the board reports OPEN in a fresh frame (an OPEN is always real, so the
-  gripper holds nothing): the gripper is commanded OPEN at once;
-- the board reports CLOSED (or no fresh frame): the gripper is commanded
+- the board reports OPEN in a frame received after the failed attempt ended
+  (an OPEN is always real, so the gripper holds nothing): the gripper is
+  commanded OPEN at once. A frame from before the attempt ended is no
+  evidence, however fresh: the board reports about once a second, and the
+  gripper may have latched since its last frame (soak-4b S018, 2026-12-13:
+  the last frame, OPEN, was 0.8 s old, the gripper had latched 0.36 s
+  before the attempt ended, and the decision opened it). The decision waits
+  for the board's next frame; a board silent for 1.5 board periods is logged
+  and counts as not known OPEN;
+- the board reports CLOSED (or no frame since the attempt): the gripper is commanded
   OPEN once PX4 reports the aircraft hovering on its own thrust (armed; not
   landed, maybe landed, in ground contact or free fall; at least 0.8 x the
   hover thrust) for 1 s without a break, within
@@ -546,7 +553,8 @@ or the node has no fresh PX4 thrust sample yet). An OPEN still refused after
 that ends the attempts in Hold where the aircraft is, like the deadline.
 After the OPEN the aircraft leaves the conductor only once the board
 confirms the release (`WaitCableLandingReleaseConfirmed`: fresh OPEN frames
-over a board period, as for a cable take-off), within
+over a board period, as for a cable take-off, all received after the OPEN
+command; earlier OPEN frames never confirm it), within
 `/behavior/cable_landing_release_confirm_timeout_s` from the OPEN; a board
 that still reports CLOSED by then ends the attempts in Hold where the
 aircraft is (no FlyToObject: flying away could drag the conductor). This

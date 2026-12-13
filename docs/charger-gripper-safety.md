@@ -85,7 +85,17 @@ executor's Land gate use):
   frame for 2.5 s) after the latch is a **latch loss**. The rule is read when a
   CLOSED run begins, so a run keeps the rule it started with.
 - **A release** (for CableTakeoff from the cable and for the node's OPEN gate)
-  is two consecutive fresh OPEN frames over a board period.
+  is two consecutive fresh OPEN frames over a board period. The mission's
+  release waits (Leave Cable and after a failed cable landing) count only
+  frames received after the OPEN command.
+- **A frame says nothing about what happened after it.** The board reports
+  about once a second, so a gripper can latch up to a second before the
+  board says so (soak-4b S018: latched 0.25 s after contact, reported
+  0.85 s after contact). A decision about what the gripper holds *after* an
+  event (a failed attempt, contact, an OPEN command) uses only frames
+  received after that event: the release decision after a failed landing,
+  the release waits and Core's pre-failure CLOSED re-check. A board silent
+  past 1.5 board periods is not known OPEN (and not known CLOSED).
 - **Cable landing** (Core's CableLanding, one bundled maneuver):
   1. *Approach.* The line PID climbs to the conductor, never slower than
      `cable_landing_stall_min_commanded_ascent` (0.05 m/s), also while it
@@ -154,10 +164,20 @@ executor's Land gate use):
   4. *Pre-failure re-check.* Before the landing fails (no CLOSED within
      `cable_landing_latch_push_timeout_s` (6 s), a rise-guard stop without a
      latch, an OPEN during the minimum push, PX4 no longer applying the push,
-     a failed hold check), Core looks at the gripper. If it still reports
-     CLOSED, the landing restarts from the hold check, at most
-     `cable_hold_check_max_reentries` (2) times. Otherwise, or once the cap is
-     reached, the landing fails.
+     a failed hold check, or any failure the maneuver's own checks find
+     after contact: the V gate, the conductor's position lost, the target
+     changed), Core looks at the gripper. If the board has sent no frame
+     since contact and its last frame is not a fresh CLOSED, Core first
+     ramps the push down to hover and waits up to 1.5 s (1.5 board periods)
+     for the next frame; a board still silent then counts as not CLOSED. If
+     the gripper reports CLOSED, the landing restarts from the hold check, at
+     most `cable_hold_check_max_reentries` (2) times. Otherwise, or once the
+     cap is reached, the landing fails. No failure after contact ends the
+     landing directly with the push still commanded (that cut the thrust
+     from up to 1.3 x hover to the position hold in one step). A gripper no
+     longer commanded CLOSE never re-enters the hold check: the push ramps
+     down and the landing fails. Only PX4 leaving offboard, disarming or
+     landing ends it at once (PX4 then no longer follows Core's reference).
 
   The landing **succeeds** when the hold check has passed with the gripper
   still CLOSED. It **fails** when the gripper is not CLOSED at the re-check,
@@ -674,7 +694,11 @@ Never run SIM on the field laptop. Hand this to the workstation:
 >      push and is the latch (no window); the OPEN frame (within the minimum
 >      push for 1010, in the hold check for 1110) fails the attempt after
 >      Core's pre-failure CLOSED re-check, and Core holds position; the
->      executor logs the release decision `the board reports OPEN` and the
+>      release decision waits for the board's next frame (the OPEN frame
+>      that failed the attempt is from before it ended) and logs `the board
+>      reports OPEN in a frame received ... after the failed attempt ended`
+>      (or, should PX4's own-thrust hover be confirmed first, `hovering on
+>      its own thrust`), and the
 >      gripper is opened (`OPEN sent` in the node log; a first refusal by
 >      the OPEN gate is retried), the board confirms the release
 >      (`the board confirms the release`); the next attempt
