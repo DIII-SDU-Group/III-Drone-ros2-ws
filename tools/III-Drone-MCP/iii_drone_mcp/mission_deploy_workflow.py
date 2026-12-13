@@ -11,6 +11,8 @@ import signal
 import time
 from typing import Any, Callable
 
+from iii_drone_interfaces.msg import ManeuverReasonCode
+
 from iii_drone_mcp.agent_tools import DroneAgentTools, ToolResult
 from iii_drone_mcp.fixture_ids import canonical_fixture_id, fixture_id_suggestions, normalize_fixture_id
 from iii_drone_mcp.simulation_frames import (
@@ -1646,25 +1648,43 @@ class MissionDeployWorkflow:
                            f"{last.get('validation_message') or 'no reason given'}",
             }
         detail = last.get("wait_message") or last.get("start_message") or "no reason given"
+        code = MissionDeployWorkflow._attempt_error_code(last)
         return {
             "step_suffix": "cable_aware_retries_exhausted",
-            "message": f"cable-aware fly-to-position retries exhausted: {detail}",
+            "message": f"cable-aware fly-to-position retries exhausted"
+                       f"{f' [reason_code={code}]' if code else ''}: {detail}",
+            "reason_code": code,
         }
 
+    # Failures a retry cannot change, by Core's stable reason code (the CustomOperation result's
+    # error_code, ManeuverReasonCode): the planner plans the same geometry again, and a target
+    # refused for its clearance or a missing overview stays refused. Until N92 (2026-12-13) this
+    # matched Core's message wording, which broke silently whenever Core reworded a message.
+    NON_RETRYABLE_CABLE_AWARE_CODES = frozenset({
+        ManeuverReasonCode.PLANNING_TIME_LIMIT,
+        ManeuverReasonCode.PLANNER_NO_PATH,
+        ManeuverReasonCode.PLANNER_FAILED,
+        ManeuverReasonCode.TARGET_TOO_CLOSE_TO_CONDUCTOR,
+        ManeuverReasonCode.NO_POWERLINE_OVERVIEW,
+    })
+
     @staticmethod
-    def _cable_aware_failure_should_stop_retrying(attempt_record: dict[str, Any]) -> bool:
-        text = json.dumps(attempt_record, default=str).lower()
-        planner_failure_markers = (
-            "a* failed",
-            "trajectory generation failed",
-            "failed to find a cable-safe path",
-            "cableawaretrajectoryplanner",
-            "stored powerline overview does not match simulation geometry",
-            "stored powerline overview validation timed out",
-            "cable-aware target violates stored powerline clearance",
-            "stored powerline target clearance validation timed out",
-        )
-        return any(marker in text for marker in planner_failure_markers)
+    def _attempt_error_code(attempt_record: dict[str, Any]) -> str:
+        """The failed goal's stable reason code in an attempt record ("" when none)."""
+        for key in ("wait_data", "start_data"):
+            data = attempt_record.get(key)
+            if isinstance(data, dict):
+                code = data.get("error_code") or (data.get("goal") or {}).get("error_code")
+                if code:
+                    return str(code)
+        return ""
+
+    @classmethod
+    def _cable_aware_failure_should_stop_retrying(cls, attempt_record: dict[str, Any]) -> bool:
+        # The workflow's own prechecks (overview validation, target clearance) refused or timed out.
+        if attempt_record.get("validation_success") is False or attempt_record.get("target_clearance_success") is False:
+            return True
+        return cls._attempt_error_code(attempt_record) in cls.NON_RETRYABLE_CABLE_AWARE_CODES
 
     @staticmethod
     def _tool_call_with_deadline(
@@ -1906,7 +1926,10 @@ class MissionDeployWorkflow:
             return state
         result = data.get("result") if isinstance(data.get("result"), dict) else {}
         cause = str(result.get("error") or data.get("error") or "").strip()
-        return f"{state}: {cause}" if cause else state
+        # Core's stable reason code (the step's record is greppable by it).
+        code = str(data.get("error_code") or result.get("error_code") or "").strip()
+        label = f"{state} [reason_code={code}]" if code else state
+        return f"{label}: {cause}" if cause else label
 
     @staticmethod
     def _vehicle_progress(tools: DroneAgentTools, target: dict[str, Any]) -> dict[str, Any]:

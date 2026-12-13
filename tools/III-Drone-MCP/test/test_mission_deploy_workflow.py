@@ -1072,6 +1072,48 @@ def test_a_refused_or_failed_goal_reports_its_cause(tmp_path, clock):
     assert result.message == f"failed: {reason}"
 
 
+def test_a_failed_goal_names_cores_reason_code(tmp_path, clock):
+    # N92: the step's record carries Core's stable reason code next to the message.
+    workflow = _workflow(tmp_path)
+    reason = "fly_to_position rejected: the straight path passes 0.36 m from stored conductor 4"
+    tools = _LegTools(clock, feedback_until=0.0, finish_at=0.5,
+                      result={"state": "failed", "error_code": "STRAIGHT_PATH_CONDUCTOR_GUARD",
+                              "result": {"success": False, "error": reason,
+                                         "error_code": "STRAIGHT_PATH_CONDUCTOR_GUARD"}})
+    result = workflow._wait_fly_goal_resilient(tools, "g", PYLON_2, operation_name="fly_to_position")
+    assert not result.success
+    assert result.message == f"failed [reason_code=STRAIGHT_PATH_CONDUCTOR_GUARD]: {reason}"
+
+
+# --- Retries decide on Core's reason code, not its wording (N92) --------------------------------
+
+@pytest.mark.parametrize("code", ["PLANNING_TIME_LIMIT", "PLANNER_NO_PATH", "PLANNER_FAILED",
+                                  "TARGET_TOO_CLOSE_TO_CONDUCTOR", "NO_POWERLINE_OVERVIEW"])
+def test_a_planner_or_target_failure_is_not_retried_whatever_its_wording(code):
+    record = {"validation_success": True, "target_clearance_success": True,
+              "wait_success": False, "wait_message": "failed: a reworded message",
+              "wait_data": {"state": "failed", "error_code": code}}
+    assert MissionDeployWorkflow._cable_aware_failure_should_stop_retrying(record)
+
+
+@pytest.mark.parametrize("code", ["TRANSIT_FOLLOWING_ERROR", "REFERENCE_LOSS", "CONTINUITY_REJECT", "", None])
+def test_other_failures_are_retried_even_when_their_text_names_the_planner(code):
+    # The old text markers ("a* failed", "cableawaretrajectoryplanner") no longer decide.
+    record = {"validation_success": True, "target_clearance_success": True,
+              "wait_success": False, "wait_message": "failed: CableAwareTrajectoryPlanner: A* failed",
+              "wait_data": {"state": "failed", "error_code": code}}
+    assert not MissionDeployWorkflow._cable_aware_failure_should_stop_retrying(record)
+
+
+def test_the_exhausted_reason_names_the_last_attempts_code():
+    reason = MissionDeployWorkflow._cable_aware_failure_reason
+    exhausted = reason([{"validation_success": True, "target_clearance_success": True,
+                         "wait_message": "failed: the vehicle stopped following its reference",
+                         "wait_data": {"error_code": "TRANSIT_FOLLOWING_ERROR"}}])
+    assert exhausted["reason_code"] == "TRANSIT_FOLLOWING_ERROR"
+    assert "[reason_code=TRANSIT_FOLLOWING_ERROR]" in exhausted["message"]
+
+
 # --- A leg ends on the operation's result (N86, 2026-12-12) ------------------------------------
 
 def test_a_leg_ends_on_its_result_the_pass_it_arrives_without_probing_or_cancelling(tmp_path, clock):

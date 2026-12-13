@@ -106,6 +106,22 @@ def test_live_checks_use_injected_status_and_fault_counts(tmp_path: Path) -> Non
     assert "final Runtime API status is not fresh landed/disarmed" in report["failures"]
 
 
+def test_a_continuity_fault_is_counted_by_its_reason_code(tmp_path: Path) -> None:
+    """The consumer's line carries reason_code=CONTINUITY_REJECT whatever its wording."""
+    run_dir = write_run(tmp_path, cycles=[cycle("2026-09-28T06:10:00+00:00")])
+    plan = json.loads((run_dir / "run_plan.json").read_text())
+    plan["started_at"] = "2026-09-28T06:00:00+00:00"
+    (run_dir / "run_plan.json").write_text(json.dumps(plan))
+    start = 1790575200  # 2026-09-28T06:00:00Z
+    lines = [f"[ERROR] [{start + 60}.1] [mission.custom_operation]: ManeuverReferenceClient::beginReferenceLossStop() "
+             "[reason_code=CONTINUITY_REJECT]: a reworded continuity fault after 0.184 s"]
+    report = endurance.evaluate(run_dir, target=endurance.Target("sim", "container", None),
+                                fetch_status=lambda host: {"freshness": "fresh", "latest": {}},
+                                log_lines=lambda t, d: lines, strict_warnings=False)
+    assert report["continuity_faults"]["reason_code=CONTINUITY_REJECT"] == 1
+    assert any("continuity faults" in failure for failure in report["failures"])
+
+
 def test_hil_observer_commands_go_over_ssh_with_bounded_options() -> None:
     target = endurance.Target("hil", "container", "192.0.2.10")
     command = target.observer_shell("true")

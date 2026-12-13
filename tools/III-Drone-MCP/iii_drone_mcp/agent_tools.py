@@ -152,6 +152,11 @@ class OperationGoalRecord:
     feedback_history: Any = None
     result: Any = None
     error: str | None = None
+    # The stable reason code of a failed goal (ManeuverReasonCode; the
+    # CustomOperation result's error_code). Decide on it, never on `error`.
+    error_code: str | None = None
+    # Core refused the underlying maneuver goal at admission.
+    goal_refused: bool = False
     ros_goal_id: str | None = None
 
 
@@ -1335,6 +1340,8 @@ class DroneAgentTools:
             "last_feedback_age_sec": last_feedback_age,
             "result": record.result,
             "error": record.error,
+            "error_code": record.error_code,
+            "goal_refused": record.goal_refused,
             "target_summary": record.target_summary,
             "reference_frame": record.reference_frame,
             "suggested_next_tools": ["operation.goal_status", "operation.goal_feedback", "operation.wait_goal", "operation.cancel_goal"],
@@ -1365,10 +1372,15 @@ class DroneAgentTools:
         elif status == GoalStatus.STATUS_CANCELED:
             record.state = "cancelled"
             record.cancelled_at = record.completed_at
+            record.error_code = str(getattr(result, "error_code", "") or "") or "CANCELLED"
         else:
             record.state = "failed"
             record.failed_at = record.completed_at
-            record.error = f"goal finished with status={status}"
+            # The operation's own message and stable code (empty from a head without codes).
+            detail = str(getattr(result, "error", "") or "")
+            record.error = f"goal finished with status={status}" + (f": {detail}" if detail else "")
+            record.error_code = str(getattr(result, "error_code", "") or "") or None
+            record.goal_refused = bool(getattr(result, "goal_refused", False))
 
     @staticmethod
     def _ros_goal_id(goal_handle: Any) -> str | None:

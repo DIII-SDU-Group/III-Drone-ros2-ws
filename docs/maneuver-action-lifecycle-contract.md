@@ -166,6 +166,7 @@ transit following-error limit for 2.0 s; 21.8 s into the maneuver, the vehicle a
 71.0 deg; the vehicle has stopped (0.02 m/s) while its reference moved on (0.45 m/s): it is most
 likely held by an obstacle, such as a conductor or a tree that the stored overview does not show.
 Action: the maneuver fails (TRANSIT_FOLLOWING_ERROR) and the vehicle holds its measured position
+[reason_code=TRANSIT_FOLLOWING_ERROR]
 ```
 
 (SIM, 2026-12-12, flight 2026-12-12_11-50-42Z: S006's crossing flown again
@@ -185,7 +186,8 @@ How the maneuver ends:
 
 - FlyToPosition, CableAwareFlyToPosition, FollowWaypointPath (and an object
   maneuver without a tracking session): the action fails at its next
-  evaluation (`failed after <t> s: TRANSIT_FOLLOWING_ERROR`). The client's stop
+  evaluation (`failed after <t> s [reason_code=TRANSIT_FOLLOWING_ERROR]:
+  TRANSIT_FOLLOWING_ERROR`). The client's stop
   on the failed result hovers at the measured position
   (`ManeuverReferenceClient::StopManeuver`): the vehicle holds where it is
   instead of chasing the reference. In a mission the action's failure branch
@@ -926,6 +928,92 @@ for its server and token and takes the executing cancel path. SIM soak S004
 Demo's waypoint path 0.45 s after it was accepted, while the scheduler quiesced
 the yaw alignment's hold; the outcome was correct but was logged as two WARN
 lines.
+
+## Refusal and Failure Reason Codes
+
+Every refusal and failure of a maneuver goal carries a stable,
+machine-readable reason code next to its operator-readable message. Clients
+decide on the code, never on the message: the message's wording changes with
+the code that produces it. Until 2026-12-13 the SIM harness chose its
+straight fallback by matching Core's target-refusal wording; Core reworded it
+(superproject 3aa49fd) and W7 5.7d broke silently for a day (N90, N92).
+
+The one definition is `iii_drone_interfaces/msg/ManeuverReasonCode.msg`
+(constants, `VERSION`); `iii_drone_contracts.maneuver_reasons` is its ROS-free
+mirror, and a Contracts test keeps the two equal. `VERSION` increases when a
+code is added; a code is never renamed, reused or removed. A client that
+receives a code it does not know treats it as `MANEUVER_FAILED` (or, refused
+at admission, `GOAL_REFUSED`) and shows the message. An empty code means
+none: a success, or a result from a head older than version 1.
+
+Where the code travels:
+
+| Carrier | Field | Notes |
+|---|---|---|
+| Every maneuver action result | `reason_code`, `reason` | empty on success; set on every failure, cancellation and pre-execution end |
+| `/control/maneuver_controller/goal_rejections` (`ManeuverGoalRejection`) | `reason_code`, `admission` | admission true: the goal was refused (no result follows); false: an accepted goal failed (its result follows with the same code) |
+| `CustomOperation` result | `error_code`, `goal_refused` | the underlying maneuver's code, or the operation's own (`CANCELLED`, `REFERENCE_OWNERSHIP_LOST`, `NOT_IN_CONTROL`, `INVALID_PARAMETERS`, ...) |
+| Runtime API operation result (`/operations/status`, the `result` operation event) | `error_code`, `goal_refused` | `iii_drone_contracts.CustomOperationResult` |
+| MCP operation goal records | `error_code`, `goal_refused` | `operation.goal_status` and the deploy workflow's step records |
+| Consumer fault (`ManeuverReferenceAck` with `STATUS_PAUSING`, `PauseReferenceStream`) | `reason_code` | `CONTINUITY_REJECT` or `REFERENCE_LOSS`; Core gives it to the maneuver it must abort |
+| Trajectory generator (`ComputeReferenceTrajectory` response) | `reason_code` | `PLANNING_TIME_LIMIT`, `PLANNER_NO_PATH`, `PLANNER_FAILED` |
+
+The codes (version 1):
+
+| Code | Raised by | When |
+|---|---|---|
+| `GOAL_REFUSED` | admission | a refusal with no more specific code |
+| `INVALID_PARAMETERS` | admission, Custom Operation | wrong maneuver type, invalid tolerance, duration, velocity, frame, request identity; unparsable operation arguments |
+| `VEHICLE_NOT_READY` | admission, execution | not armed, not in flight, no valid position, PX4 odometry incomplete, not on the target cable; disarmed or no longer flight-capable mid-maneuver |
+| `NOT_IN_CONTROL` | admission, execution, Custom Operation | PX4 not in the offboard / external mode, an operator's PX4-native mode, the Custom Operation deactivated or taken over by the sticks |
+| `GRIPPER_NOT_READY` | admission, Custom Operation | the gripper is not armed for a landing, or its release is not confirmed for a take-off |
+| `TARGET_INVALID` | admission | no target, wrong target type, target transform unavailable, outside the allowed geometry (alignment, distance, stand-off, frame) |
+| `TARGET_TOO_CLOSE_TO_CONDUCTOR` | admission (`cable_aware_fly_to_position`) | the cable-aware target rule (section "Cable-Aware Planner Clearance") |
+| `NO_POWERLINE_OVERVIEW` | admission (`cable_aware_fly_to_position`) | no stored powerline overview |
+| `STRAIGHT_PATH_CONDUCTOR_GUARD` | admission (`fly_to_position`, a waypoint path's entry leg) | the straight-path conductor guard |
+| `BELOW_MINIMUM_ALTITUDE` | admission | a target or waypoint below `minimum_target_altitude` above the ground estimate |
+| `SERVER_UNAVAILABLE` | admission, Custom Operation | the server or controller is not running, not started or marked unavailable; no server answered |
+| `MANEUVER_BUSY` | pre-execution, Custom Operation | the reference callback token or binding could not be taken; another operation owns admission |
+| `PLANNING_TIME_LIMIT` | execution (cable-aware) | the planner ran past `cable_aware_planning_time_limit_s` |
+| `PLANNER_NO_PATH` | execution (cable-aware) | A* and every detour found no cable-safe path |
+| `PLANNER_FAILED` | execution | any other planner or interpolation failure, or no answer within the limit and its allowance |
+| `TRANSIT_FOLLOWING_ERROR` | execution | the in-transit following-error guard tripped |
+| `TERMINAL_CLEARANCE_EXHAUSTED` | execution | the terminal hold's measured clearance is exhausted, or shrank below the active correction path |
+| `TERMINAL_TRACKING_FAILED` | execution | any other terminal-hold failure (authority exhausted, no convergence, stale or discontinuous odometry, an estimator reset) |
+| `OBJECT_TRACKING_FAILED` | execution | a FlyToObject / HoverByObject tracking session failed |
+| `CONTINUITY_REJECT` | execution (consumer) | the consumer rejected a reference outside its continuity envelope and the maneuver could not be rebased |
+| `REFERENCE_LOSS` | execution (consumer), Custom Operation | the consumer lost the reference (delivery deadline, invalid reference) and the maneuver could not be rebased |
+| `CONSUMER_RELEASED` | pre-execution, execution | a consumer release (Mission Exit, new run, mode deactivated, PX4 handoff) |
+| `CANCELLED` | pre-execution, execution, Custom Operation | the client cancelled |
+| `MANEUVER_REMOVED` | pre-execution, execution | the scheduler dropped the goal (a queue clear, a failed predecessor, a stopped server) |
+| `REFERENCE_OWNERSHIP_LOST` | Custom Operation | the operation could not keep or hand over reference ownership |
+| `MANEUVER_FAILED` | execution, Custom Operation | a failure with no more specific code |
+
+Inside Core, goal admission notes each refusal with its code
+(`NoteGoalRejectionReason(code, ...)`, the first one is kept); an execution
+notes its first failure (`ManeuverServer::noteFailure`), and the worker maps
+its terminal outcome to the result's code (`TerminalReasonNote`). The planner
+throws `CodedFailure`, whose code survives the plan summary appended to its
+message. The Custom Operation takes the result's own code and message;
+against a head without codes it falls back to the failure published on
+`goal_rejections`, then to `MANEUVER_FAILED`.
+
+**In the flight record.** Each line that logs a refusal or failure carries the
+code as one `reason_code=<CODE>` (in brackets), so the record is greppable by
+code: Core's `<maneuver> goal rejected [reason_code=...]`, `failed after <t> s
+[reason_code=...]`, `cancelled after`, `ended after`, the pre-execution lines,
+the following-error ERROR line, `terminal tracking failed [reason_code=...]`,
+the trajectory generator's `Trajectory computation failed [reason_code=...]`;
+the consumer's `beginReferenceLossStop() [reason_code=...]`; the Custom
+Operation's `failed after` / `cancelled after` / `operation refused` /
+`operation aborted` lines; the behavior-tree node's `Maneuver action aborted
+[reason_code=...]` and `Maneuver action failed [reason_code=...]`; the Runtime
+API's `Custom operation <op> failed after ... [reason_code=...]` journal line.
+The code is also in the `maneuver_server_execution_result` trace event and the
+behavior tree's `bt_action_result` / `bt_action_failure` events
+(`result_reason_code`). The codes mean the same on every profile; on `real`,
+`opti_track` and `hil` (INFO logging) every one of these lines is INFO or
+above.
 
 ## Failure Semantics
 

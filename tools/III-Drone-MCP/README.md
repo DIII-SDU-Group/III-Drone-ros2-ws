@@ -165,8 +165,20 @@ at use, before the goal is sent (and refuses without a stored overview, which
 Core would skip); Core checks the leg again at goal admission. Until 2026-12-12
 the workflow refused any leg that came nearer to a conductor than its ends,
 however far away (a leg 3.2 m from every conductor). A refused or failed leg
-fails its step with the Custom Operation's error, for example Core's rejection
-reason, never with a bare `failed`.
+fails its step with the Custom Operation's error and Core's stable reason code,
+for example `failed [reason_code=STRAIGHT_PATH_CONDUCTOR_GUARD]: fly_to_position
+rejected: ...`, never with a bare `failed`.
+
+A cable-aware leg that fails is retried (`--cable-aware-fly-attempts`) unless a
+retry cannot change the outcome. That is decided on Core's reason code (the
+goal's `error_code`), never on the message: `PLANNING_TIME_LIMIT`,
+`PLANNER_NO_PATH`, `PLANNER_FAILED` (the planner plans the same geometry
+again), `TARGET_TOO_CLOSE_TO_CONDUCTOR` and `NO_POWERLINE_OVERVIEW`, or the
+workflow's own overview or target-clearance precheck refused. Until
+2026-12-13 this matched Core's wording (`"a* failed"`, `"trajectory generation
+failed"`, ...), which a reworded Core message would have broken silently (N92).
+The codes: [maneuver action lifecycle contract](../../docs/maneuver-action-lifecycle-contract.md),
+section "Refusal and Failure Reason Codes".
 
 The staging pose (`mid_corridor_taken_off_conductors_visible`) is about 1.9 m
 below SIM's lowest conductor, inside the 2.1 m the cable-aware precheck requires
@@ -253,8 +265,12 @@ feedback, result, wait, cancel, and list tools. Important fields are:
 `goal_id`, `mcp_session_id`, `ros_goal_id`, `action_name`, `accepted`, `state`,
 `started_at`, `accepted_at`, `completed_at`, `cancel_requested_at`,
 `cancelled_at`, `failed_at`, `feedback_count`, `last_feedback`,
-`last_feedback_at`, `result`, `error`, `target_summary`, `reference_frame`,
-and `suggested_next_tools`.
+`last_feedback_at`, `result`, `error`, `error_code`, `goal_refused`,
+`target_summary`, `reference_frame`, and `suggested_next_tools`. `error_code` is
+Core's stable reason code of a failed or cancelled goal (the Custom Operation
+result's `error_code`, `ManeuverReasonCode`; null from a head without codes),
+and `goal_refused` is true when Core refused the underlying goal at admission.
+Decide on the code, never on `error`'s wording.
 
 Object targets (`operation.fly_to_object`, `operation.hover_by_object`):
 `target` is `{target_id, target_type, reference_frame_id, target_transform}`.
