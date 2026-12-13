@@ -352,7 +352,9 @@ hover-by-object floors and the reference-loss stop. The mission's take-off and
 `StoreMissionOrigin` read it too. Core has no terrain model and no downward
 range sensor, so the estimate is the altitude at which the vehicle last rested
 on the ground, disarmed (the mean of the last `ground_estimate_window_size`
-samples, one every `ground_estimate_update_period_ms`). Until the first rest
+samples, one every `ground_estimate_update_period_ms` of the odometry samples'
+own times). Every odometry sample is offered whatever the drone location;
+the first disarmed sample after a flight is evaluated at once. Until the first rest
 after Core starts it is 0 m, the height of the local frame's origin, which
 PX4 sets where its estimator started (normally on the ground at power-on).
 
@@ -403,6 +405,15 @@ vehicle whose hover on the cable ended (target cleared, latch holding) learn
 the conductor's height as ground and then report itself on the ground. The
 soak harness now moves off the line before its Land (the soak runner's
 README).
+
+Until 2026-12-13 a sample was also taken only while the awareness's
+`has_found_initial_location_` held. A disarmed vehicle above the landed
+threshold (on a conductor, on terrain higher than the take-off point) toggles
+it on every location update, and both a vehicle status and an odometry update
+run one, so whether such a rest was evaluated at all depended on how PX4's
+messages interleaved (a lock-step test never evaluated it; the wall-time test
+failed 3 of 6 runs). In the field that could leave a rest on terrain up to the
+rise limit unlearned, or a rest on a conductor without its WARN.
 
 **In the field.** A PX4 Land (RC or QGC) over the line can put the aircraft
 on a conductor; the WARN line says so, and the estimate keeps the ground it
