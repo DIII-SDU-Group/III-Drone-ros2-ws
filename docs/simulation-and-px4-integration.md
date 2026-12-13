@@ -220,3 +220,46 @@ The III daemon monitors FMU topic heartbeats exposed through the bridge. PX4 SIT
 ## 7. Compatibility Observations
 
 Repository docs/scripts reference multiple simulation naming variants (`gazebo-classic` and `gz`/Garden style), indicating transition history in simulation stack that should be standardized for current operational baseline.
+
+## 8. Known PX4 SITL Defect: The Battery Stops At An Arm
+
+SIM and HIL only (the PX4 SITL on the workstation); the FMU of the `real` and
+`opti_track` aircraft runs NuttX, whose timer callouts run in the timer
+interrupt, and is not affected.
+
+**Symptom.** At an arm, PX4's simulated battery (`battery_simulator`) and
+`system_power_simulator` stop for good: `/fmu/out/battery_status` ends at the
+arm, PX4 sets `battery_unhealthy` five seconds later ("Preflight Fail: Battery
+unhealthy", "Failsafe activated" with a warning only, in the air), and from the
+next landing PX4 refuses every arm until PX4 SITL restarts. In flight the SIM
+charger board falls back to its fixed 24.0 V (`fallback_battery_voltage_v`)
+and publishes `/payload/charger_gripper/px4_battery_source_fresh` false.
+Seen once in about 22 GB of SITL logs: soak-6b S023 (2026-12-13, ULog
+`13_42_04.ulg`, a heavily loaded host). The ULog shows it: `battery_status`
+and `system_power` end within 10 ms of the arm, and the post-flight perf
+counters show `battery_simulator: cycle` and `system_power_simulator: cycle`
+at 2 events while every other module ran on.
+
+**Cause.** A race in PX4's POSIX high-resolution timer
+(`platforms/posix/src/px4/common/drv_hrt.cpp`, `hrt_call_invoke`). The callout
+of a periodic entry runs with the timer lock released. `gyro_calibration`
+(started in SITL by `IMU_GYRO_CAL_EN`) changes its own interval at the
+disarmed-to-armed transition (`ScheduleOnInterval(10_s)`, from its work-queue
+thread). When that thread takes the lock inside the callout's window,
+`hrt_call_internal` queues the entry, and `hrt_call_invoke` then queues it a
+second time (`hrt_call_enter` for every periodic entry). The second insertion
+relinks the singly linked callout queue behind the entry's new deadline: the
+entries between its two positions, the two 100 Hz simulators, are unlinked and
+never called again. With lockstep time frozen between simulation steps,
+`deadline <= now` holds and the entry lands 10 s later, past them. A CPU-starved
+timer thread (preempted between the callout and the lock) makes the window
+reachable.
+
+**What III does.** The Runtime API names the fault (`PX4 reports battery
+unhealthy (...)` in the arm refusal, a WARNING `iii_drone_runtime.px4_health`
+line when it appears) and the SIM harness's arm step names it too. Recovery:
+restart the SIM (PX4 SITL). PX4 is not changed here (third-party, no-touch);
+the fix belongs in PX4's `hrt_call_invoke` (re-enter a periodic entry only
+when its callout did not queue it again), or, for SIM and HIL only,
+`IMU_GYRO_CAL_EN = 0` removes the one SITL module that reschedules itself at
+an arm.

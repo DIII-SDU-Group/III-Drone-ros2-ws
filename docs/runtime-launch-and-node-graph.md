@@ -520,6 +520,11 @@ while any **hold** is active.
   PX4 firmware carries that event in its metadata, which the pinned PX4 does
   not for III's ids. The reasons are in `iii system status`, the GUI and the
   authority's log.
+- **PX4's own checks.** A refusal by PX4's own health and arming checks (not
+  an III hold) is named by the Runtime API from PX4's `FailsafeFlags`
+  ("PX4 arming checks have not passed: PX4 reports battery unhealthy ...")
+  and logged once per change at WARNING by `iii_drone_runtime.px4_health`
+  (`src/III-Drone-Runtime/README.md`).
 - **PX4 or the agent absent.** The registration runs on its own thread and
   node: while nothing publishes PX4's arming check requests it waits; once
   PX4 is there it registers (retrying every 5 s when PX4 refuses). A PX4
