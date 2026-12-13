@@ -628,6 +628,41 @@ it, `stopped`, `exited`) and `state_detail`; the CLI, the GUI and the MCP show
 it, so a service that is still starting is never shown as `not running` or
 `dead`.
 
+### A transition that takes long: which component waits on what
+
+The daemon's step shows that a node's transition is still running, not why.
+The node says why in its own log (its `output.log` in the flight record, and
+`/rosout`):
+
+- The transition callbacks of the maneuver controller (configure, activate,
+  deactivate, cleanup), the trajectory generator (activate, deactivate) and
+  the mission executor (activate, deactivate) name the step they are in. One
+  still running after 2 s (the mission executor's activate: 10 s, PX4 mode
+  registration takes a few seconds) logs a WARN, again every 5 s: `ManeuverControllerNode::on_deactivate() has
+  taken 4.0 s: waiting on step 'stopping the combined drone awareness handler
+  (joins its odometry ingress thread)' for 3.9 s`; when it ends, an INFO gives
+  its total. A fast transition logs nothing.
+- A component that stops an executor thread of its own (the awareness
+  handler's odometry ingress, the mission executor's odometry ingress, the
+  overview providers' sensor ingress, the mode executor's Mission Exit
+  monitor, the Custom Operation's odometry ingress, the flight recorder on a
+  stop signal) logs a WARN after 1 s and every 5 s while it waits: `CombinedDroneAwarenessHandler:
+  stopping: waited 1.0 s for its odometry ingress executor thread to leave
+  spin() (spin() not yet entered or a callback on it not returned; cancel sent
+  20 times)`.
+
+Before N94 (2026-12-13) such a stop could wait forever. rclcpp's
+`Executor::cancel()` (Jazzy, 28.1.x) is lost when it comes before the
+executor's thread has entered `spin()`: a deactivate right after an activate,
+with the CPUs busy, left the maneuver controller's `on_deactivate` (or the
+process's exit) waiting on a thread that spun on. Every such stop now goes
+through `iii_drone::utils::ExecutorThread` / `CancelUntilSpinEnds`
+(`iii_drone_core/utils/executor_thread.hpp`), which sends the cancel again
+every 50 ms until `spin()` has returned and then joins the thread. Supervision
+deactivates and reactivates the maneuver controller on a warm restart
+(`iii system restart --select-nodes maneuver_controller`) and on automatic
+recovery (section 10), on every profile.
+
 ## 10. Automatic recovery
 
 An entity that `iii system start` brought up and that goes down on its own is
