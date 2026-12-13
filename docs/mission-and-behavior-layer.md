@@ -671,8 +671,10 @@ default flags for the rest of the registration: without the offboard flag.
 In flight nothing shows it, but PX4's multicopter position controller takes a
 mode's upward trajectory setpoint as a take-off request only with that flag,
 so a mode that arms on the ground or on the cable never gets thrust: PX4 stays
-in its take-off state machine's ready-for-takeoff state at zero thrust. PX4's
-stick override of a mode (`COM_RC_OVERRIDE`) also depends on it. Soak-5 S014
+in its take-off state machine's ready-for-takeoff state at zero thrust. (PX4's
+own stick override would need the flag only with `COM_RC_OVERRIDE`'s offboard
+bit, which the real and opti_track baselines do not set; III's stick takeover
+does not depend on it.) Soak-5 S014
 (2026-12-13, SIM) was this: Leave Cable registered at an activation without
 its control mode, armed on the cable, and its push failed after 8 s.
 
