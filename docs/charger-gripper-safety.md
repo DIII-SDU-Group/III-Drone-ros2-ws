@@ -94,6 +94,27 @@ executor's Land gate use):
      `cable_landing_gripper_capture_z`; or a stall near the conductor (the
      measured climb below `cable_landing_stall_velocity_fraction` (0.5) x the
      commanded one for `cable_landing_stall_hold_s` (0.3 s)).
+     Within `cable_landing_safety_zone_radius` of the conductor the approach
+     also fails on its motion margins: the velocity across the conductor
+     (`cable_landing_safety_margin_max_xy_velocity`, 0.5 m/s), the yaw error
+     (`cable_landing_safety_margin_max_yaw_error`) and the yaw rate
+     (`cable_landing_safety_margin_max_yaw_rate`). They judge the approach
+     only and stop at contact. After contact the aircraft's motion is the
+     contact's: the gripper's V centres the conductor, and once the gripper
+     has latched the aircraft swings on the conductor under the push. The
+     board reports the latch only with its next frame (about 1 Hz), 0.1 s to
+     1 s later. In 402 SIM landings the velocity across the conductor stayed
+     at or below 0.042 m/s up to the latch, and reached 0.57 m/s between the
+     latch and its first CLOSED frame (soak-4b cycle 105, S018: the 0.5 m/s
+     margin failed a landing whose gripper had latched 0.36 s before and
+     reported CLOSED 0.24 s after). The two windy field approaches of
+     2026-12-08 reached 0.18 m/s. From contact on, the V gate (the conductor
+     inside the gripper), the rise guard, the push timeout and the CLOSED
+     re-check bound the push. Every safety-margin failure line names the
+     phase (and the time since contact), the board state, the conductor
+     estimate (live or frozen, its age, how far its last update moved it)
+     and the reference, so the record alone tells contact motion from an
+     estimate jump or a reference kink.
   2. *Push.* An open-loop upward acceleration of
      `cable_push_thrust_over_hover` (1.3) x the hover thrust measured before
      the landing, capped by `cable_push_max_thrust`, ramped by
