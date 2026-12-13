@@ -234,8 +234,14 @@ unhealthy", "Failsafe activated" with a warning only, in the air), and from the
 next landing PX4 refuses every arm until PX4 SITL restarts. In flight the SIM
 charger board falls back to its fixed 24.0 V (`fallback_battery_voltage_v`)
 and publishes `/payload/charger_gripper/px4_battery_source_fresh` false.
-Seen once in about 22 GB of SITL logs: soak-6b S023 (2026-12-13, ULog
-`13_42_04.ulg`, a heavily loaded host). The ULog shows it: `battery_status`
+Seen twice on int3 on 2026-12-13, and in none of the about 22 GB of int3
+SITL logs before: soak-6b S023 (ULog `13_42_04.ulg`, a heavily loaded host;
+the next activation's arm timed out) and N95's verification soak (ULog
+`15_59_48.ulg`, at the harness's arm; the mission activation after the
+staging was refused with "inspection preflight failed: Fresh flight battery
+telemetry: not ready"). 150 ground arms with PX4 pinned to one CPU beside a
+busy worker did not hit it: the race needs the two threads to run in
+parallel. The ULog shows it: `battery_status`
 and `system_power` end within 10 ms of the arm, and the post-flight perf
 counters show `battery_simulator: cycle` and `system_power_simulator: cycle`
 at 2 events while every other module ran on.
