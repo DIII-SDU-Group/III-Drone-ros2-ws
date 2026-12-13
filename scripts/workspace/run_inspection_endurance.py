@@ -48,7 +48,9 @@ CONTAINER_WS = "/home/iii/ws"
 PI_WS = "/home/iii/ws"
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
                "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3"]
-CONTINUITY_FAULT_MARKERS = ("continuity envelope", "committed rebased")
+# A continuity fault: the consumer's stable reason code (ManeuverReasonCode,
+# its beginReferenceLossStop line), and the wording of heads without codes.
+CONTINUITY_FAULT_MARKERS = ("reason_code=CONTINUITY_REJECT", "continuity envelope", "committed rebased")
 PROCESS_READY_TIMEOUT_SEC = 20.0
 MAX_CHARGING_TO_LEAVE_SEC = 90.0
 # The passive observer must outlast the driver's own bounded prelude (possible

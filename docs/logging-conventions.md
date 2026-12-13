@@ -54,6 +54,13 @@ consequence or the next action ("holding last reference", "retrying in 2 s",
 records: mission ID, maneuver request ID, node name, hold owner, command
 request ID. A message that ends in a bare `failed.` says nothing.
 
+A maneuver refusal or failure line (Core, the Custom Operation, the behavior
+tree's maneuver nodes, the Runtime API) carries the stable reason code as one
+`[reason_code=<CODE>]` (`ManeuverReasonCode`), so the flight record is
+greppable by code whatever the message's wording
+([maneuver action lifecycle contract](maneuver-action-lifecycle-contract.md),
+"Refusal and Failure Reason Codes").
+
 **One decision, one line.** The component that decides logs the decision
 once, with the reason; callees return reasons instead of logging their own
 warnings (a maneuver server's `NoteGoalRejectionReason`, logged once by

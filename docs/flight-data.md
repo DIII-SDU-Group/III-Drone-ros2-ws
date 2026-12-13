@@ -616,6 +616,14 @@ the flight record, so a late result shows where it waited:
    operation status turns terminal (a WARNING for `failed` or `cancelled`,
    with the error).
 
+A refusal or failure carries Core's stable reason code as one
+`[reason_code=<CODE>]` in each of these lines (Core's `failed after <s> s
+[reason_code=...]`, the Custom Operation's and the Runtime API's `failed after
+... [reason_code=...]`), so `grep -r reason_code=TARGET_TOO_CLOSE_TO_CONDUCTOR
+logs/` finds every such refusal of a flight whatever its wording. The codes:
+[maneuver action lifecycle contract](maneuver-action-lifecycle-contract.md),
+section "Refusal and Failure Reason Codes".
+
 The MCP's goal records (`operation.goal_status`, and each leg's step in a
 deploy workflow's `status.json`) carry `completed_at`, the time the result
 reached the MCP (a fly leg's wait spins for the result, so it takes it on
