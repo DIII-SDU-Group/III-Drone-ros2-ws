@@ -57,6 +57,10 @@ test `slow` only on that ground, and only when FULL keeps it: CI runs FULL on
   and in any ROS Python package that has them. Prefer a judgement that load
   cannot change (an overlap, an operation count, a ratio against a baseline
   measured beside it) to an absolute time, and mark the test `timing` as well.
+  Tests that load every CPU on purpose (Core's `lifecycle_restart` and
+  `executor_thread` tests, Mission's `overview_provider_lifecycle_cycles`:
+  lifecycle Start/Stop cycles under load, N94) are labelled `timing` too, so
+  their load never lands on another test.
 - Isolation: every stage runs in a ROS domain taken through
   `domain_coordinator` and held for the stage, and a Gazebo partition of its
   own (`suite_plan.py isolate`); every pytest process (each xdist worker too)
