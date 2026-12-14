@@ -19,6 +19,8 @@ import json
 import math
 import os
 import shutil
+import signal
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -629,6 +631,59 @@ MOTION_PARAMETER_NAMES: dict[str, str] = {
 }
 
 
+def exact_topic_record_command(output_dir: Path, topics: Sequence[str] = RECORD_TOPICS) -> list[str]:
+    """The dataset bag's ``ros2 bag record`` command: exactly ``topics``."""
+    return ["ros2", "bag", "record", *topics, "-o", str(output_dir)]
+
+
+class ExactTopicBagRecorder:
+    """The dataset's own exact-topic bag, separate from the flight data bag.
+
+    The system daemon records one bag per flight with the profile's topic list
+    (docs/flight-data.md), and that bag spans the whole flight. A dataset scenario
+    needs exactly ``RECORD_TOPICS`` (including simulation ground truth) from
+    the post-reset pre-roll to the post-roll, so it records its own bag.
+    """
+
+    def __init__(self, output_dir: Path, log_path: Path, topics: Sequence[str] = RECORD_TOPICS) -> None:
+        self.output_dir = output_dir
+        self.log_path = log_path
+        self.command = exact_topic_record_command(output_dir, topics)
+        self.process: subprocess.Popen[bytes] | None = None
+
+    def start(self, startup_grace_sec: float = 1.5) -> None:
+        if self.output_dir.exists():
+            raise RuntimeError(f"bag output already exists: {self.output_dir}")
+        self.output_dir.parent.mkdir(parents=True, exist_ok=True)
+        self.log_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.log_path.open("ab") as log:
+            self.process = subprocess.Popen(
+                self.command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+        time.sleep(startup_grace_sec)
+        if self.process.poll() is not None:
+            raise RuntimeError(
+                f"exact-topic rosbag exited immediately (returncode {self.process.returncode}); see {self.log_path}"
+            )
+
+    def stop(self, timeout_sec: float = 20.0) -> None:
+        process, self.process = self.process, None
+        if process is None or process.poll() is not None:
+            return
+        # SIGINT lets rosbag2 close the writer and write metadata.yaml.
+        for sig, wait_sec in ((signal.SIGINT, timeout_sec), (signal.SIGTERM, 3.0), (signal.SIGKILL, 3.0)):
+            try:
+                os.killpg(process.pid, sig)
+            except ProcessLookupError:
+                return
+            try:
+                process.wait(timeout=wait_sec)
+                return
+            except subprocess.TimeoutExpired:
+                continue
+        raise RuntimeError(f"exact-topic rosbag did not stop: pid {process.pid}")
+
+
 def read_bag_metadata(metadata_path: Path) -> dict[str, Any]:
     try:
         import yaml
@@ -1041,7 +1096,7 @@ class DatasetRunner:
                 "udpin://0.0.0.0:14540",
             ),
         )
-        self._recording_id: str | None = None
+        self._bag_recorder: ExactTopicBagRecorder | None = None
         self._original_motion: dict[str, Any] = {}
         self._geometry_mapped_to_live_ros = False
 
@@ -1361,26 +1416,20 @@ class DatasetRunner:
             self.require(future.result(), f"PX4 {command}")
 
     def start_bag(self, scenario_dir: Path, recording_id: str) -> None:
-        bag_dir = scenario_dir / "bag"
-        if bag_dir.exists():
-            raise RuntimeError(f"bag output already exists: {bag_dir}")
-        result = self.tools.rosbag_record(
-            "start", recording_id=recording_id, output_dir=str(bag_dir), all_topics=False,
-            topics=list(RECORD_TOPICS), include_hidden_topics=False, startup_grace_sec=1.5,
+        recorder = ExactTopicBagRecorder(
+            scenario_dir / "bag", self.run_dir / "runtime" / "rosbag_logs" / f"{recording_id}.log",
         )
-        self.require(result, "start exact-topic rosbag")
-        self._recording_id = recording_id
+        recorder.start(startup_grace_sec=1.5)
+        self._bag_recorder = recorder
 
     def stop_bag(self) -> None:
-        if self._recording_id is None:
-            return
-        recording_id = self._recording_id
-        self._recording_id = None
-        self.require(self.tools.rosbag_record("stop", recording_id=recording_id, timeout_sec=20), "stop rosbag")
+        recorder, self._bag_recorder = self._bag_recorder, None
+        if recorder is not None:
+            recorder.stop(timeout_sec=20)
 
     def safe_recover(self) -> None:
         try:
-            if self._recording_id is not None:
+            if self._bag_recorder is not None:
                 self.stop_bag()
         except Exception:
             pass

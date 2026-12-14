@@ -16,6 +16,7 @@ import rclpy
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 
 from iii_drone_interfaces.msg import MissionModeStatus, StringStamped
+from iii_drone_mcp import flight_layout
 from iii_drone_mcp.agent_tools import DroneAgentTools, ToolResult
 from iii_drone_mcp.simulation_observation import load_geometry
 
@@ -39,7 +40,6 @@ CRITICAL_NODES = [
     "mission_executor",
     "pl_mapper",
     "powerline_overview_provider",
-    "rosbag_recorder",
     "tf",
     "trajectory_generator",
 ]
@@ -47,6 +47,15 @@ CRITICAL_NODES = [
 
 class SuiteFailure(RuntimeError):
     pass
+
+
+def _not_before(value: Any, reference: str) -> bool:
+    """``value`` (ISO UTC) is at or after ``reference``, at second resolution."""
+    moment = flight_layout.parse_utc(value)
+    floor = flight_layout.parse_utc(reference)
+    if moment is None or floor is None:
+        return moment is not None
+    return moment >= floor.replace(microsecond=0)
 
 
 def mission_attempt_completed(
@@ -74,6 +83,8 @@ class ScenarioAttempt:
     failure: str | None = None
     workflow_id: str | None = None
     environment_started_at: str | None = None
+    # The catalog mission the attempt ran (seen active on /mission/status).
+    mission_id: str | None = None
     events: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -244,11 +255,10 @@ class MissionScenarioSuite:
             ),
         )
         self._assert_no_active_operations(attempt)
-        self._assert_no_active_rosbag(attempt)
+        self._assert_attempt_recorded(attempt)
 
     def _reset_environment(self, attempt: ScenarioAttempt) -> None:
         self._call_allow_failure(attempt, "operation_cancel_all", self.tools.cancel_all_operation_goals(timeout_sec=5.0, reason="scenario reset"))
-        self._call_allow_failure(attempt, "rosbag_stop", self.tools.rosbag_record(command="stop", timeout_sec=10.0))
         self._call_allow_failure(attempt, "system_shutdown", self.tools.system("shutdown", timeout_sec=90.0))
         self._assert_tool_success(attempt, "system_daemon_restart", self.tools.system("daemon_restart", timeout_sec=30.0))
         self._assert_tool_success(
@@ -297,31 +307,36 @@ class MissionScenarioSuite:
         }
         saw_reach_active = False
         saw_leave_success = False
-        qos_profile = self._transient_local_qos()
+        mission_qos_profile = self._transient_local_qos()
+        # Mission status is retained, while individual PX4-mode status
+        # publishers intentionally use the default volatile QoS.  Using the
+        # retained profile for both creates an incompatible subscription and
+        # makes an otherwise successful lifecycle invisible to this observer.
+        mode_qos_profile = self._volatile_reliable_qos()
         subscriptions = [
             self.tools.node.create_subscription(
                 MissionModeStatus,
                 "/mission/status",
                 lambda message: latest_mission.__setitem__("message", message),
-                qos_profile,
+                mission_qos_profile,
             ),
             self.tools.node.create_subscription(
                 StringStamped,
                 "/mission/modes/reach_cable/status",
                 lambda message: latest_modes.__setitem__("reach_cable", self._parse_mode_status_message(message)),
-                qos_profile,
+                mode_qos_profile,
             ),
             self.tools.node.create_subscription(
                 StringStamped,
                 "/mission/modes/cable_charging/status",
                 lambda message: latest_modes.__setitem__("cable_charging", self._parse_mode_status_message(message)),
-                qos_profile,
+                mode_qos_profile,
             ),
             self.tools.node.create_subscription(
                 StringStamped,
                 "/mission/modes/leave_cable/status",
                 lambda message: latest_modes.__setitem__("leave_cable", self._parse_mode_status_message(message)),
-                qos_profile,
+                mode_qos_profile,
             ),
         ]
         try:
@@ -335,6 +350,8 @@ class MissionScenarioSuite:
                 mission_msg = latest_mission["message"]
                 if mission_msg is not None:
                     last_mission = self.tools._message_to_plain_dict(mission_msg)
+                    if last_mission.get("mission_active") and last_mission.get("active_catalog_id"):
+                        attempt.mission_id = str(last_mission["active_catalog_id"])
 
                 mode_statuses = dict(latest_modes)
                 last_mode = {key: value for key, value in mode_statuses.items() if value}
@@ -401,6 +418,15 @@ class MissionScenarioSuite:
             depth=1,
         )
 
+    @staticmethod
+    def _volatile_reliable_qos() -> QoSProfile:
+        return QoSProfile(
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.VOLATILE,
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+        )
+
     def _take_message(self, topic: str, message_type: Any, timeout_sec: float, *, required: bool) -> Any:
         return self.tools._take_message(topic, message_type, timeout_sec, required=required)
 
@@ -416,22 +442,45 @@ class MissionScenarioSuite:
         if data.get("active"):
             raise SuiteFailure(f"operation goal still active: {data}")
 
-    def _assert_no_active_rosbag(self, attempt: ScenarioAttempt) -> None:
-        status = self.tools.rosbag_record(command="status", timeout_sec=5.0)
-        self._record_event(attempt, "rosbag_status", status)
-        if not status.success:
-            raise SuiteFailure(f"rosbag status failed: {status.message}")
-        data = status.data if isinstance(status.data, dict) else {}
-        if data.get("active") or data.get("recording"):
-            raise SuiteFailure(f"rosbag still active: {data}")
+    def _assert_attempt_recorded(self, attempt: ScenarioAttempt) -> None:
+        # Recording is automatic: the system daemon keeps one record per
+        # flight (docs/flight-data.md). The attempt must lie in a flight
+        # whose bag exists, and the mission it ran must be on that flight's
+        # timeline.
+        until = attempt.finished_at or datetime.now(timezone.utc).isoformat()
+        flights = self.tools.flight_data(command="list", since=attempt.started_at, until=until, limit=0)
+        self._record_event(attempt, "flight_data_flights", flights)
+        rows = (flights.data or {}).get("flights") if isinstance(flights.data, dict) else None
+        recorded = [row for row in rows or [] if (row.get("rosbag") or {}).get("exists")]
+        if not flights.success or not recorded:
+            raise SuiteFailure(
+                f"no flight with a rosbag overlaps the attempt {attempt.started_at} .. {until}: {flights.message}"
+            )
+        if not attempt.mission_id:
+            return
+        for row in recorded:
+            timeline = self.tools.flight_data(command="timeline", flight_id=row.get("path") or row.get("id"))
+            events = (timeline.data or {}).get("events") if isinstance(timeline.data, dict) else None
+            if any(
+                event.get("event") == "mission_started"
+                and event.get("mission_id") == attempt.mission_id
+                and _not_before(event.get("t"), attempt.started_at)
+                for event in events or []
+            ):
+                self._record_event(
+                    attempt,
+                    "flight_data_mission_started",
+                    ToolResult(True, {"flight_id": row.get("id"), "mission_id": attempt.mission_id}, timeline.message),
+                )
+                return
+        raise SuiteFailure(
+            f"no mission_started for {attempt.mission_id} in the timeline of the attempt's flights "
+            f"{[row.get('id') for row in recorded]}"
+        )
 
     def _recover_after_failure(self) -> None:
         try:
             self.tools.cancel_all_operation_goals(timeout_sec=5.0, reason="scenario failure")
-        except Exception:
-            pass
-        try:
-            self.tools.rosbag_record(command="stop", timeout_sec=10.0)
         except Exception:
             pass
         try:
@@ -523,6 +572,7 @@ class MissionScenarioSuite:
             "failure": attempt.failure,
             "workflow_id": attempt.workflow_id,
             "environment_started_at": attempt.environment_started_at,
+            "mission_id": attempt.mission_id,
             "events": attempt.events,
         }
 

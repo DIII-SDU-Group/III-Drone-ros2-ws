@@ -15,14 +15,14 @@ ensure_workspace_runtime_ownership() {
     sudo mkdir -p \
         /home/iii/ws/.config \
         /home/iii/ws/runtime \
-        /home/iii/ws/runtime_logs \
+        /home/iii/ws/flight-data \
         /home/iii/ws/build \
         /home/iii/ws/install \
         /home/iii/ws/log
     sudo chown -R "${target_user}:${target_group}" \
         /home/iii/ws/.config \
         /home/iii/ws/runtime \
-        /home/iii/ws/runtime_logs \
+        /home/iii/ws/flight-data \
         /home/iii/ws/build \
         /home/iii/ws/install \
         /home/iii/ws/log
@@ -51,7 +51,14 @@ fi
 
 # The devcontainer uses PX4 SITL/Gazebo only. Skip the NuttX ARM firmware
 # toolchain; it is large and not needed for companion-computer development.
-/bin/bash /home/iii/ws/PX4-Autopilot/Tools/setup/ubuntu.sh --no-nuttx
+# PX4's Python requirements are unpinned: without a constraint pip resolves a
+# newer pandas that pulls numpy 2 into the user site, over the distribution's
+# numpy that matplotlib, OpenCV and ROS are built against (matplotlib then fails
+# to import; seen 2026-12-10). Keep the distribution's numpy.
+numpy_constraint="$(mktemp)"
+python3 -c 'import numpy; print(f"numpy=={numpy.__version__}")' > "$numpy_constraint"
+PIP_CONSTRAINT="$numpy_constraint" /bin/bash /home/iii/ws/PX4-Autopilot/Tools/setup/ubuntu.sh --no-nuttx
+rm -f "${numpy_constraint:?}"
 
 ./src/III-Drone-Simulation/scripts/install_gazebo_simulation_assets.sh /home/iii/ws/PX4-Autopilot
 

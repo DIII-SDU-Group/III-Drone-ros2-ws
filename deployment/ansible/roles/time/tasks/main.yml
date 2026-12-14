@@ -1,0 +1,31 @@
+---
+- name: Use UTC on the developer host
+  ansible.builtin.file:
+    src: /usr/share/zoneinfo/Etc/UTC
+    dest: /etc/localtime
+    state: link
+    force: true
+
+# The Pi has no battery-backed clock: after a power cycle its clock is stale
+# until chrony reaches a time source, and in the field there is no network
+# (docs/flight-data.md "Time base"). Two field sources besides the default
+# pools: PX4's GPS UTC, which the system daemon hands to chrony through the
+# SHM reference clock only while the GPS has a 3D fix
+# (iii_drone_supervision/flight_data/gps_time.py), and the ground computer on
+# the Ethernet link, which its installer (scripts/install_gc.py) configures
+# to serve the link at low priority.
+- name: Take PX4's GPS time and the ground computer as chrony sources
+  ansible.builtin.template:
+    src: iii-time.conf.j2
+    dest: /etc/chrony/conf.d/iii-time.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart chrony
+
+- name: Enable ordinary chrony synchronization
+  ansible.builtin.systemd_service:
+    name: chrony.service
+    state: started
+    enabled: true
+  when: not ansible_check_mode

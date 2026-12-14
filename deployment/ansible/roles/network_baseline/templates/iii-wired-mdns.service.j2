@@ -1,0 +1,27 @@
+# Managed by `iii host provision`: publishes {{ iii_workstation_mdns_name }} on the
+# workstation USB Ethernet link only ({{ iii_workstation_interface_name }}),
+# following its address; withdrawn while the link is down. iii.local stays
+# Avahi's own host name on every interface.
+[Unit]
+Description=III mDNS name {{ iii_workstation_mdns_name }} on the workstation USB Ethernet link
+Requires=avahi-daemon.service
+After=avahi-daemon.service
+# Stopped and restarted with Avahi, which forgets the records it held.
+PartOf=avahi-daemon.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 {{ iii_wired_mdns_program }} --name {{ iii_workstation_mdns_name }} --interfaces {{ iii_workstation_interface_name | quote }}
+Restart=always
+RestartSec=5
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

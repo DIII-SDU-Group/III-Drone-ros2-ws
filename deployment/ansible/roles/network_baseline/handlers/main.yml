@@ -1,0 +1,24 @@
+---
+- name: Restart Avahi for III hostname
+  ansible.builtin.systemd_service:
+    name: avahi-daemon.service
+    state: restarted
+  when: not ansible_check_mode
+
+# Skipped while a Wi-Fi switch is deferred until after this provisioning
+# session (tasks/main.yml); the playbook schedules the same apply at its end.
+- name: Apply host-owned PX4 Ethernet
+  ansible.builtin.command:
+    argv: [/usr/sbin/netplan, apply]
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - not (iii_netplan_deferred | default(false) | bool)
+  listen: Apply III netplan
+
+- name: Restart the wired mDNS name
+  ansible.builtin.systemd_service:
+    name: "{{ iii_wired_mdns_unit }}"
+    state: restarted
+    daemon_reload: true
+  when: not ansible_check_mode

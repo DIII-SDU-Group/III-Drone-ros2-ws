@@ -1,0 +1,776 @@
+# Written by tools/digital_twin (twin calibrate --write). The real flights against the SIM
+# site's true conductors; see tools/digital_twin/README.md for what each value means.
+schema: iii.site-calibration/v1
+site: hca
+computed_at: '2026-12-09T14:18:29Z'
+flights:
+- 2026-12-08_13-25-46Z
+- 2026-12-08_14-12-14Z
+- 2026-12-08_14-34-47Z
+- 2026-12-08_14-36-17Z
+- 2026-12-08_14-45-57Z
+- 2026-12-08_15-09-36Z
+- 2026-12-08_15-23-38Z
+conventions:
+  vertical_offset_m: Gazebo world height = PX4 AMSL altitude + vertical_offset_m (+ the world's elevation)
+  horizontal_offset_gazebo_xy_m: 'added to every real position in the Gazebo world (x east, y north): minus the
+    site file''s field alignment, plus the residual across the line'
+  session_offset: 'the RTK base survey-in shift of a session: across the line and vertical; along the line it is
+    unobservable from the conductors'
+vertical_from_ground_contact_m:
+  value: 0.1967
+  sigma: 0.0387
+  n: 7
+  per_flight:
+  - 0.172
+  - 0.1738
+  - 0.1316
+  - 0.2401
+  - 0.2237
+  - 0.2101
+  - 0.2255
+vertical_offset_m:
+  value: 0.649
+  sigma: 0.1094
+  n: 7
+  per_flight:
+  - 0.7863
+  - 0.6889
+  - 0.712
+  - 0.5236
+  - 0.5332
+  - 0.5539
+  - 0.745
+session_offset_across_m:
+  value: -0.3136
+  sigma: 0.1858
+  n: 7
+  per_flight:
+  - -0.5263
+  - -0.4485
+  - -0.3385
+  - -0.124
+  - -0.1162
+  - -0.1363
+  - -0.5054
+per_flight:
+  2026-12-08_13-25-46Z:
+    profile: real
+    missions:
+    - field-maneuvers
+    vertical_from_ground_m: 0.172
+    standing_height_m: 0.258
+    session_offset:
+      across_m: -0.5263
+      sigma_across_m: 0.0253
+      vertical_m: 0.6143
+      sigma_vertical_m: 0.0504
+      gazebo_xyz_m:
+      - 0.1227
+      - 0.5118
+      - 0.6143
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: .nan
+      points: 11252
+      rms_after_m: 0.2944
+      source: radar returns
+      vertical_before_m: 0.172
+    session_offset_from_mapper:
+      across_m: -0.5275
+      sigma_across_m: 0.0244
+      vertical_m: 0.6192
+      sigma_vertical_m: 0.0486
+      gazebo_xyz_m:
+      - 0.1229
+      - 0.513
+      - 0.6192
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: 1.636
+      points: 14442
+      rms_after_m: 0.2997
+    vertical_offset_m: 0.7863
+    horizontal_offset_gazebo_xy_m:
+    - 23.0407
+    - -9.1892
+    final_hover:
+      conductor: conductor_3
+      t_start_ns: 1796736968482543712
+      t_end_ns: 1796736982455755712
+      duration_s: 14.0
+      below_m_median: 0.355
+      below_m_sigma: 0.016
+      distance_m_median: 10.014
+      lateral_m_median: -10.007
+      planned_below_m: 1.5
+      below_error_m: -1.145
+      gripper_below_m_median: 0.225
+      position_gazebo_median:
+      - 2.448
+      - 11.641
+      - 3.836
+      is_p2_flight: false
+      below_m_ground_datum: 0.969
+      below_perceived_line_m_median: 2.302
+      perceived_line_lateral_m_median: 3.883
+    report: log/twin/real/2026-12-08_13-25-46Z/report.md
+    field_shift_gazebo_xy_m:
+    - 22.918
+    - -9.701
+    bag_drone_to_mmwave:
+      xyz:
+      - -0.0375
+      - -0.2
+      - 0.04
+      yaw_pitch_roll_deg:
+      - -90.0
+      - 0.0
+      - 90.0
+  2026-12-08_14-12-14Z:
+    profile: real
+    missions: []
+    vertical_from_ground_m: 0.1738
+    standing_height_m: 0.258
+    session_offset:
+      across_m: -0.4485
+      sigma_across_m: 0.0189
+      vertical_m: 0.5151
+      sigma_vertical_m: 0.0317
+      gazebo_xyz_m:
+      - 0.1045
+      - 0.4361
+      - 0.5151
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: .nan
+      points: 10300
+      rms_after_m: 0.2478
+      source: radar returns
+      vertical_before_m: 0.1738
+    session_offset_from_mapper:
+      across_m: -0.5195
+      sigma_across_m: 0.0112
+      vertical_m: 0.4865
+      sigma_vertical_m: 0.0218
+      gazebo_xyz_m:
+      - 0.1211
+      - 0.5052
+      - 0.4865
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: 2.3
+      points: 19908
+      rms_after_m: 0.3209
+    vertical_offset_m: 0.6889
+    horizontal_offset_gazebo_xy_m:
+    - 23.0225
+    - -9.2649
+    final_hover: null
+    report: log/twin/real/2026-12-08_14-12-14Z/report.md
+    field_shift_gazebo_xy_m:
+    - 22.918
+    - -9.701
+    bag_drone_to_mmwave:
+      xyz:
+      - -0.008
+      - -0.24
+      - 0.037
+      yaw_pitch_roll_deg:
+      - -90.0
+      - 3.0
+      - 90.0
+  2026-12-08_14-34-47Z:
+    profile: real
+    missions:
+    - powerline-approach-experimental
+    vertical_from_ground_m: 0.1316
+    standing_height_m: 0.258
+    session_offset:
+      across_m: -0.3385
+      sigma_across_m: 0.0321
+      vertical_m: 0.5805
+      sigma_vertical_m: 0.0299
+      gazebo_xyz_m:
+      - 0.0789
+      - 0.3292
+      - 0.5805
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: .nan
+      points: 4452
+      rms_after_m: 0.3031
+      source: radar returns
+      vertical_before_m: 0.1316
+    session_offset_from_mapper:
+      across_m: -0.135
+      sigma_across_m: 0.0125
+      vertical_m: 0.4179
+      sigma_vertical_m: 0.0104
+      gazebo_xyz_m:
+      - 0.0315
+      - 0.1313
+      - 0.4179
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: 1.076
+      points: 2491
+      rms_after_m: 0.194
+    vertical_offset_m: 0.712
+    horizontal_offset_gazebo_xy_m:
+    - 22.9969
+    - -9.3718
+    final_hover:
+      conductor: conductor_3
+      t_start_ns: 1796740567892631376
+      t_end_ns: 1796740572355996376
+      duration_s: 4.5
+      below_m_median: 1.388
+      below_m_sigma: 0.018
+      distance_m_median: 1.399
+      lateral_m_median: -0.167
+      planned_below_m: 1.5
+      below_error_m: -0.112
+      gripper_below_m_median: 1.258
+      position_gazebo_median:
+      - 1.537
+      - 1.732
+      - 2.856
+      is_p2_flight: true
+      below_m_ground_datum: 1.967
+      below_perceived_line_m_median: 1.581
+      perceived_line_lateral_m_median: 0.029
+    report: log/twin/real/2026-12-08_14-34-47Z/report.md
+    field_shift_gazebo_xy_m:
+    - 22.918
+    - -9.701
+    bag_drone_to_mmwave:
+      xyz:
+      - -0.008
+      - -0.24
+      - 0.037
+      yaw_pitch_roll_deg:
+      - -90.0
+      - 3.0
+      - 90.0
+  2026-12-08_14-36-17Z:
+    profile: real
+    missions:
+    - powerline-approach-experimental
+    vertical_from_ground_m: 0.2401
+    standing_height_m: 0.258
+    session_offset:
+      across_m: -0.124
+      sigma_across_m: 0.0149
+      vertical_m: 0.2835
+      sigma_vertical_m: 0.015
+      gazebo_xyz_m:
+      - 0.0289
+      - 0.1206
+      - 0.2835
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: .nan
+      points: 7933
+      rms_after_m: 0.2377
+      source: radar returns
+      vertical_before_m: 0.2401
+    session_offset_from_mapper:
+      across_m: -0.1357
+      sigma_across_m: 0.0126
+      vertical_m: 0.299
+      sigma_vertical_m: 0.0137
+      gazebo_xyz_m:
+      - 0.0316
+      - 0.132
+      - 0.299
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: 1.494
+      points: 11273
+      rms_after_m: 0.2474
+    vertical_offset_m: 0.5236
+    horizontal_offset_gazebo_xy_m:
+    - 22.9469
+    - -9.5804
+    final_hover:
+      conductor: conductor_3
+      t_start_ns: 1796741142799632560
+      t_end_ns: 1796741148615675560
+      duration_s: 5.8
+      below_m_median: 1.544
+      below_m_sigma: 0.014
+      distance_m_median: 1.546
+      lateral_m_median: 0.013
+      planned_below_m: 1.5
+      below_error_m: 0.044
+      gripper_below_m_median: 1.414
+      position_gazebo_median:
+      - 1.348
+      - 1.591
+      - 2.694
+      is_p2_flight: true
+      below_m_ground_datum: 1.827
+      below_perceived_line_m_median: 1.535
+      perceived_line_lateral_m_median: 0.021
+    report: log/twin/real/2026-12-08_14-36-17Z/report.md
+    field_shift_gazebo_xy_m:
+    - 22.918
+    - -9.701
+    bag_drone_to_mmwave:
+      xyz:
+      - -0.008
+      - -0.24
+      - 0.037
+      yaw_pitch_roll_deg:
+      - -90.0
+      - 3.0
+      - 90.0
+  2026-12-08_14-45-57Z:
+    profile: real
+    missions:
+    - powerline-approach-experimental
+    - powerline-approach-experimental
+    vertical_from_ground_m: 0.2237
+    standing_height_m: 0.258
+    session_offset:
+      across_m: -0.1162
+      sigma_across_m: 0.0173
+      vertical_m: 0.3095
+      sigma_vertical_m: 0.0182
+      gazebo_xyz_m:
+      - 0.0271
+      - 0.113
+      - 0.3095
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: .nan
+      points: 5851
+      rms_after_m: 0.2537
+      source: radar returns
+      vertical_before_m: 0.2237
+    session_offset_from_mapper:
+      across_m: -0.1885
+      sigma_across_m: 0.0147
+      vertical_m: 0.2886
+      sigma_vertical_m: 0.018
+      gazebo_xyz_m:
+      - 0.0439
+      - 0.1833
+      - 0.2886
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: 2.396
+      points: 16299
+      rms_after_m: 0.2562
+    vertical_offset_m: 0.5332
+    horizontal_offset_gazebo_xy_m:
+    - 22.9451
+    - -9.588
+    final_hover:
+      conductor: conductor_3
+      t_start_ns: 1796741484054761304
+      t_end_ns: 1796741492566694304
+      duration_s: 8.5
+      below_m_median: 1.888
+      below_m_sigma: 0.016
+      distance_m_median: 1.897
+      lateral_m_median: 0.101
+      planned_below_m: 1.5
+      below_error_m: 0.388
+      gripper_below_m_median: 1.758
+      position_gazebo_median:
+      - 1.299
+      - 1.511
+      - 2.349
+      is_p2_flight: true
+      below_m_ground_datum: 2.197
+      below_perceived_line_m_median: 1.858
+      perceived_line_lateral_m_median: 0.131
+    report: log/twin/real/2026-12-08_14-45-57Z/report.md
+    field_shift_gazebo_xy_m:
+    - 22.918
+    - -9.701
+    bag_drone_to_mmwave:
+      xyz:
+      - -0.008
+      - -0.24
+      - 0.037
+      yaw_pitch_roll_deg:
+      - -90.0
+      - 3.0
+      - 90.0
+  2026-12-08_15-09-36Z:
+    profile: real
+    missions:
+    - powerline-approach-experimental
+    vertical_from_ground_m: 0.2101
+    standing_height_m: 0.258
+    session_offset:
+      across_m: -0.1363
+      sigma_across_m: 0.0067
+      vertical_m: 0.3438
+      sigma_vertical_m: 0.0093
+      gazebo_xyz_m:
+      - 0.0318
+      - 0.1325
+      - 0.3438
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: .nan
+      points: 10920
+      rms_after_m: 0.1826
+      source: radar returns
+      vertical_before_m: 0.2101
+    session_offset_from_mapper:
+      across_m: 0.2389
+      sigma_across_m: 0.0951
+      vertical_m: 0.2114
+      sigma_vertical_m: 0.4397
+      gazebo_xyz_m:
+      - -0.0557
+      - -0.2323
+      - 0.2114
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: 1.29
+      points: 286
+      rms_after_m: 0.3005
+    vertical_offset_m: 0.5539
+    horizontal_offset_gazebo_xy_m:
+    - 22.9498
+    - -9.5685
+    final_hover:
+      conductor: conductor_3
+      t_start_ns: 1796742864041694328
+      t_end_ns: 1796742870409071328
+      duration_s: 6.4
+      below_m_median: 1.681
+      below_m_sigma: 0.016
+      distance_m_median: 3.625
+      lateral_m_median: -3.209
+      planned_below_m: 1.5
+      below_error_m: 0.181
+      gripper_below_m_median: 1.552
+      position_gazebo_median:
+      - 1.916
+      - 4.773
+      - 2.548
+      is_p2_flight: true
+      below_m_ground_datum: 2.025
+    report: log/twin/real/2026-12-08_15-09-36Z/report.md
+    field_shift_gazebo_xy_m:
+    - 22.918
+    - -9.701
+    bag_drone_to_mmwave:
+      xyz:
+      - -0.008
+      - -0.24
+      - 0.037
+      yaw_pitch_roll_deg:
+      - -90.0
+      - 3.0
+      - 90.0
+  2026-12-08_15-23-38Z:
+    profile: real
+    missions:
+    - reach-charge-leave-experimental
+    vertical_from_ground_m: 0.2255
+    standing_height_m: 0.258
+    session_offset:
+      across_m: -0.5054
+      sigma_across_m: 0.0285
+      vertical_m: 0.5195
+      sigma_vertical_m: 0.0285
+      gazebo_xyz_m:
+      - 0.1178
+      - 0.4915
+      - 0.5195
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: .nan
+      points: 10929
+      rms_after_m: 0.3064
+      source: radar returns
+      vertical_before_m: 0.2255
+    session_offset_from_mapper:
+      across_m: -0.3007
+      sigma_across_m: 0.021
+      vertical_m: 0.3605
+      sigma_vertical_m: 0.0211
+      gazebo_xyz_m:
+      - 0.0701
+      - 0.2924
+      - 0.3605
+      line_normal_gazebo_xy:
+      - -0.2331
+      - -0.9725
+      line_direction_gazebo_xy:
+      - -0.9725
+      - 0.2331
+      along_m: unobservable from the conductors (0 used)
+      second_best_cost_ratio: 2.523
+      points: 3296
+      rms_after_m: 0.1999
+    vertical_offset_m: 0.745
+    horizontal_offset_gazebo_xy_m:
+    - 23.0358
+    - -9.2095
+    final_hover:
+      conductor: conductor_3
+      t_start_ns: 1796743602414555680
+      t_end_ns: 1796743611804893680
+      duration_s: 9.4
+      below_m_median: 1.658
+      below_m_sigma: 0.027
+      distance_m_median: 1.691
+      lateral_m_median: -0.309
+      planned_below_m: 1.5
+      below_error_m: 0.158
+      gripper_below_m_median: 1.528
+      position_gazebo_median:
+      - 1.46
+      - 1.899
+      - 2.581
+      is_p2_flight: false
+      below_m_ground_datum: 2.177
+      below_perceived_line_m_median: 1.85
+      perceived_line_lateral_m_median: 0.027
+    report: log/twin/real/2026-12-08_15-23-38Z/report.md
+    field_shift_gazebo_xy_m:
+    - 22.918
+    - -9.701
+    bag_drone_to_mmwave:
+      xyz:
+      - -0.008
+      - -0.24
+      - 0.037
+      yaw_pitch_roll_deg:
+      - -90.0
+      - 3.0
+      - 90.0
+applies_to:
+- real
+field_shift_gazebo_xy_m:
+- 22.918
+- -9.701
+residual_across_m: -0.3136
+horizontal_offset_gazebo_xy_m:
+- 22.9911
+- -9.396
+radar_mount:
+  determined: true
+  config_xyz_yaw_pitch_roll:
+  - -0.008
+  - -0.24
+  - 0.037
+  - -1.4729
+  - 0.0345
+  - 1.5407
+  config_degrees:
+    yaw: -84.39
+    pitch: 1.98
+    roll: 88.28
+  rotation_change_from_bag_deg_rotvec_mmwave:
+  - -1.964
+  - 5.589
+  - 1.111
+  sigma_rotation_deg:
+  - 0.076
+  - 0.21
+  - 0.245
+  translation_m (fixed, as measured):
+  - -0.008
+  - -0.24
+  - 0.037
+  per_flight_session_offset:
+    2026-12-08_13-25-46Z:
+    - 0.0742
+    - 0.023
+    - 0.0105
+    - 0.0101
+    2026-12-08_14-12-14Z:
+    - 0.1119
+    - -0.012
+    - 0.0098
+    - 0.0091
+    2026-12-08_14-34-47Z:
+    - 0.017
+    - -0.0561
+    - 0.0154
+    - 0.0126
+    2026-12-08_14-36-17Z:
+    - -0.0641
+    - -0.0557
+    - 0.0079
+    - 0.0045
+    2026-12-08_14-45-57Z:
+    - -0.0702
+    - -0.0401
+    - 0.0079
+    - 0.0078
+    2026-12-08_15-09-36Z:
+    - -0.1619
+    - 0.0226
+    - 0.0091
+    - 0.0085
+    2026-12-08_15-23-38Z:
+    - -0.2639
+    - 0.2402
+    - 0.0111
+    - 0.0128
+  rms_before_m: 0.5969
+  rms_after_m: 0.6033
+  points: 51102
+  returns_near_a_conductor:
+    before:
+      within_0.15m: 65271
+      within_0.3m: 135414
+      median_within_0.3m: 0.1516
+    after:
+      within_0.15m: 101833
+      within_0.3m: 146621
+      median_within_0.3m: 0.1053
+  bag_mount_xyz_yaw_pitch_roll:
+  - -0.008
+  - -0.24
+  - 0.037
+  - -1.5708
+  - 0.0524
+  - 1.5708
+  prior_from_flight: 2026-12-08_15-23-38Z
+  note: pooled over the flights; the lever arm is the newest flight's (measured from the CG)
+  leave_one_flight_out:
+    sigma:
+      yaw_deg_sigma: 5.573
+      pitch_deg_sigma: 2.591
+      roll_deg_sigma: 1.661
+    fits:
+    - without: 2026-12-08_13-25-46Z
+      config_degrees:
+        yaw: -90.21
+        pitch: -0.59
+        roll: 89.31
+      rotation_change_deg:
+      - -0.682
+      - -0.234
+      - 3.594
+    - without: 2026-12-08_14-12-14Z
+      config_degrees:
+        yaw: -87.08
+        pitch: 3.12
+        roll: 89.26
+      rotation_change_deg:
+      - -0.892
+      - 2.913
+      - -0.101
+    - without: 2026-12-08_14-34-47Z
+      config_degrees:
+        yaw: -84.67
+        pitch: 1.69
+        roll: 88.74
+      rotation_change_deg:
+      - -1.479
+      - 5.313
+      - 1.366
+    - without: 2026-12-08_14-36-17Z
+      config_degrees:
+        yaw: -84.6
+        pitch: 1.79
+        roll: 87.84
+      rotation_change_deg:
+      - -2.387
+      - 5.374
+      - 1.317
+    - without: 2026-12-08_14-45-57Z
+      config_degrees:
+        yaw: -84.13
+        pitch: 2.32
+        roll: 87.99
+      rotation_change_deg:
+      - -2.278
+      - 5.852
+      - 0.787
+    - without: 2026-12-08_15-09-36Z
+      config_degrees:
+        yaw: -84.14
+        pitch: 2.11
+        roll: 87.58
+      rotation_change_deg:
+      - -2.682
+      - 5.836
+      - 1.015
+    - without: 2026-12-08_15-23-38Z
+      config_degrees:
+        yaw: -82.97
+        pitch: 1.58
+        roll: 87.77
+      rotation_change_deg:
+      - -2.509
+      - 6.997
+      - 1.555

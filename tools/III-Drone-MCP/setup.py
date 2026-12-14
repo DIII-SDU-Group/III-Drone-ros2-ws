@@ -4,6 +4,7 @@ from setuptools import find_packages, setup
 setup(
     name="iii-drone-mcp",
     version="0.1.0",
+    license="MIT",
     description="Workspace-level MCP server for III-Drone agent operations",
     packages=find_packages(),
     install_requires=[

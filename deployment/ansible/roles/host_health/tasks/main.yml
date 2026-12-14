@@ -1,0 +1,57 @@
+---
+- name: Verify the interactive developer account exists
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ iii_runtime_user }}"
+  when: not ansible_check_mode
+
+- name: Verify the writable developer workspace paths
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - /home/iii/ws
+    - /home/iii/.config/iii_drone
+    - /home/iii/.ros/log
+    - /etc/iii/runtime.env
+  register: iii_developer_host_paths
+
+- name: Require direct developer paths
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "Developer host path is absent: {{ item.item }}"
+  loop: "{{ iii_developer_host_paths.results }}"
+
+- name: Verify the direct workspace units parse
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/systemd-analyze
+      - verify
+      - /etc/systemd/system/iii-px4-link.service
+      - /etc/systemd/system/iii-system-daemon.service
+      - /etc/systemd/system/iii-runtime-api.service
+      - /etc/systemd/system/iii.target
+  changed_when: false
+  when: not ansible_check_mode
+
+# One round trip for every unit: "<unit> <is-enabled state>" per line.
+- name: Read the automatic update units
+  ansible.builtin.shell: |
+    for unit in $III_UNITS; do
+      printf '%s %s\n' "$unit" "$(systemctl is-enabled "$unit" 2>/dev/null || true)"
+    done
+  args:
+    executable: /bin/sh
+  environment:
+    III_UNITS: "{{ iii_automatic_update_units | join(' ') }}"
+  register: iii_automatic_update_unit_states
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Require no automatic package updates
+  ansible.builtin.assert:
+    that: (item ~ ' masked') in iii_automatic_update_unit_states.stdout_lines
+    fail_msg: "{{ item }} is not masked; automatic package updates must stay off (roles/update_policy)"
+    quiet: true
+  loop: "{{ iii_automatic_update_units }}"
+  when: not ansible_check_mode

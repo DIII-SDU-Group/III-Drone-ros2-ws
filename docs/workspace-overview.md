@@ -18,7 +18,8 @@ Key top-level directories:
 - `setup/`: environment bootstrap scripts and runtime profile settings.
 - `scripts/`: workspace helper scripts (build/install/remote/devcontainer hooks).
 - `tools/`: CLI and operator tool integrations.
-- `testing/`, `data_analysis/`, `rosbags/`, `runtime_logs/`: evaluation artifacts and analysis tooling.
+- `testing/`: evaluation artifacts and analysis tooling.
+- `flight-data/<profile>/<date>/<flight>/`: one record per flight (rosbag, III logs, PX4 logs; see `docs/flight-data.md`), written on the runtime host and pulled to the ground computer (untracked).
 - `Dockerfile*`, `.devcontainer/`: development container and bootstrap reference environments.
 
 Build/runtime artifacts present in workspace:

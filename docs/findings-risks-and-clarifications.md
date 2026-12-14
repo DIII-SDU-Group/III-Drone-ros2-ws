@@ -8,13 +8,12 @@ Confirmed by maintainer clarification:
 - Sim profile uses a managed wrapper that launches simulated Gazebo asset bridges (`sim_assets_launch.yaml`).
 - Real profile handles camera and mmWave as separate supervised nodes.
 
-1. Launch composition mismatch in main launch:
-- `iii_drone.launch.py` creates `control` launch include but currently does not add it to `launch_list` (commented out).
-- If unchanged, control nodes may not start from the primary launch path.
-
-2. Missing referenced launch file:
-- Non-simulation branch in `iii_drone.launch.py` references `iii_drone_core/launch/sensors.launch.py`.
-- That file is not present in `src/III-Drone-Core/launch/`.
+1–2. Legacy launch file (resolved 2026-12-09):
+- `iii_drone_core`'s `iii_drone.launch.py` (a missing `sensors.launch.py`
+  include, control commented out, the configuration server from the wrong
+  package) and the test launch `combined_drone_awareness_handler_test.launch.py`
+  are removed. The supervision system specification is the only launch
+  description of the stack.
 
 3. Configuration file path model is environment-coupled:
 - Most launch and runtime code assumes correctly prepared `$CONFIG_BASE_DIR/iii_drone` structure.
@@ -48,11 +47,8 @@ Confirmed by maintainer clarification:
 
 ## 3. Clarification Questions (Remaining)
 
-1. Control launch inclusion:
-- Is the commented-out control inclusion in `iii_drone.launch.py` intentional, or should control always be started from this launch file?
-
-2. Missing `sensors.launch.py`:
-- Should this file exist in `III-Drone-Core`, or has real-hardware sensor startup fully moved to supervision-managed wrappers?
+1–2. Control launch inclusion and `sensors.launch.py`: resolved; the legacy
+   launch file is removed and supervision owns sensor startup.
 
 3. Mission default:
 - Is current `mission_specification.yaml` intentionally test-focused, or should we switch docs/code defaults to production cable workflow trees?

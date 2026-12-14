@@ -3346,7 +3346,7 @@
           "position": {
             "x": 0.9920212076201725,
             "y": -0.13621360330889098,
-            "z": 11.180247871750032
+            "z": 11.480247871750032
           },
           "orientation": {
             "x": -0.0013072094929231796,
@@ -3361,7 +3361,7 @@
       "pose": {
         "x": -0.12454690784215927,
         "y": -0.9838253259658813,
-        "z": 11.03260326385498,
+        "z": 11.332603263854981,
         "yaw": -0.9636921094557485
       },
       "orientation_quaternion": {
@@ -3373,12 +3373,12 @@
       "gazebo_ground_truth_pose": {
         "x": 0.9920212076201725,
         "y": -0.13621360330889098,
-        "z": 11.180247871750032,
+        "z": 11.480247871750032,
         "yaw": 0.5683651211047125,
         "position": {
           "x": 0.9920212076201725,
           "y": -0.13621360330889098,
-          "z": 11.180247871750032
+          "z": 11.480247871750032
         },
         "orientation": {
           "x": -0.0013072094929231796,
@@ -3396,7 +3396,8 @@
       "expected": {},
       "notes": [
         "Recorded from live ROS TF as child frame 'drone' relative to parent frame 'world' for scenario start replay.",
-        "Inspection demo staging point above/over the powerline corridor. Recorded from current drone pose; replay maps Gazebo ground-truth pose into live ROS world frame."
+        "Inspection demo staging point above/over the powerline corridor. Recorded from current drone pose; replay maps Gazebo ground-truth pose into live ROS world frame.",
+        "Raised 0.30 m (2026-12-11, W7 n48-tf): recorded 2.0 m above the top conductor, it sat on the 2.0 m cable-aware clearance (1.995 m from conductor 1 in the stored overview of one run), the target clearance precheck refused the cable-aware flight and the workflow's plain FlyToPosition fallback climbed through the conductor corridor."
       ]
     },
     {

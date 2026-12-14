@@ -1,0 +1,214 @@
+# RViz configuration of scripts/workspace/replay_pl_mapper_compare.sh: the PL
+# mapper's power-line estimate recorded in the field (ORIGINAL, red) and the
+# current code's estimate from the same radar data (NEW, green), in one view.
+# Fixed frame `drone`: the mapper estimates the lines in the drone frame, and
+# the replayed node stamps its output with wall time, so a world fixed frame
+# would not show it. The power lines run roughly along the drone's y axis
+# here; the XZ grid is the cross-section, 1 m cells.
+Panels:
+- Class: rviz_common/Displays
+  Name: Displays
+- Class: rviz_common/Views
+  Name: Views
+- Class: rviz_common/Time
+  Name: Time
+  SyncMode: 0
+Visualization Manager:
+  Class: ''
+  Displays:
+  - Alpha: 0.4
+    Cell Size: 1
+    Class: rviz_default_plugins/Grid
+    Color: 160; 160; 164
+    Enabled: true
+    Name: Grid XY (1 m)
+    Plane: XY
+    Plane Cell Count: 20
+    Reference Frame: <Fixed Frame>
+    Value: true
+  - Alpha: 0.25
+    Cell Size: 1
+    Class: rviz_default_plugins/Grid
+    Color: 120; 160; 220
+    Enabled: true
+    Name: Grid XZ cross-section (1 m)
+    Plane: XZ
+    Plane Cell Count: 12
+    Reference Frame: <Fixed Frame>
+    Value: true
+  - Class: rviz_default_plugins/Axes
+    Enabled: true
+    Length: 1
+    Name: Aircraft (drone frame)
+    Radius: 0.06
+    Reference Frame: drone
+    Value: true
+  - Class: rviz_default_plugins/TF
+    Enabled: true
+    Frame Timeout: 15
+    Frames:
+      All Enabled: true
+    Marker Scale: 0.6
+    Name: TF (world, drone, mmwave)
+    Show Arrows: false
+    Show Axes: true
+    Show Names: true
+    Update Interval: 0
+    Value: true
+  - Alpha: 1
+    Class: rviz_default_plugins/PointCloud2
+    Color: 255; 255; 255
+    Color Transformer: FlatColor
+    Decay Time: 0.3
+    Enabled: true
+    Name: Radar points (mmWave, input)
+    Position Transformer: XYZ
+    Selectable: true
+    Size (Pixels): 3
+    Size (m): 0.06
+    Style: Spheres
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      Filter size: 10
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /sensor/mmwave/points
+    Use Fixed Frame: true
+    Value: true
+  - Alpha: 0.55
+    Class: rviz_default_plugins/PointCloud2
+    Color: 255; 40; 40
+    Color Transformer: FlatColor
+    Decay Time: 0
+    Enabled: true
+    Name: ORIGINAL lines (field, red)
+    Position Transformer: XYZ
+    Selectable: true
+    Size (Pixels): 3
+    Size (m): 0.4
+    Style: Spheres
+    Topic:
+      Depth: 1
+      Durability Policy: Volatile
+      Filter size: 10
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /original/perception/pl_mapper/points_est
+    Use Fixed Frame: true
+    Value: true
+  - Alpha: 1
+    Class: rviz_default_plugins/PointCloud2
+    Color: 40; 255; 60
+    Color Transformer: FlatColor
+    Decay Time: 0
+    Enabled: true
+    Name: NEW lines (current code, green)
+    Position Transformer: XYZ
+    Selectable: true
+    Size (Pixels): 3
+    Size (m): 0.22
+    Style: Spheres
+    Topic:
+      Depth: 1
+      Durability Policy: Volatile
+      Filter size: 10
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /perception/pl_mapper/points_est
+    Use Fixed Frame: true
+    Value: true
+  - Class: rviz_default_plugins/MarkerArray
+    Enabled: true
+    Name: Cables and legend (red original, green new)
+    Namespaces:
+      legend: true
+      new: true
+      original: true
+    Topic:
+      Depth: 5
+      Durability Policy: Volatile
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /pl_mapper_compare/markers
+    Value: true
+  - Alpha: 1
+    Class: rviz_default_plugins/PointCloud2
+    Color: 255; 150; 150
+    Color Transformer: FlatColor
+    Decay Time: 0
+    Enabled: false
+    Name: ORIGINAL projected points (pink)
+    Position Transformer: XYZ
+    Selectable: true
+    Size (Pixels): 3
+    Size (m): 0.08
+    Style: Spheres
+    Topic:
+      Depth: 1
+      Durability Policy: Volatile
+      Filter size: 10
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /original/perception/pl_mapper/projected_points
+    Use Fixed Frame: true
+    Value: false
+  - Alpha: 1
+    Class: rviz_default_plugins/PointCloud2
+    Color: 150; 255; 170
+    Color Transformer: FlatColor
+    Decay Time: 0
+    Enabled: false
+    Name: NEW projected points (light green)
+    Position Transformer: XYZ
+    Selectable: true
+    Size (Pixels): 3
+    Size (m): 0.08
+    Style: Spheres
+    Topic:
+      Depth: 1
+      Durability Policy: Volatile
+      Filter size: 10
+      History Policy: Keep Last
+      Reliability Policy: Reliable
+      Value: /perception/pl_mapper/projected_points
+    Use Fixed Frame: true
+    Value: false
+  Enabled: true
+  Global Options:
+    Background Color: 32; 32; 36
+    Fixed Frame: drone
+    Frame Rate: 30
+  Name: root
+  Tools:
+  - Class: rviz_default_plugins/Interact
+    Hide Inactive Objects: true
+  - Class: rviz_default_plugins/MoveCamera
+  - Class: rviz_default_plugins/Select
+  - Class: rviz_default_plugins/FocusCamera
+  - Class: rviz_default_plugins/Measure
+    Line color: 128; 128; 0
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 16
+      Focal Point:
+        X: 2
+        Y: 0
+        Z: 3
+      Name: Current View
+      Near Clip Distance: 0.01
+      Pitch: 0.25
+      Target Frame: drone
+      Value: Orbit (rviz)
+      Yaw: 1.5708
+    Saved: null
+Window Geometry:
+  Height: 1000
+  Width: 1600
+  Hide Left Dock: false
+  Hide Right Dock: true

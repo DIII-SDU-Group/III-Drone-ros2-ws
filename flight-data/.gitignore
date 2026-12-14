@@ -1,0 +1,8 @@
+# Flight data, never committed: one record per flight, per runtime profile
+# (docs/flight-data.md). Written here directly in SIM, pulled from the Pi with
+# `iii flight-data pull` otherwise.
+#   <profile>/<UTC date>/<UTC start>Z/   flight.yaml, timeline.jsonl, rosbag/, px4/, logs/
+#   <profile>/unknown/px4/               PX4 logs no flight claims
+#   <profile>/logs/ground/               this computer's GUI / ground-control logs
+*
+!.gitignore

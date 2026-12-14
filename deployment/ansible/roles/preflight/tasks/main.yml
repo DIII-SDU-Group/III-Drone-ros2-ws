@@ -1,0 +1,67 @@
+---
+- name: Report the developer field host
+  ansible.builtin.debug:
+    msg: >-
+      Provisioning {{ inventory_hostname }} as an editable III developer host.
+      No receiver, signing, enrollment, or trust-store input is required.
+
+# 0..101 is the portable ROS 2 domain range on Linux. The OptiTrack lab
+# gateway publishes in domain 0 (docs/opti-track-lab-readiness.md); the
+# opti_track pose relay bridges that domain into the stack domain, so they
+# must differ.
+- name: Validate the aircraft profile and stack ROS domain
+  ansible.builtin.assert:
+    that:
+      - iii_profile in ['hil', 'real', 'opti_track']
+      - (iii_ros_domain_id | string) is match('^[0-9]{1,3}$')
+      - (iii_ros_domain_id | int) <= 101
+      - iii_profile != 'opti_track' or (iii_ros_domain_id | int) != 0
+      - (iii_viz_ros_domain_id | string) is match('^[0-9]{1,3}$')
+      - (iii_viz_ros_domain_id | int) <= 101
+      - (iii_viz_ros_domain_id | int) != (iii_ros_domain_id | int)
+      - (iii_viz_ros_domain_id | int) != 0
+    fail_msg: >-
+      iii_profile must be hil, real, or opti_track, and iii_ros_domain_id must
+      be within 0..101 (and not the OptiTrack lab domain 0 for opti_track).
+      iii_viz_ros_domain_id (iii viz) must be within 1..101 and differ from
+      iii_ros_domain_id.
+    quiet: true
+
+# The OptiTrack pose relay forwards nothing without the aircraft's Motive
+# rigid-body ID. It is given once (--opti-track-rigid-body-id) and kept in
+# iii_opti_track_env_file; an opti_track run without either is refused here,
+# before anything changes.
+- name: Validate the OptiTrack rigid-body ID
+  ansible.builtin.assert:
+    that:
+      - (iii_opti_track_rigid_body_id | default('') | string | length) == 0
+        or (iii_opti_track_rigid_body_id | string) is match('^[0-9]{1,6}$')
+      - (iii_opti_track_rigid_body_id | default('') | string | length) == 0 or iii_profile == 'opti_track'
+    fail_msg: >-
+      iii_opti_track_rigid_body_id must be the aircraft's Motive rigid-body ID
+      (a non-negative integer) and is set only with the opti_track profile.
+    quiet: true
+
+- name: Read the stored OptiTrack rigid-body ID
+  ansible.builtin.command:
+    argv: [grep, -Eq, '^III_OPTI_TRACK_RIGID_BODY_ID=[0-9]+$', "{{ iii_opti_track_env_file }}"]
+  register: iii_opti_track_rigid_body_stored
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when:
+    - iii_profile == 'opti_track'
+    - (iii_opti_track_rigid_body_id | default('') | string | length) == 0
+
+- name: Require the OptiTrack rigid-body ID for opti_track
+  ansible.builtin.assert:
+    that:
+      - iii_opti_track_rigid_body_stored.rc == 0
+    fail_msg: >-
+      opti_track needs the aircraft's Motive rigid-body ID and the Pi has none
+      stored in {{ iii_opti_track_env_file }}; pass --opti-track-rigid-body-id
+      <id> once, later runs keep it.
+    quiet: true
+  when:
+    - iii_profile == 'opti_track'
+    - (iii_opti_track_rigid_body_id | default('') | string | length) == 0

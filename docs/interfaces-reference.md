@@ -35,8 +35,17 @@ Perception/environment messages:
 - `SingleLine`, `ProjectionPlane`, `Powerline`
 - `PLMapperCommand` (command payload message)
 
-Payload/aux messages:
-- `GripperStatus`, `ChargerStatus`, `ChargerOperatingMode`
+Payload messages and services, in `magnetic_charger_gripper_interfaces` (the
+public driver repository `src/magnetic-charger-gripper-ros2`; until
+2026-12-10 in `iii_drone_interfaces`, same fields):
+- `GripperStatus` (what the board reports), `ChargerStatus`, `ChargerOperatingMode`
+- `GripperCommandState` (the charger/gripper node's commanded state, board
+  status and frame age, last refused OPEN; latched on
+  `/payload/charger_gripper/gripper_commanded`; see
+  [charger/gripper safety](charger-gripper-safety.md))
+- `GripperCommand`, `GripperBenchOpen` (services)
+
+Aux messages:
 - `StringStamped`, `TrajectoryMode`, `TrajectoryComputeTime`
 
 Most central message semantically:
@@ -56,13 +65,21 @@ Most central message semantically:
 - `GetReference`
 - `PLMapperCommand`
 - `SystemCommand`
-- `UpdatePowerlineOverview`, `GetPowerlineOverview`
+- `UpdatePowerlineOverview`, `GetPowerlineOverview`, `ClearPowerlineOverview`;
+  `CaptureCurrentPylon`, `GetPylonOverview`, `ClearPylonOverview` (reads return
+  the PX4 origin as `LocalFrameOrigin` and the capture record as
+  `OverviewCaptureMetadata`)
 - `StoreCurrentState`, `LoadStoredState`
-- `WriteBehaviorTreeModelXML`
+- `GetMissionCatalog`, `SelectMissionCatalogEntry`
 - `RegisterOffboardMode`
 
 ### 3.3 Payload/Supervision Services
-- `GripperCommand`
+- `GripperCommand` (OPEN is refused, `GRIPPER_COMMAND_RESPONSE_REFUSED` with a
+  `message`, unless the board reports OPEN or PX4 reports flight with upward
+  thrust; `operator_override`, set only by the GUI's Open and Close, skips
+  that gate, and the node logs what it overrode)
+- `GripperBenchOpen` (`/payload/charger_gripper/bench_open`: the CLI-only bench
+  override, `iii payload gripper open --bench`)
 - `InitiateCharging`, `InterruptCharging`, `ProlongCharging`
 - `GetManagedNodes`
 
