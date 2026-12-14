@@ -176,6 +176,7 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `armed`, `disarmed` | |
 | `takeoff`, `landed` | |
 | `mission_started`, `mission_ended` | `mission_id`, (`entry_hash`, `catalog_hash`: the catalog's content address of what ran), (`result`); a mission a Mission Exit ended also `exit_reason` (`operator mode change`, `operator stick override`, `PX4 failsafe`, `cable latch lost during the landing on the cable`), `px4_nav_state` and `px4_mode` (PX4's mode it handed over to) |
+| `mission_start_cancelled` | `mission_id`, `elapsed_s`, `px4_nav_state`, `px4_mode`: PX4 left III Mission (the RC switch's Mission position) during its 1 s hold, so no mission started (`/mission/status` `start_cancelled_*`) |
 | `px4_mode` | `nav_state`, `mode` (PX4's name, an external mode by the mission registry's name: `Hold`, `Inspection Demo`, `External 2`), `failsafe`, (`previous`, `failsafe_changed`; `initial` at the flight's open): PX4's mode or failsafe flag changed (`/fmu/out/vehicle_status_v1`) |
 | `mission_content_recorded` | `mission_id`, `entry_hash`, `folder`, `files` |
 | `processes_running` | `reason`, `processes` (`name`, `pid`): every process III runs as the flight opens |

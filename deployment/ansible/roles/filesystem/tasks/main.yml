@@ -13,6 +13,31 @@
     - /var/log/iii
     - /run/iii
 
+# Overviews in the pre-v3 format at the old shared location are never read
+# (each profile has overviews/<profile>/); move them to overviews/retired/
+# (never deleted; the overview providers do the same at start).
+- name: Retire pre-v3 overview files from the old shared location
+  ansible.builtin.shell: |
+    root="${III_OVERVIEW_ROOT:-/home/iii/.config/iii_drone/overviews}"
+    for name in powerline_overview pylon_overview; do
+      legacy="$root/$name.yaml"
+      [ -f "$legacy" ] || continue
+      mkdir -p "$root/retired"
+      chown --reference="$root" "$root/retired" 2>/dev/null || true
+      target="$root/retired/$name.pre-v3.yaml"
+      index=1
+      while [ -e "$target" ]; do
+        target="$root/retired/$name.pre-v3.$index.yaml"
+        index=$((index + 1))
+      done
+      mv -n -- "$legacy" "$target" && printf '%s -> %s\n' "$legacy" "$target"
+    done
+  args:
+    executable: /bin/sh
+  register: iii_retired_overviews
+  changed_when: iii_retired_overviews.stdout | length > 0
+  when: not ansible_check_mode
+
 - name: Recreate the writable runtime directory at boot
   ansible.builtin.copy:
     dest: /etc/tmpfiles.d/iii.conf
