@@ -18,7 +18,9 @@ ExecStart=/bin/bash -lc 'source /opt/ros/jazzy/setup.bash && source /home/iii/ws
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=20s
-KillMode=control-group
+# SIGTERM to the main process only (it ends its own children); SIGKILL to
+# anything left at the timeout.
+KillMode=mixed
 
 [Install]
 WantedBy=multi-user.target

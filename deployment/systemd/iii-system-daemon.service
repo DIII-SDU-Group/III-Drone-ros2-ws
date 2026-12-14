@@ -21,7 +21,10 @@ ExecStart=/bin/bash -lc 'source /opt/ros/jazzy/setup.bash && source /home/iii/ws
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=20s
-KillMode=control-group
+# SIGTERM to the daemon only: it marks itself stopping (no restarts, no
+# recovery, no new bag), closes the flight (bag finalized), then stops its
+# nodes and boot entities itself; SIGKILL to anything left at the timeout.
+KillMode=mixed
 
 [Install]
 WantedBy=multi-user.target
