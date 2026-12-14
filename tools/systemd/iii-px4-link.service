@@ -9,7 +9,9 @@ Type=simple
 User=iii
 Group=iii
 WorkingDirectory=/home/iii/ws
-KillMode=control-group
+# SIGTERM to the main process only (it ends its own children); SIGKILL to
+# anything left at the timeout.
+KillMode=mixed
 Restart=always
 RestartSec=2
 TimeoutStopSec=10

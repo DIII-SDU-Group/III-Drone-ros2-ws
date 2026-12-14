@@ -1,0 +1,12 @@
+# Managed by III provisioning (deployment/ansible/roles/time).
+#
+# PX4's GPS UTC: the system daemon writes one sample a second into this SHM
+# segment while PX4's GPS has a 3D fix, and nothing otherwise
+# (iii_drone_supervision flight_data/gps_time.py). Unit 2 takes a permission,
+# so the daemon's user (iii) can write it. The samples carry the transport's
+# milliseconds: precision and delay leave room for them.
+refclock SHM 2:perm=0666 refid PX4G poll 2 precision 1e-1 delay 0.2
+
+# The ground computer on the aircraft's Ethernet link, a fallback: it serves
+# the link at a low priority (its installer, scripts/install_gc.py).
+server {{ iii_workstation_gateway }} iburst minpoll 4 maxpoll 6

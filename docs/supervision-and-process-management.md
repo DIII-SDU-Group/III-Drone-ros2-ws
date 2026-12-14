@@ -262,6 +262,28 @@ This means:
 
 Environment and profile selection are controlled by `setup/*.bash`, the system profile resolution in `system_spec.py`, and the CLI/daemon handshake.
 
+### 7.0 The daemon's stop
+
+systemd stops the daemon (`iii system daemon stop|restart`, a deploy, a
+provisioning, a shutdown of the host) with SIGTERM to the daemon alone:
+`KillMode=mixed` in `iii-system-daemon.service` (also the Runtime API's and
+the PX4 link's units, `deployment/systemd` and `tools/systemd`), so its
+children get no signal from systemd. Before 2026-12-14 systemd signalled the
+whole control group: the arming authority, the configuration server and the
+DDS agent exited while the daemon still ran, were restarted as "recovered",
+and a new rosbag started during the stop (field day 2026-12-14, both deploys).
+
+On SIGTERM the daemon first marks itself stopping (`begin_daemon_stop`):
+from then on an exit of an entity or boot-level service is its own stop,
+recorded as `node_stopped` with reason `daemon stop (return code N)`, never
+an unexpected exit: no automatic recovery or restart, no new bag. The open
+flight gets `daemon_stopping` (the signal, the announced operation and its
+requester). Then, in order (`finish_daemon_stop`): the open flight is closed
+(`daemon_stop`; the recorder stops with SIGINT and its bag is finalized and
+reindexed within a few seconds), the arming hold client stops, and the
+manager stops the managed nodes and the boot-level entities. All of it fits
+the unit's 20 s stop timeout; systemd SIGKILLs what is left after it.
+
 ### 7.1 Refused in flight
 
 The system daemon decides, right before a queued lifecycle command runs, from
