@@ -23,7 +23,7 @@ tree. Options:
   --output-dir PATH      output containing build/, install/, and log/
   --cache-dir PATH       persistent ccache directory
   --image IMAGE          cross-builder image (default: iii-arm64-cross-builder:p1)
-  --parallel-workers N   colcon worker count (default: colcon default)
+  --parallel-workers N   colcon worker count (default: what the memory cap allows)
 EOF
   exit 64
 }
@@ -53,6 +53,7 @@ while (($#)); do
     --parallel-workers)
       (($# >= 2)) || usage
       parallel_workers="$2"
+      parallel_workers_from_option=1
       shift 2
       ;;
     -h|--help)
@@ -98,15 +99,32 @@ colcon_args=(
   -DCMAKE_BUILD_TYPE=Debug
   -DBTCPP_GROOT_INTERFACE=OFF
 )
-if [[ -n "${parallel_workers}" ]]; then
-  colcon_args+=(--parallel-workers "${parallel_workers}")
-fi
 
 # Resource caps, so a deploy cannot starve the ground computer (the field
 # laptop froze twice under parallel builds on 2026-12-04). Override with
 # III_CROSS_BUILD_CPUS / III_CROSS_BUILD_MEMORY.
 cross_cpus="${III_CROSS_BUILD_CPUS:-$(( $(nproc) / 2 > 2 ? $(nproc) / 2 : 2 ))}"
 cross_memory="${III_CROSS_BUILD_MEMORY:-7g}"
+
+# Concurrent compilers (colcon workers x make jobs) fit the memory cap: since
+# the III C++ packages build optimized (-O2, III_DRONE_OPTIMIZE_DEBUG,
+# 2026-12-14) one Mission translation unit takes about 2.5 GB, and 2 workers
+# x 3 jobs in 7 GB were killed out of memory. III_CROSS_COMPILE_MEMORY_MB is
+# the budget per compiler.
+compile_memory_mb="${III_CROSS_COMPILE_MEMORY_MB:-2560}"
+case "${cross_memory}" in
+  *[gG]) cross_memory_mb=$(( ${cross_memory%[gG]} * 1024 )) ;;
+  *[mM]) cross_memory_mb=${cross_memory%[mM]} ;;
+  *) cross_memory_mb=$(( cross_memory / 1048576 )) ;;
+esac
+max_compilers=$(( cross_memory_mb / compile_memory_mb > 1 ? cross_memory_mb / compile_memory_mb : 1 ))
+make_jobs=$(( cross_cpus / 2 > 1 ? cross_cpus / 2 : 1 ))
+if [[ -z "${III_CROSS_PARALLEL_WORKERS:-}" && "${parallel_workers_from_option:-0}" != 1 ]]; then
+  parallel_workers=$(( max_compilers / make_jobs > 1 ? max_compilers / make_jobs : 1 ))
+fi
+if (( parallel_workers * make_jobs > max_compilers )); then
+  make_jobs=$(( max_compilers / parallel_workers > 1 ? max_compilers / parallel_workers : 1 ))
+fi
 
 # A compile killed mid-write (a stopped or out-of-memory build) leaves an
 # empty object file that make then treats as up to date, and the link fails
@@ -126,15 +144,17 @@ fi
 python3 "${workspace}/scripts/build/clean_stale_interfaces.py" --workspace "${workspace}" \
   --build-base "${output_dir}/build" --install-base "${output_dir}/install" --merge-install
 
-echo "Cross-building ARM64 runtime with ${image} (at most ${cross_cpus} CPUs, ${cross_memory} memory)" >&2
+colcon_args+=(--parallel-workers "${parallel_workers}")
+
+echo "Cross-building ARM64 runtime with ${image} (at most ${cross_cpus} CPUs, ${cross_memory} memory; ${parallel_workers} package(s) x ${make_jobs} compile job(s))" >&2
 docker run --rm --network none \
   --cpus "${cross_cpus}" --memory "${cross_memory}" --memory-swap "${cross_memory}" \
-  -e MAKEFLAGS="-j$(( cross_cpus / 2 > 1 ? cross_cpus / 2 : 1 ))" -e CMAKE_BUILD_PARALLEL_LEVEL="$(( cross_cpus / 2 > 1 ? cross_cpus / 2 : 1 ))" \
+  -e MAKEFLAGS="-j${make_jobs}" -e CMAKE_BUILD_PARALLEL_LEVEL="${make_jobs}" \
   --user "$(id -u):$(id -g)" \
   -e HOME=/tmp \
   -e CCACHE_DIR=/cache/ccache \
   -e III_TARGET_INSTALL=/home/iii/ws/install \
-  -e III_CROSS_PARALLEL_WORKERS="${parallel_workers:-2}" \
+  -e III_CROSS_PARALLEL_WORKERS="${make_jobs}" \
   --entrypoint /entrypoint.sh \
   -v "${workspace}:/home/iii/ws" \
   -v "${workspace}/cc_ws/run-target-emulated.sh:/usr/local/bin/iii-run-target-emulated:ro" \
