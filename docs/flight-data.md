@@ -43,17 +43,34 @@ system. PX4's SD card is the store for PX4 logs: at each cut the daemon only
 lists them (no download) and the flight names its log(s) `on_px4`; `iii
 flight-data pull` downloads them (see "PX4 logs on demand").
 
-A daemon restart (deploy) or a power loss ends the open flight as cut off;
-the next daemon start opens a new flight, closes the cut-off one
-(`power_loss_or_crash`), reindexes its bag and writes its message
-definitions.
+A daemon restart closes the open flight (`daemon_stop`) and the next start
+opens a new one (`daemon_start`). A power loss or a crash ends the open
+flight as cut off: the next daemon start closes it (`power_loss_or_crash`)
+at its last recorded event (the previous boot's time, never the new boot's
+stale clock; `last_event_at`), moves the recording's last files into it,
+repairs a bag file left without its footer (`cut off (repaired)`),
+reindexes its bag and writes its message definitions. A cut-off flight that
+never took off and was disarmed when it ended (the aircraft switched off on
+the ground) is `ended by power-off` (`cut_off_kind: ended_by_power_off`, an
+INFO `flight_ended_by_power_off` event; `pull` and `verify` report it OK);
+any other cut-off (flown, or armed at its end) stays an error.
+
+**Operator cut.** `iii flight-data cut [--note TEXT]` (the GUI's "Cut
+flight" on the Flight Data page, the Runtime API's `flight_data.cut`
+command and `POST /cli/flight-data/cut`) closes the open flight cleanly and
+opens the next (`operator_cut` as end and start reason; the note and the
+requester in `flight_closed`): the bag split and its metadata written, PX4's
+logs listed, the journal and the operator's commands copied, before the
+answer. Use it before a battery swap or switching the aircraft off: the
+record is then complete instead of cut off. Refused while PX4 reports the
+aircraft armed or in the air, or a mission or custom operation is active.
 
 **Idle split.** A flight open for 30 min (`III_FLIGHT_DATA_IDLE_SPLIT_S`, 0:
 never) is cut once the aircraft has been idle for 2 min: disarmed, not in the
 air, no mission or custom operation (end and start reason `idle_split`). III
 left booted for days thus never grows one record without bound (a SIM left
-booted from 12-04 to 12-09 recorded one 86 GB idle flight). The bags overlap
-at the split as at every cut; a flight is never split while armed or held. On a
+booted from 12-04 to 12-09 recorded one 86 GB idle flight). The recording is
+split there as at every cut; a flight is never split while armed or held. On a
 devcontainer, set the variable (or any `III_FLIGHT_DATA_*` override) in the
 git-ignored `.config/iii-dev.env`, which `setup/setup_dev.bash` reads, then
 restart the system daemon; on the Pi it belongs in `/etc/iii/runtime.env`.
@@ -63,13 +80,18 @@ or months behind) until chrony synchronizes it. A flight opened before that
 is still recorded from the start, marked `clock_synchronized: false`. When
 the clock steps, its times (`started_at`, `ended_at`, every timeline time
 written before the step) move by the step and its folder is renamed to its
-true start (`flight_renamed`); the recording restarts into the renamed
-folder. If nothing ran in the flight before the step (no node started, no
-arm), the bag recorded before the step holds only a few seconds of stale-stamped
-daemon messages. It is dropped (`recording_dropped`) and the restarted
-recording takes `rosbag/`. Otherwise it is kept and the recording continues in
-`rosbag_2/`. Once chrony reports the clock synchronized the flight
-gets `clock_synchronized: true`. Bag message stamps and node log lines
+true start (`flight_renamed`); the recording, which records into its
+live folder, follows the renamed folder and is split at the step, so the bag
+recorded before it is a folder of its own. If nothing ran in the flight before the step (no node started, no
+arm), that bag holds only a few seconds of stale-stamped
+daemon messages. It is dropped (`recording_dropped`) and the recording
+continues in `rosbag/`. Otherwise it is kept and the recording continues in
+`rosbag_2/`; `rosbag.clock_offsets` names the kept bag and the seconds to
+add to its message stamps (every bag of a closed flight re-dated this way
+gets the same), which `pull` and `verify` honour when they place the bags
+on the flight's time line. `resources.jsonl` lines written before the step
+are re-dated with the timeline. Once chrony reports the clock synchronized the flight
+gets `clock_synchronized: true`. Node log lines
 written before the step keep the stale clock (`clock_corrected_seconds` is
 the step). PX4 logs are not listed or downloaded until the clock is trusted,
 since they are matched to flights by time. Each such flight keeps its
@@ -107,6 +129,9 @@ flight-data/<profile>/px4-only/<UTC close>Z.ulg      PX4 logs of no flight, pull
                                                      ('iii flight-data pull --px4-log'), named by
                                                      PX4's listed (last-written = disarm) time
 flight-data/<profile>/current -> <UTC date>/<UTC start>Z   the open flight (runtime host)
+flight-data/<profile>/.recording/<recording>/   the boot's recorder's live folder (runtime host):
+                                                the file being written, its output and owner.json
+flight-data/.runtime_events.cursor   the Runtime API events' read position (runtime host)
 ```
 
 Live log followers (`iii system logs --follow`, the tmux panes) read through
@@ -139,7 +164,13 @@ px4_logs:                               # listed at each cut, pulled on 'iii fli
   - {file: 2026-12-02_14-25-12Z.ulg, size: 9123300, state: on_px4, listed: 2026-12-02T14:25:12Z}
     # on_px4 | downloading | pulled | missing (older daemons: pending = on_px4, staged = pulled).
     # file: PX4's listed (last-written) time while on PX4, the creation time once pulled.
-rosbag: {directories: [rosbag], size_bytes: 0, topic_count: 31, manifest: opti_track}   # every bag folder (rosbag_2, ... after a recorder restart)
+rosbag: {directories: [rosbag], size_bytes: 0, topic_count: 31, manifest: opti_track,   # every bag folder (rosbag_2, ... after a recorder restart or a clock step)
+         segments: [{bag: rosbag, recording: 2026-12-02_14-00-01Z, files: [2026-12-02_14-00-01Z_3.mcap], split: true}],
+         clock_offsets: {rosbag: 4419332.2}}   # seconds to add to a bag's stamps (recorded before a clock step)
+cut_off: true                           # only on a flight a power loss or crash ended
+cut_off_kind: ended_by_power_off        # or cut_off (flown, or armed at its end: an error)
+last_event_at: 2026-12-02T14:12:38Z     # its last recorded event (its true end)
+cut_off_repaired: true                  # its last bag file was closed at the next daemon start
 clock_synchronized: true                # only on flights opened before the clock was synchronized
 clock_corrected_seconds: 4419332.2      # the clock step their times were corrected by
 clock_reference: {boot_id: 3f1c..., offset: 1796220000.123}   # to re-date them, also after a daemon restart
@@ -198,7 +229,10 @@ One JSON object per line, `{"t": "<ISO UTC>", "event": "<name>", ...}`:
 | `recovery_attempt` | `node`, `reason`, `attempt`, `max_attempts`: an automatic recovery attempt starts (a `recover` lifecycle operation) |
 | `node_recovered` | `node`, `reason`, `attempt`, (`down_s`): it is ACTIVE again (an entity), or ready again after an automatic restart (a daemon service) |
 | `recovery_failed` | `node`, `reason`, `attempts`, `max_attempts`, (`last_result`, `gave_up`, `detail`): its attempts are used up; an entity stays down until the operator restarts it, a stack service until `iii system service start`, a boot-level entity keeps restarting (`gave_up: false`) |
-| `recording_started`, `recording_stopped` | `bag`, (`error`) |
+| `recording_started`, `recording_stopped` | `bag`, `recording`, (`split`: the boot's recording continues; `files`: the files the flight got; `repaired`; `nice`; `error`) |
+| `recording_recovered`, `rosbag_repaired` | `bag`, (`recording`, `files`; `file`, `kept_bytes`, `dropped_bytes`): a daemon start moved the live recording into its cut-off flight and closed a footerless file |
+| `daemon_stopping` | `signal`, (`operation`, `operation_id`, `requested_by`): SIGTERM; the daemon stops (exits are its stop) |
+| `flight_ended_by_power_off` | `detail`: a not flown, disarmed flight ended by switching off (INFO) |
 | `recording_dropped` | `bag`, `reason` |
 | `px4_log_listed`, `px4_log_missing` | `file`, `size`, (`listed`) |
 | `px4_log_listing` | `reason`, `result` (`listed`, `failed`), `tries`, (`logs`, `new`, `sd_card_error`, `error`) |
@@ -237,7 +271,7 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   vehicle status (`/fmu/out/vehicle_status_v1`, 2 Hz: the `px4_mode` events)
   and the mission status's last Mission Exit and mode registry.
 - **Cuts.** It decides cuts (above), closes the flight and opens the next.
-- **Recording.** One recording per flight with the profile's topic
+- **Recording.** One recorder per III boot, split at each cut, with the profile's topic
   list (`config/recording/<profile>.yaml` in Supervision; one list per
   profile, no mission overlays; `required_topics` for the recording health).
   The recorder is iii_drone_core's `flight_recorder`: rosbag2's own recorder
@@ -245,12 +279,26 @@ The system daemon (`iii-system-daemon`, Supervision) owns flight data:
   `logs/ros2_bag/recorder_parameters.yaml`; where it is not installed, or
   with `III_FLIGHT_RECORDER=ros2`, `ros2 bag record` records with the same
   settings. The daemon's status names the one running (`recording.recorder`).
-  At a cut the new bag starts first and the old one records 5 s longer: a new
-  recorder needs 1.6-2.6 s to subscribe, which left the seconds after
-  every disarm unrecorded (the 12-08 review, R-8); the bags now overlap. The recorder keeps discovering topics (every 100 ms), so publishers that
+  The recorder records into a live folder outside every flight,
+  `<profile>/.recording/<recording>/`, at niceness 10 (the manifest's `nice`;
+  `III_FLIGHT_RECORDER_NICE` overrides). At a cut the daemon calls the
+  recorder's own split service (`/rosbag2_recorder/split_bagfile`): the
+  current MCAP file is closed and the next one opened in the same process, so
+  there is neither a gap nor a second recorder subscribing every topic again
+  (starting and stopping a recorder at every cut led the Pi's all-core bursts
+  on 2026-12-14). The closed file moves into the closing flight's `rosbag/`
+  and that folder is reindexed for its own `metadata.yaml`; the file being
+  written moves into the flight open when the recording stops. Each flight
+  names its files in `rosbag.segments` (bag folder, recording, files). When
+  the split service fails the recorder is restarted instead (its bag
+  finalized first; the error in the closing flight's `recording_stopped`).
+  `<recording>/owner.json` names the flight the live files belong to, for
+  the next daemon start after a power loss. The recorder keeps discovering topics (every 100 ms), so publishers that
   appear later (PX4 topics once the agent connects, nodes started later) are
-  recorded. Its own output goes to `logs/ros2_bag/output.log`, which ends
-  with the topics that lost samples in the middleware ("Transport loss" below).
+  recorded. Its own output goes to the live folder's `output.log`; each
+  flight's `logs/ros2_bag/output.log` gets the part of its own time (copied
+  at each split and at the stop), the last flight's ending with the topics
+  that lost samples in the middleware ("Transport loss" below).
 - **III logs.** Every process III runs (each managed entity, each boot-level
   and stack service, the live visualization) has its captured output in the
   open flight's `logs/<process>/output.log`, switching at each cut. A log was
@@ -522,6 +570,19 @@ receive times are wall time. Align SIM data by the receive time or the
 console line ([Runtime launch and node graph](runtime-launch-and-node-graph.md),
 "Clocks in SIM").
 
+**Time sources in the field** (no RTC battery, no network): the Pi's chrony
+(`deployment/ansible/roles/time`, `/etc/chrony/conf.d/iii-time.conf`) takes
+PX4's GPS UTC through its SHM reference clock (`refclock SHM 2`, refid
+`PX4G`): the system daemon (`flight_data/gps_time.py`, profiles `real` and
+`opti_track`) writes one sample a second from `/fmu/out/vehicle_gps_position`
+while the GPS has a 3D fix (`time_utc_usec` plus the publication delay,
+against the middleware's reception time), nothing otherwise; the daemon's
+status shows it (`gps_time`: `feeding`, `no_fix`, `unavailable`). Its second
+source is the ground computer on the Ethernet link (`server 10.42.0.1`),
+which `scripts/install_gc.py` configures to serve `10.42.0.0/24` at a low
+priority (`/etc/chrony/conf.d/iii-aircraft-link.conf`: `allow`, `local
+stratum 10 orphan`; `--skip-chrony` leaves it).
+
 ### Recorder cost
 
 Recording every topic is about 1,300-1,450 messages/s in flight (12-08:
@@ -594,8 +655,18 @@ unchanged (median 18 % of a core with the stack idle).
 
 The Runtime API appends its events to
 `$III_RUNTIME_SESSION_LOG_ROOT/sessions/<session>/runtime-api.jsonl`
-(rotated at 20 MB, the newest 50 sessions kept). The daemon copies the new
-lines into `logs/runtime_api/events.jsonl` every 5 s and at each cut, and
+(rotated at 20 MB, the newest 50 sessions kept) and names the session's
+boot and process in `session.json` beside it (`boot_id`, `pid`,
+`monotonic_ns`). The daemon copies the new lines of this boot's sessions
+(in their start order; a session of another boot never) into
+`logs/runtime_api/events.jsonl` every 5 s and at each cut, from one read
+position for the whole tree (`flight-data/.runtime_events.cursor`) carried
+across cuts and daemon restarts: every line is copied once, into the flight
+open when it is copied, with no search by time (on 2026-12-14 a first copy
+that searched the previous boot's session by the new flight's stale start
+copied all of it again into the 11:01 and 13:51 records). A daemon start
+copies what the previous boot's last copy left into that boot's cut-off
+flight. The daemon
 writes each command decision and result into the timeline
 (`operator_command`, `operator_command_result`, with the source: `gui`,
 `cli`, `mcp`, ...; and the `requester`, "Requests" below).
@@ -1011,13 +1082,18 @@ iii flight-data pull --latest
   missions, PX4 logs (pulled, on PX4, missing), size, here or not.
 - `info <flight>`: the record (each PX4 log's state) and its timeline as
   segments.
+- `cut [--note TEXT]`: close the open flight cleanly and open the next
+  ("Operator cut" above): before a battery swap or switching off. Refused
+  while armed, in the air or during a mission or custom operation.
 - `px4-logs`: PX4's logs with id, close time, size, their flight or "no
   flight", on the host, here ("PX4 logs of no flight").
 - `pull`: first has the daemon download the selected flights' PX4 logs still
   on PX4 (and the logs `--px4-log` names) onto the runtime host (refused unless the aircraft is disarmed and
   landed: the pull then copies nothing and says why; `--skip-px4-download`
   copies without them), then copies the flights to the same path under
-  `flight-data/` here (`--latest`: the newest flown flight; `--since`;
+  `flight-data/` here (`--latest`: the newest flown flight, and when the
+  open flight has a takeoff it asks to cut it first at a terminal; `--cut`
+  cuts it without asking, `--no-cut` never; a script is never asked; `--since`;
   `--all`: every closed flight, flown or not, for the end of the day). The
   selection spans every profile on the host, but the download asks only for
   the flights of the daemon's profile (its `profile` in the status): the

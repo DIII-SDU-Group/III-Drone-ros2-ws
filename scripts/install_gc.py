@@ -73,6 +73,14 @@ STEP_CROSS = "cross-builder"
 FORCEABLE_STEPS = (STEP_QGC, STEP_VENV, STEP_GUI, STEP_CROSS)
 STEP_SNAPSHOT = "snapshot"
 STEP_HOST = "host-files"
+# chrony on this computer serves time to the aircraft on the Ethernet link:
+# the Pi has no battery-backed clock and no network in the field
+# (docs/flight-data.md "Time base"). The Pi's provisioning (deployment/ansible
+# roles/time) takes 10.42.0.1 as a fallback server beside PX4's GPS time.
+STEP_CHRONY = "aircraft-time"
+CHRONY_CONF_DIR = Path("/etc/chrony/conf.d")
+CHRONY_AIRCRAFT_FILE = "iii-aircraft-link.conf"
+AIRCRAFT_LINK_SUBNET = "10.42.0.0/24"
 # The venv's packages, installed in this order, and the files that decide
 # their dependencies: a change to one of these reinstalls the whole venv.
 PYTHON_PACKAGES = (Path("src/III-Drone-Contracts"), Path("tools/III-Drone-CLI"))
@@ -973,6 +981,48 @@ def _verify_managed_install_root(install_root: Path) -> None:
         )
 
 
+def chrony_aircraft_conf(subnet: str = AIRCRAFT_LINK_SUBNET) -> str:
+    """This computer's chrony settings for the aircraft link (low priority for the Pi)."""
+
+    return (
+        "# Managed by III's ground-computer installer (scripts/install_gc.py).\n"
+        f"# Serve time to the aircraft on the Ethernet link ({subnet}): the Pi has no\n"
+        "# battery-backed clock and, in the field, no other network time source.\n"
+        f"allow {subnet}\n"
+        "# Low priority: while this computer is not synchronized itself (in the field),\n"
+        "# it serves its own clock at stratum 10, so the aircraft prefers any better\n"
+        "# source (PX4's GPS time); a synchronized computer serves its real stratum.\n"
+        "local stratum 10 orphan\n"
+    )
+
+
+def chrony_state(conf_dir: Path | None = None) -> tuple[str, str]:
+    """(``current`` | ``write`` | ``unavailable``, why) of the aircraft-link chrony settings."""
+
+    conf_dir = CHRONY_CONF_DIR if conf_dir is None else conf_dir
+    if not conf_dir.is_dir():
+        return "unavailable", (
+            f"chrony is not installed here ({conf_dir} is missing): install it (apt install chrony) "
+            "for the aircraft's fallback time over the Ethernet link"
+        )
+    path = conf_dir / CHRONY_AIRCRAFT_FILE
+    if _file_matches(path, chrony_aircraft_conf()):
+        return "current", f"{path} serves {AIRCRAFT_LINK_SUBNET}"
+    return "write", f"{path} {'outdated' if path.exists() else 'missing'}"
+
+
+def configure_chrony(staging_dir: Path, conf_dir: Path | None = None) -> str:
+    """Install the aircraft-link settings (sudo) and restart chrony; the installed path."""
+
+    conf_dir = CHRONY_CONF_DIR if conf_dir is None else conf_dir
+    staged = staging_dir / CHRONY_AIRCRAFT_FILE
+    staged.write_text(chrony_aircraft_conf(), encoding="utf-8")
+    path = conf_dir / CHRONY_AIRCRAFT_FILE
+    _run(["sudo", "install", "-m", "0644", str(staged), str(path)])
+    _run(["sudo", "systemctl", "restart", "chrony.service"])
+    return str(path)
+
+
 STEP_LABELS = {
     "prerequisites": "Prerequisites (Linux x86_64, Docker Compose, Python venv, Git, user systemd)",
     STEP_QGC: "QGroundControl AppImage",
@@ -981,6 +1031,7 @@ STEP_LABELS = {
     STEP_GUI: "GUI images (no services started)",
     STEP_CROSS: f"ARM64 cross-builder image {CROSS_BUILDER_IMAGE}",
     STEP_HOST: "iii entry point and QGroundControl user unit",
+    STEP_CHRONY: f"chrony serving the aircraft link ({AIRCRAFT_LINK_SUBNET}, low priority)",
 }
 
 
@@ -1003,6 +1054,7 @@ def install(
     register_emulation: bool = False,
     force: bool = False,
     force_steps: Iterable[str] = (),
+    chrony: bool = True,
 ) -> dict[str, Any]:
     if profile not in {"dev", "deploy"}:
         raise InstallError("profile must be dev or deploy")
@@ -1088,6 +1140,11 @@ def install(
         STEP_GUI: "decided from the staged Compose config",
         STEP_CROSS: plan["cross_builder"],
     }
+    chrony_action, chrony_why = chrony_state() if chrony else ("skipped", "--skip-chrony")
+    plan["steps"][STEP_CHRONY] = {
+        "current": "up to date",
+        "write": f"write and restart chrony with sudo ({chrony_why})",
+    }.get(chrony_action, f"skipped ({chrony_why})")
     if dry_run:
         return plan
 
@@ -1292,6 +1349,19 @@ def install(
             raise
         progress.finish(STEP_HOST, "up to date" if host_current else "updated")
         plan["steps"][STEP_HOST] = progress.results[STEP_HOST]["status"]
+        # Last, and never failing the install: the aircraft's fallback time.
+        progress.begin(STEP_CHRONY, "configuring chrony with sudo" if chrony_action == "write" else None)
+        if chrony_action == "current":
+            progress.finish(STEP_CHRONY, "up to date", chrony_why)
+        elif chrony_action == "write":
+            try:
+                installed = configure_chrony(staging_parent)
+                progress.finish(STEP_CHRONY, "updated", f"{installed} serves {AIRCRAFT_LINK_SUBNET}")
+            except (InstallError, OSError) as exc:
+                progress.finish(STEP_CHRONY, "skipped", f"failed: {str(exc).splitlines()[0]}")
+        else:
+            progress.finish(STEP_CHRONY, "skipped", chrony_why)
+        plan["steps"][STEP_CHRONY] = progress.results[STEP_CHRONY]["status"]
         if previous_root is not None and previous_root.exists():
             shutil.rmtree(previous_root)
         if legacy_backup is not None:
@@ -1344,6 +1414,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--skip-chrony",
+        action="store_true",
+        help=(
+            f"do not configure chrony to serve time to the aircraft link ({AIRCRAFT_LINK_SUBNET}); "
+            "configuring it uses sudo"
+        ),
+    )
+    parser.add_argument(
         "--register-arm64-emulation",
         action="store_true",
         help=(
@@ -1366,6 +1444,7 @@ def main(argv: list[str] | None = None) -> int:
             register_emulation=args.register_arm64_emulation,
             force=args.force,
             force_steps=args.force_step,
+            chrony=not args.skip_chrony,
         )
     except (InstallError, OSError, subprocess.SubprocessError) as exc:
         print(f"GC install failed: {exc}", file=sys.stderr)

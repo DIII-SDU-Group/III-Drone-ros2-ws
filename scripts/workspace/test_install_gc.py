@@ -78,6 +78,8 @@ def _repo(tmp_path: Path) -> Path:
 
 
 def _configure(monkeypatch, tmp_path: Path, root: Path, asset: Path):
+    # No chrony here unless a test gives it one: never this machine's /etc.
+    monkeypatch.setattr(install_gc, "CHRONY_CONF_DIR", tmp_path / "no-chrony" / "conf.d")
     monkeypatch.setattr(install_gc, "REPO_ROOT", root)
     monkeypatch.setattr(install_gc, "PIN_PATH", root / "deps/qgroundcontrol.json")
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -865,6 +867,7 @@ def test_an_unchanged_rerun_skips_every_step_and_says_so(rerun, capsys):
         "gui-images": "updated",
         "cross-builder": "up to date",
         "host-files": "updated",
+        "aircraft-time": "skipped",
     }
     capsys.readouterr()
 
@@ -878,6 +881,7 @@ def test_an_unchanged_rerun_skips_every_step_and_says_so(rerun, capsys):
         "gui-images": "up to date",
         "cross-builder": "up to date",
         "host-files": "up to date",
+        "aircraft-time": "skipped",
     }
     assert rerun.acquisitions == []
     assert not rerun.docker.venv_created()
@@ -885,8 +889,8 @@ def test_an_unchanged_rerun_skips_every_step_and_says_so(rerun, capsys):
     assert rerun.docker.compose_builds() == []
     assert rerun.cross_builds == []
     stderr = capsys.readouterr().err
-    assert "[2/7] QGroundControl AppImage: done (up to date) in " in stderr
-    assert "[4/7] CLI venv (CLI and Contracts): done (up to date) in " in stderr
+    assert "[2/8] QGroundControl AppImage: done (up to date) in " in stderr
+    assert "[4/8] CLI venv (CLI and Contracts): done (up to date) in " in stderr
     assert "updated in" not in stderr
     assert "GC install finished in " in stderr
     assert ": 6 up to date, 0 updated" in stderr
@@ -1285,3 +1289,59 @@ def test_the_installed_launcher_runs_the_images_the_install_built(rerun, profile
                             capture_output=True, check=False)
     assert result.returncode == 0, result.stderr
     assert f"Image tag: {tag}" in result.stdout.splitlines()
+
+
+def test_chrony_serves_the_aircraft_link_at_low_priority(monkeypatch, tmp_path):
+    conf = install_gc.chrony_aircraft_conf()
+    assert "allow 10.42.0.0/24\n" in conf and "local stratum 10 orphan\n" in conf
+    conf_dir = tmp_path / "etc" / "chrony" / "conf.d"
+    assert install_gc.chrony_state(conf_dir)[0] == "unavailable"
+    conf_dir.mkdir(parents=True)
+    assert install_gc.chrony_state(conf_dir) == ("write", f"{conf_dir / 'iii-aircraft-link.conf'} missing")
+    commands = []
+    monkeypatch.setattr(install_gc, "_run", lambda command, **kwargs: commands.append(command)
+                        or subprocess.CompletedProcess(command, 0, "", ""))
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    installed = install_gc.configure_chrony(staging, conf_dir)
+    assert commands == [
+        ["sudo", "install", "-m", "0644", str(staging / "iii-aircraft-link.conf"), installed],
+        ["sudo", "systemctl", "restart", "chrony.service"],
+    ]
+    assert (staging / "iii-aircraft-link.conf").read_text() == conf
+    (conf_dir / "iii-aircraft-link.conf").write_text(conf)
+    assert install_gc.chrony_state(conf_dir)[0] == "current"
+    (conf_dir / "iii-aircraft-link.conf").write_text("allow all\n")
+    assert install_gc.chrony_state(conf_dir)[1].endswith("outdated")
+
+
+def test_the_install_configures_chrony_last_and_never_fails_on_it(monkeypatch, tmp_path):
+    root = _repo(tmp_path)
+    asset = tmp_path / "qgc.AppImage"
+    asset.write_bytes(b"test pinned AppImage")
+    _configure(monkeypatch, tmp_path, root, asset)
+    monkeypatch.setattr(install_gc, "check_prerequisites", lambda: None)
+    conf_dir = tmp_path / "chrony" / "conf.d"
+    conf_dir.mkdir(parents=True)
+    monkeypatch.setattr(install_gc, "CHRONY_CONF_DIR", conf_dir)
+    commands = _fake_run(monkeypatch)
+
+    assert install_gc.install("dev", dry_run=True)["steps"]["aircraft-time"].startswith("write and restart chrony")
+    plan = install_gc.install("dev", qgc_asset=asset)
+    assert plan["steps"]["aircraft-time"] == "updated"
+    privileged = [command for command, _environment in commands if command[:1] == ["sudo"]]
+    assert privileged[-1] == ["sudo", "systemctl", "restart", "chrony.service"]
+
+    # sudo refused: the install still completes, the step says why.
+    def refuse(command, *, check=True, environment=None):
+        if command[:1] == ["sudo"]:
+            raise install_gc.InstallError("command failed (1): sudo install ...")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(install_gc, "_run", refuse)
+    monkeypatch.setattr(install_gc, "venv_problem", lambda path: None)
+    monkeypatch.setattr(install_gc, "_check_venv", lambda path: True)
+    plan = install_gc.install("dev", qgc_asset=asset, chrony=True)
+    assert plan["steps"]["aircraft-time"] == "skipped"
+    assert install_gc.install("dev", dry_run=True, chrony=False)["steps"]["aircraft-time"] == "skipped (--skip-chrony)"
+    assert install_gc.build_parser().parse_args(["--profile", "dev", "--skip-chrony"]).skip_chrony is True

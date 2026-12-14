@@ -226,3 +226,42 @@ def test_live_visualization_is_provisioned() -> None:
     assert "(iii_viz_ros_domain_id | int) != 0" in preflight
     # A binary package: the ARM64 deployment builds nothing on the Pi for it.
     assert "domain_bridge" not in _read("scripts/build/cross_compile_arm64.sh")
+
+
+def test_the_runtime_units_signal_only_their_main_process() -> None:
+    """KillMode=mixed: the daemon stops its own children (no restarts or recoveries during its stop)."""
+    for relative in (
+        "deployment/systemd/iii-system-daemon.service",
+        "deployment/systemd/iii-runtime-api.service",
+        "deployment/systemd/iii-px4-link.service",
+        "tools/systemd/iii-system-daemon.service",
+        "tools/systemd/iii-runtime-api.service",
+        "tools/systemd/iii-px4-link.service",
+    ):
+        unit = _read(relative)
+        assert "KillMode=mixed" in unit and "KillMode=control-group" not in unit, relative
+    for relative in ("deployment/systemd/iii-system-daemon.service", "tools/systemd/iii-system-daemon.service"):
+        assert any(line.startswith("TimeoutStopSec=20") for line in _read(relative).splitlines()), relative
+    # Provisioning and iii deploy dev both install them.
+    tasks = _read("deployment/ansible/roles/runtime_control_plane/tasks/main.yml")
+    deploy = _read("tools/III-Drone-CLI/iii/developer_deploy.py")
+    for unit in ("iii-system-daemon.service", "iii-runtime-api.service", "iii-px4-link.service"):
+        assert f"- {unit}" in tasks
+        assert f"deployment/systemd/{unit}" in deploy
+
+
+def test_chrony_takes_px4_gps_time_and_the_ground_computer() -> None:
+    tasks = _read("deployment/ansible/roles/time/tasks/main.yml")
+    template = _read("deployment/ansible/roles/time/templates/iii-time.conf.j2")
+    variables = _read("deployment/ansible/vars/raspberry-pi-5-noble-arm64.yml")
+    assert "dest: /etc/chrony/conf.d/iii-time.conf" in tasks and "notify: Restart chrony" in tasks
+    refclock = [line for line in template.splitlines() if line.startswith("refclock ")]
+    assert refclock == ["refclock SHM 2:perm=0666 refid PX4G poll 2 precision 1e-1 delay 0.2"]
+    assert "server {{ iii_workstation_gateway }} iburst" in template
+    assert "iii_workstation_gateway: 10.42.0.1" in variables
+    # The daemon writes the unit the refclock reads.
+    gps = _read("src/III-Drone-Supervision/iii_drone_supervision/flight_data/gps_time.py")
+    assert "SHM_UNIT = 2" in gps and "refclock SHM 2:perm=0666" in gps
+    # The ground computer serves that link (its installer).
+    installer = _read("scripts/install_gc.py")
+    assert 'AIRCRAFT_LINK_SUBNET = "10.42.0.0/24"' in installer and "local stratum 10 orphan" in installer
