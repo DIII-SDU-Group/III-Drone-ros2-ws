@@ -174,10 +174,10 @@
 1	1	PWM_MAIN_TIM0	400	6
 1	1	PWM_MAIN_TIM1	400	6
 1	1	PWM_MAIN_TIM2	400	6
-1	1	PWM_MAIN_MIN1	1145	6
-1	1	PWM_MAIN_MIN2	1145	6
-1	1	PWM_MAIN_MIN3	1145	6
-1	1	PWM_MAIN_MIN4	1145	6
+1	1	PWM_MAIN_MIN1	1250	6
+1	1	PWM_MAIN_MIN2	1250	6
+1	1	PWM_MAIN_MIN3	1250	6
+1	1	PWM_MAIN_MIN4	1250	6
 1	1	PWM_MAIN_MAX1	1980	6
 1	1	PWM_MAIN_MAX2	1980	6
 1	1	PWM_MAIN_MAX3	1980	6
@@ -321,7 +321,7 @@
 # airframe as in the lab, so the opti_track baseline holds the same value.
 # Re-measure and update both baselines after any payload or battery change,
 # and set the same value in QGroundControl.
-1	1	MPC_THR_HOVER	0.45	9
+1	1	MPC_THR_HOVER	0.35	9
 
 # Sensor positions from the centre of gravity (m; x forward, y right, z down),
 # measured after the rebuild of 2026-12-07: the flight controller's IMU and
