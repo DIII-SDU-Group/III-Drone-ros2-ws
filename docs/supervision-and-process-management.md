@@ -496,7 +496,9 @@ environment and code came from:
 The reference is the files on disk, not the caller's shell. A restarted unit
 sources the files again, but a shell keeps whatever it sourced when it was
 opened. The daemon's `ping`, `status` and `runtime_status` replies include
-`setup_drift`, and so does the Runtime API's `/health`. Its `state` is
+`setup_drift`, and so does the Runtime API's `/health`. `ping` and `status`
+compare the files afresh; `runtime_status`, which the Runtime API polls
+several times a second, reuses a comparison up to 5 s old. Its `state` is
 `current` or `changed`, and it lists the changed inputs, the start time, and
 the `*_DEBUG_PORT` variables that the process passes on. If a digest cannot be
 taken, the state is `unknown` and nothing is restarted. The daemon logs a

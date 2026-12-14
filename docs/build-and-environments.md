@@ -10,6 +10,18 @@ their normal build flags. Set
 `-DIII_DRONE_OPTIMIZE_CONTROL_KERNELS=OFF` for source-level debugging of those
 two kernels.
 
+The runtime (SIM, HIL and the Pi's cross-build) is a Debug build. Core,
+Mission and Configuration also default `III_DRONE_OPTIMIZE_DEBUG` to `ON`: their GNU/Clang
+Debug builds are compiled with `-O2 -fno-omit-frame-pointer
+-ffp-contract=off`. Debug symbols and assertions (no `NDEBUG`) stay, frame
+pointers keep `perf` profiles usable, and floating-point results stay those
+of the unoptimized build (no fused multiply-add on the Pi's ARM64). At `-O0`
+the nodes' own code (the rclcpp, Eigen and std templates they instantiate,
+the executor, the adapters) cost about as much CPU as the DDS traffic they
+handle; on 2026-12-14 the Pi's idle started stack took 42 % of its four
+cores, led by the mission executor and the maneuver controller. Set
+`-DIII_DRONE_OPTIMIZE_DEBUG=OFF` for source-level debugging at `-O0`.
+
 | Environment | Role |
 | --- | --- |
 | Native workstation (`dev` GC install) | Installed GUI, pinned QGroundControl, and `iii` routing to SIM devcontainer or HIL Pi. |
