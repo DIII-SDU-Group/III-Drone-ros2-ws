@@ -89,20 +89,23 @@ nodes.
   heartbeat missing for 15 s (a hung process) restarts it too. `iii system
   shutdown` stops it; a cold full `iii system restart --cold` is a shutdown
   and a boot, so it restarts it like every boot-level entity.
-- Every write holds arming at III's arming authority while it runs, whoever
-  calls it (the GUI and `iii` through the Runtime API, a calibration's
-  persist, the parameter cold restart's activation, `iii config sync`, the
-  MCP, a plain `ros2 service call`): `apply_configuration_transaction`,
-  `set_parameter_from_gc`, `set_boot_parameter`, `load_parameters`,
-  `sync_default_parameter_set` and `activate_pending_boot_parameters`, each
-  with an owner of its own (`configuration_server/<service>/<n>`) that ends
-  after 60 s at the latest (`arming_hold.py`). A snapshot save and setting the
-  default hold nothing: no live value changes. With the authority unreachable,
-  a ground-only write (a snapshot load, the default sync, a boot-only value,
-  the activation, a batch with a boot-only value) waits up to 5 s for it and
-  is then refused without changing anything; a live write runs with a WARN
-  (live tuning in PX4 Hold is never blocked, and in flight a hold changes
-  nothing). See runtime-launch-and-node-graph.md, "Arming authority".
+- Every ground-only write holds arming at III's arming authority while it
+  runs, whoever calls it (the GUI and `iii` through the Runtime API, the
+  parameter cold restart's activation, `iii config sync`, the MCP, a plain
+  `ros2 service call`): `load_parameters`, `sync_default_parameter_set`,
+  `set_boot_parameter`, `activate_pending_boot_parameters`, and an
+  `apply_configuration_transaction` batch with a boot-only value, each with an
+  owner of its own (`configuration_server/<service>/<n>`) that ends after 60 s
+  at the latest (`arming_hold.py`). With the authority unreachable such a
+  write waits up to 5 s for it and is then refused without changing anything.
+  A live write (`set_parameter_from_gc`, or a batch of runtime-editable values
+  only) holds nothing: it is allowed during an active mission or Custom
+  Operation (section 5.1.1), and the mission arms the vehicle itself (Leave
+  Cable arms on the cable), which a hold would deny. A live value is taken by
+  its node when the node next reads it, so arming while one is written is no
+  different from arming just before or after. A snapshot save and setting the
+  default hold nothing either. See runtime-launch-and-node-graph.md, "Arming
+  authority".
 - On SIGTERM it finishes the write in progress (a batch Apply or sync holds
   the server's state lock from start to end; up to 15 s, within the daemon's
   20 s stop timeout), then refuses every further write ("the configuration
@@ -180,6 +183,31 @@ restarts with that boot like every boot-level entity; its journal session and
 revision continue. The stack runs afterwards, also when it was stopped. It is
 gated like every constant write: the aircraft disarmed and landed, no mission
 or custom operation.
+
+### 5.1.1 Writes during a mission or Custom Operation
+
+The Runtime API's permission gate (`ConfigurationPermissionGate` in
+`iii_drone_runtime/api/configuration.py`) decides every write from the GUI,
+`iii` and the command dispatcher:
+
+| Write | No mission or operation active | Mission or Custom Operation active |
+| --- | --- | --- |
+| Apply of runtime-editable values (not constant, not boot-only, not read-only): one parameter, or a batch of only such values | PX4 Hold, or disarmed and landed (aircraft profiles) | allowed, whatever PX4's mode; the node takes the value when it next reads it |
+| Apply of a boot-only (`restart_required` node/runtime) or constant value, or a batch holding one | as today (constants: disarmed and landed) | refused ("configuration writes are disabled in Mission mode" / "... while a custom operation action is active"); a mixed batch writes nothing |
+| Snapshot save, load, set default; `iii config sync`; the parameter cold restart | as today | refused, as before |
+
+Each parameter's `apply_allowed` and `apply_rejection_reasons` in the manifest
+carry this per parameter; the state's `permissions` carry `writes_allowed`
+(snapshot and ground-only writes) and `live_writes_allowed` (runtime-editable
+Apply). The GUI's Configuration page keeps runtime-editable parameters
+editable during a mission and says so; snapshot controls keep the mission
+reason. Vehicle state must still be available and fresh on aircraft profiles.
+Example: during an inspection mission the operator can change
+`/inspection_demo/pylon_structure_extent_m`,
+`/inspection_demo/pylon_end_clearance_m`,
+`/cable_charging/stop_battery_voltage_v` or
+`/control/maneuver_controller/hover_by_object_max_euc_dist` without ending
+the mission.
 
 ### 5.2 Clients and the managed-node allowlist
 
