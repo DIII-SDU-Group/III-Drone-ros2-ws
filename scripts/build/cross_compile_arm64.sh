@@ -109,9 +109,10 @@ cross_memory="${III_CROSS_BUILD_MEMORY:-7g}"
 # Concurrent compilers (colcon workers x make jobs) fit the memory cap: since
 # the III C++ packages build optimized (-O2, III_DRONE_OPTIMIZE_DEBUG,
 # 2026-12-14) one Mission translation unit takes about 2.5 GB, and 2 workers
-# x 3 jobs in 7 GB were killed out of memory. III_CROSS_COMPILE_MEMORY_MB is
-# the budget per compiler.
-compile_memory_mb="${III_CROSS_COMPILE_MEMORY_MB:-2560}"
+# x 3 jobs in 7 GB were killed out of memory; on 2026-12-16 the ARM build of
+# Mission was killed at 1 x 2 too, so the budget is 3600 MB (1 x 1 at 7 GB).
+# III_CROSS_COMPILE_MEMORY_MB is the budget per compiler.
+compile_memory_mb="${III_CROSS_COMPILE_MEMORY_MB:-3600}"
 case "${cross_memory}" in
   *[gG]) cross_memory_mb=$(( ${cross_memory%[gG]} * 1024 )) ;;
   *[mM]) cross_memory_mb=${cross_memory%[mM]} ;;
