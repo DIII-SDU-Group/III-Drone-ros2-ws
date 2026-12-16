@@ -188,9 +188,9 @@
 1	1	PWM_MAIN_DIS4	1000	6
 
 # RC transmitter of the safety pilot. COM_RC_IN_MODE 0 = RC transmitter only.
-# Sticks on channels 1-4 (roll 1, throttle 2, pitch 3, yaw 4, from the
-# transmitter calibration of 2026-10-29), kill switch on channel 5, flight mode switch on
-# channel 6: Position (2), Hold (4) and Mission (3). The selected mission
+# Sticks on channels 1-4 (roll 1, pitch 2, throttle 3, yaw 4: the new
+# transmitter of 2026-12-16), kill switch on channel 5, flight mode switch on
+# channel 7: Position (2), Hold (4) and Mission (3). The selected mission
 # registers "III Mission", which replaces PX4's internal Mission mode and, armed,
 # starts the selected mission after 1 s whichever external-mode slots it has;
 # with no mission registered PX4 falls back to its internal Mission mode.
@@ -198,11 +198,11 @@
 # over from an auto mode. COM_RC_LOSS_T is the RC loss timeout (s).
 1	1	COM_RC_IN_MODE	0	6
 1	1	RC_MAP_ROLL	1	6
-1	1	RC_MAP_PITCH	3	6
-1	1	RC_MAP_THROTTLE	2	6
+1	1	RC_MAP_PITCH	2	6
+1	1	RC_MAP_THROTTLE	3	6
 1	1	RC_MAP_YAW	4	6
 1	1	RC_MAP_KILL_SW	5	6
-1	1	RC_MAP_FLTMODE	6	6
+1	1	RC_MAP_FLTMODE	7	6
 1	1	COM_FLTMODE1	2	6
 1	1	COM_FLTMODE4	4	6
 1	1	COM_FLTMODE6	3	6
@@ -339,18 +339,24 @@
 # PX4's default attitude gains, and a minimum collective thrust of 0.2. The
 # old motors' tuning is in snapshots/rebuild-2026-12-07.params.
 1	1	MC_ROLLRATE_P	0.15	9
-1	1	MC_ROLLRATE_I	0.2	9
+1	1	MC_ROLLRATE_I	0.25	9
 1	1	MC_ROLLRATE_D	0.004	9
-1	1	MC_ROLLRATE_K	0.4	9
+1	1	MC_ROLLRATE_K	0.85	9
 1	1	MC_PITCHRATE_P	0.15	9
-1	1	MC_PITCHRATE_I	0.2	9
+1	1	MC_PITCHRATE_I	0.25	9
 1	1	MC_PITCHRATE_D	0.0062	9
-1	1	MC_PITCHRATE_K	0.4	9
+1	1	MC_PITCHRATE_K	0.75	9
 1	1	MC_YAWRATE_P	0.2	9
 1	1	MC_YAWRATE_I	0.1	9
 1	1	MC_YAWRATE_D	0.0	9
-1	1	MC_YAWRATE_K	0.3	9
+1	1	MC_YAWRATE_K	0.85	9
 1	1	MC_ROLL_P	6.5	9
 1	1	MC_PITCH_P	6.5	9
 1	1	MC_YAW_P	2.8	9
 1	1	MPC_THR_MIN	0.2	9
+
+# Adopted from the flight controller on 2026-12-16
+1	1	IMU_GYRO_NF0_FRQ	48.0	9
+1	1	IMU_GYRO_NF0_BW	20.0	9
+1	1	SDLOG_PROFILE	147	6
+1	1	MPC_XY_VEL_I_ACC	0.6	9
